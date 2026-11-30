@@ -488,6 +488,9 @@ The snapshot the [[PreTradeGuard]] judges an order against, for one symbol and o
 the [[Account net size]], the unfilled remainder of same-side open orders, and the latest mark with
 its time. The [[Checkpointer]] builds it. The [[ExecutionManager]] passes it into each check. It
 makes no judgment itself. See ADR-0051.
+The latest mark is the newest one the feed has published, even if the bus has not delivered it yet.
+A mark waiting in the bus queue is not stale. Its age is measured at check time, just before the
+send (#714).
 _Avoid_: exposure, risk view.
 
 **Kill-switch**:

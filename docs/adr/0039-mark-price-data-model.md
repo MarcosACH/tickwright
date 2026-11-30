@@ -16,6 +16,16 @@ The `PortfolioProjection` — the sole owner of the Tier-2 recompute (ADR-0035, 
 
 The projection is fed the mark by **subscribing to `MarkTick` on the `EventBus`** — a plain subscription, deliberately **distinct** from the synchronous fill-apply path that writes Tier-1 (ADR-0035: Tier-1 is applied store-first, before publish, "not a subscriber"). That discipline exists because *accumulated ledger state is ordering-critical*; the mark is a **non-accumulated latest-value cache**, where a slightly-late update means a slightly-stale valuation — which Tier-2 tolerates by construction (alert-only, never healed). So the projection is **fill-fed (synchronous, Tier-1) and mark-fed (bus subscription, Tier-2)**, and that asymmetry is principled.
 
+**(Amended by [#714](https://github.com/MarcosACH/tickwright/issues/714), one latest-mark view, written when the feed publishes:** a "slightly-late update" turned out to cost more than a stale valuation. The guard reads this mark (ADR-0051). A slow venue call held the bus, so fresh marks waited behind the next signal, and the guard denied it for a stale mark. The Hyperliquid adapter's market-order price cap had the same lag through its own `MarkTick` subscription.
+
+- There is now one latest-mark view per process. The projection, the guard, and the adapter's price cap all read it. This replaces "no shared cache" above.
+- A thin wrapper around the bus writes the view, then forwards the mark. Only the feeds get the wrapper. So both feeds and both bus backends are covered, and a new venue's feed cannot forget it.
+- The view has one writer. The projection and the adapter no longer subscribe to `MarkTick`, so a late delivery cannot overwrite a newer mark. The exit run keeps its subscription, because it only waits for a first mark.
+- The adapter cannot import `engine` (ADR-0032), so it reads the view through a small `domain` protocol.
+- Replay stays deterministic. `ReplayFeed` moves the replay clock before it publishes, so the view never holds a mark from the future.
+
+Still no store write and no history. Writing the view per feed was rejected, because each future feed would have to remember it.**)**
+
 ## Staleness and absence: freeze at last, `None` on absence, no max-age
 
 - **Stale mark (present but old):** freeze at the last mark. This is automatic — the map holds the last value until the next `MarkTick`. There is **no per-read max-age** in v1, and therefore **no clock on the read path** (ADR-0004 keeps venue calls off this path; this keeps the `Clock` off it too, ADR-0033).

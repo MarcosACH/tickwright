@@ -63,6 +63,17 @@ mark rules for market orders apply to it too. With a value cap set, a sell limit
 mark is missing or older than the max age. Falling back to the limit price was rejected, because it
 keeps the gap open. A buy limit is still valued at its limit price and needs no mark. Paper hides
 the gap, because the paper exchange fills a crossing limit at its own limit price.**)**
+**(Amended by [#714](https://github.com/MarcosACH/tickwright/issues/714), the latest mark is the
+newest one the feed published:** before this, the guard read the mark the bus had delivered. A
+slow venue call on one symbol held the bus. New marks for other symbols waited in the queue behind
+the next signal. The guard then denied that signal for a stale mark the engine already had. The
+testnet soak saw this three times. Now the guard reads the newest mark the feed has published, even
+if the bus has not delivered it yet. Its age is still measured on the guard's clock, at check time,
+just before the send. A mark really older than the max age still denies. Judging the mark at the
+time the strategy emitted the signal was rejected. The order could pass and then go out on an old
+price. A max age for the signal's wait in the bus was rejected too. The limit price and the mark
+cap already bound the fill, and that age would bring back the same false denial. Where the mark
+comes from is ADR-0039's #714 block.**)**
 
 **Max position.** The cap measures the worst-case position on the order's side. That is the
 position if every open order on that side fills, and then the new order fills too. For a buy, it is
