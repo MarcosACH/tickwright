@@ -70,12 +70,14 @@ def _far_sell(symbol: str, seq: int) -> PlaceSignal:
     )
 
 
-def _states_after_one_wake(backend: str, *, btc_place_seconds: float) -> dict[str, OrderState]:
+def _states_after_one_wake(
+    backend: str, *, btc_place_seconds: float, fresh_eth_mark: bool = True
+) -> dict[str, OrderState]:
     """One wake emits a BTC sell, then an ETH sell, as the soak exerciser does.
 
     The venue holds the BTC place for ``btc_place_seconds``. During that call the
     feed publishes a fresh ETH mark from its own task, as ``ConflatingIngress``
-    does. Returns each order's state."""
+    does, unless ``fresh_eth_mark`` is false. Returns each order's state."""
 
     async def main() -> dict[str, OrderState]:
         bus = make_bus(backend)
@@ -90,6 +92,7 @@ def _states_after_one_wake(backend: str, *, btc_place_seconds: float) -> dict[st
             orders = (payload.get("action") or {}).get("orders") or []
             if orders and orders[0]["a"] == ASSET["BTC"]:
                 clock.advance_to(clock.timestamp_ns() + int(btc_place_seconds * SEC))
+            if orders and orders[0]["a"] == ASSET["BTC"] and fresh_eth_mark:
                 now = clock.timestamp_ns()
                 fresh = MarkTick(symbol="ETH", price=PRICE["ETH"], ts_event=now, ts_init=now)
                 feed_tasks.append(asyncio.create_task(feed_bus.publish(fresh)))
@@ -152,3 +155,12 @@ def test_a_slow_place_on_one_symbol_does_not_deny_another_on_a_fresh_mark(backen
     states = _states_after_one_wake(backend, btc_place_seconds=10.1)
 
     assert states == {"BTC": OrderState.LIVE, "ETH": OrderState.LIVE}
+
+
+@pytest.mark.parametrize("backend", BUS_BACKENDS)
+def test_a_mark_older_than_the_max_age_still_denies_after_a_slow_place(backend: str) -> None:
+    # The same slow BTC place, but the feed publishes nothing new for ETH. The newest
+    # ETH mark is 10.1 s old at check time, past the 10 s max age.
+    states = _states_after_one_wake(backend, btc_place_seconds=10.1, fresh_eth_mark=False)
+
+    assert states == {"BTC": OrderState.LIVE, "ETH": OrderState.DENIED}
