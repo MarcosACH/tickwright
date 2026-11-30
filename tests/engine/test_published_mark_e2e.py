@@ -6,16 +6,19 @@ Real code everywhere except the HTTP transport and the clock (ADR-0022).
 """
 
 import asyncio
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from bus_backends import BUS_BACKENDS, make_bus
 from hyperliquid_fakes import TEST_SIGNING_KEY, FakeExchangeApi, resting_response
-from ledgers import checkpointer
+from ledgers import GENESIS, checkpointer
 from pydantic import SecretStr
 
 from tickwright.adapters.clock import ManualClock
+from tickwright.adapters.paper import ImmediateFillModel, PaperExchange
 from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import (
     AggressorSide,
@@ -34,6 +37,7 @@ from tickwright.domain.events import Wake
 from tickwright.engine.execution import ExecutionManager
 from tickwright.engine.guard import PreTradeLimits, RealGuard, SymbolLimits
 from tickwright.engine.marks import LatestMarks, MarkingBus
+from tickwright.engine.runner import Engine
 from tickwright.venues.hyperliquid import (
     HyperliquidConfig,
     HyperliquidExchange,
@@ -227,3 +231,103 @@ def test_a_market_order_is_capped_by_the_mark_published_during_a_slow_place(
     )
 
     assert outcome.eth_wire_price == "2945"
+
+
+class _QuietFeed:
+    """A live feed that publishes nothing by itself. The test publishes for it."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    def add_symbols(self, symbols: Iterable[str]) -> None:
+        return None
+
+    async def start(self) -> None:
+        return None
+
+    async def run(self) -> None:
+        self.started.set()
+        await asyncio.Event().wait()
+
+    async def stop(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize("backend", BUS_BACKENDS)
+def test_a_late_delivered_mark_does_not_replace_a_newer_published_one(
+    backend: str, tmp_path: Path
+) -> None:
+    # A slow handler holds the bus. The feed publishes an old mark, then a new one.
+    # The engine also hears marks on the bus (#565), so the old one is delivered
+    # after the new one was published. The engine must keep the new one.
+    old = MarkTick(symbol="BTC", price=Decimal("40000"), ts_event=1_000, ts_init=1_000)
+    new = MarkTick(symbol="BTC", price=Decimal("40100"), ts_event=2_000, ts_init=2_000)
+    trade = MarketTick(
+        symbol="BTC",
+        price=Decimal("40000"),
+        size=Decimal("1"),
+        aggressor_side=AggressorSide.BUY,
+        trade_id="t-1",
+        seq=1,
+        ts_event=500,
+        ts_init=500,
+    )
+
+    async def main() -> list[MarkTick | None]:
+        bus = make_bus(backend)
+        marks = LatestMarks()
+        feed_bus = MarkingBus(bus, marks)
+        clock = ManualClock()
+        feed = _QuietFeed()
+        engine = Engine(
+            bus=bus,
+            clock=clock,
+            store=SQLiteStore(tmp_path / "saga.db"),
+            exchange=PaperExchange(
+                bus=bus,
+                clock=clock,
+                fill_model=ImmediateFillModel(),
+                genesis_collateral=GENESIS,
+                account_net=dict,
+                applied_fills=lambda cloid: (),
+                resting_orders=list,
+            ),
+            feed=feed,
+            marks=marks,
+        )
+        release = asyncio.Event()
+        held = asyncio.Event()
+        seen: list[MarkTick | None] = []
+
+        async def slow(_: MarketTick) -> None:
+            held.set()
+            await release.wait()
+
+        async def probe(_: MarkTick) -> None:
+            seen.append(engine.portfolio.latest_mark("BTC"))
+
+        bus.subscribe(MarketTick, slow)
+        bus.subscribe(MarkTick, probe)
+        run = asyncio.create_task(engine.run())
+        await asyncio.wait_for(feed.started.wait(), timeout=5)
+        publishes = [asyncio.create_task(feed_bus.publish(trade))]
+        await asyncio.wait_for(held.wait(), timeout=5)
+        # Each from its own task, as a feed does. A Kafka publish returns only
+        # once the bus delivered it. One loop turn starts each publish in order.
+        for mark in (old, new):
+            publishes.append(asyncio.create_task(feed_bus.publish(mark)))
+            await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*publishes), timeout=5)
+        await asyncio.wait_for(_until(lambda: len(seen) == 2), timeout=5)
+        seen.append(engine.portfolio.latest_mark("BTC"))
+        await asyncio.wait_for(engine.stop(), timeout=5)
+        await asyncio.wait_for(run, timeout=5)
+        return seen
+
+    assert asyncio.run(main()) == [new, new, new]
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    while not condition():
+        await asyncio.sleep(0)

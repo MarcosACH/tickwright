@@ -48,7 +48,7 @@ from tickwright.app.build import (
 )
 from tickwright.app.config import AppSettings
 from tickwright.domain import LeverageBook, LeverageSpec, Side
-from tickwright.engine.marks import LatestMarks
+from tickwright.engine.marks import LatestMarks, MarkingBus
 from tickwright.engine.runner import Engine
 from tickwright.observability.logging import configure_logging
 
@@ -87,7 +87,7 @@ def main() -> int:
     exchange = build_exchange(
         config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
     )
-    feed = build_feed(config, bus=bus, clock=clock)
+    feed = build_feed(config, bus=MarkingBus(bus, marks), clock=clock)
     guard = build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock)
     engine = Engine(
         bus=bus,

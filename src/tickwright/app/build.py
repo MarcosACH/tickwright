@@ -55,7 +55,7 @@ from tickwright.domain import (
 )
 from tickwright.engine.exit_run import ExitJob, Flatten, OperatorCancelAll
 from tickwright.engine.guard import NoopGuard, RealGuard
-from tickwright.engine.marks import LatestMarks
+from tickwright.engine.marks import LatestMarks, MarkingBus
 from tickwright.engine.runner import Engine
 
 # Imported at module top, unlike the kafka/psycopg arms: the venue package is
@@ -405,7 +405,9 @@ def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
     exchange = build_exchange(
         config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
     )
-    feed = build_feed(config, bus=bus, clock=clock)
+    # Only the feed publishes through the view. So a mark is in the view when the
+    # feed publishes it, even while a slow venue call holds the bus (#714).
+    feed = build_feed(config, bus=MarkingBus(bus, marks), clock=clock)
     guard = build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock)
     engine = Engine(
         bus=bus,

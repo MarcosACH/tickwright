@@ -624,6 +624,9 @@ class Engine:
         # The mark is the other input the ledger subscribes to. It moves no
         # money and reaches no store, so a refusal has nothing to leave half
         # done. It subscribes early too, so an old mark is not lost (issue #565).
+        # The feed's bus already wrote the view at publish. This second write
+        # covers a feed on a raw bus and a mark left in the Kafka backlog, and
+        # the view drops it when it is older than the one held (#714).
         self._bus.subscribe(MarkTick, self._on_mark_tick)
         # Start the bus (ADR-0024 step 3): in-memory a no-op; Kafka connects
         # the producer/consumer — before anything can publish. The handlers

@@ -23,7 +23,15 @@ class LatestMarks:
         self._arrived = asyncio.Event()
 
     def observe_mark(self, mark: MarkTick) -> None:
-        """Take ``mark`` as its symbol's latest. Only ``MarkingBus`` calls this at runtime."""
+        """Take ``mark`` as its symbol's latest, unless the view holds a newer one.
+
+        Two paths write here. ``MarkingBus`` writes at publish, and the engine's
+        bus subscription writes at delivery. A delivery can come after a newer
+        publish, so an older mark is dropped (#714).
+        """
+        held = self._marks.get(mark.symbol)
+        if held is not None and mark.ts_event < held.ts_event:
+            return
         self._marks[mark.symbol] = mark
         arrived, self._arrived = self._arrived, asyncio.Event()
         arrived.set()
