@@ -104,13 +104,18 @@ def _after_one_wake(
     btc_place_seconds: float,
     fresh_eth_price: Decimal | None = PRICE["ETH"],
     eth_market: bool = False,
+    wall_clock_step_seconds: float = 0.0,
 ) -> _Outcome:
     """One wake emits a BTC sell, then an ETH sell, as the soak exerciser does.
 
     The venue holds the BTC place for ``btc_place_seconds``. During that call the
     feed publishes a fresh ETH mark at ``fresh_eth_price`` from its own task, as
     ``ConflatingIngress`` does. ``None`` publishes nothing. The ETH sell is a far
-    limit, or a MARKET when ``eth_market`` is set."""
+    limit, or a MARKET when ``eth_market`` is set.
+
+    ``wall_clock_step_seconds`` moves the fresh mark's stamp by that much. A live
+    feed stamps a mark with wall time, and wall time can step back. ``ManualClock``
+    never moves back, so the step is put on the stamp instead."""
     eth_signal = _market_sell("ETH", 2) if eth_market else _far_sell("ETH", 2)
 
     async def main() -> _Outcome:
@@ -130,7 +135,7 @@ def _after_one_wake(
             if orders and orders[0]["a"] == ASSET["BTC"]:
                 clock.advance_to(clock.timestamp_ns() + int(btc_place_seconds * SEC))
             if orders and orders[0]["a"] == ASSET["BTC"] and fresh_eth_price is not None:
-                now = clock.timestamp_ns()
+                now = clock.timestamp_ns() + int(wall_clock_step_seconds * SEC)
                 fresh = MarkTick(symbol="ETH", price=fresh_eth_price, ts_event=now, ts_init=now)
                 feed_tasks.append(asyncio.create_task(feed_bus.publish(fresh)))
                 # One loop turn, so the feed task starts its publish now.
@@ -228,6 +233,24 @@ def test_a_market_order_is_capped_by_the_mark_published_during_a_slow_place(
     # The old mark would give 2850.
     outcome = _after_one_wake(
         backend, btc_place_seconds=1.0, fresh_eth_price=Decimal("3100"), eth_market=True
+    )
+
+    assert outcome.eth_wire_price == "2945"
+
+
+@pytest.mark.parametrize("backend", BUS_BACKENDS)
+def test_a_mark_published_after_the_wall_clock_steps_back_replaces_the_held_one(
+    backend: str,
+) -> None:
+    # The wall clock steps back 5 s, so the fresh ETH mark carries an older stamp
+    # than the one held. It is still the newest mark the feed has. Keeping the old
+    # one would price the MARKET at 3000 x 0.95 = 2850 for as long as the step.
+    outcome = _after_one_wake(
+        backend,
+        btc_place_seconds=1.0,
+        fresh_eth_price=Decimal("3100"),
+        eth_market=True,
+        wall_clock_step_seconds=-5.0,
     )
 
     assert outcome.eth_wire_price == "2945"

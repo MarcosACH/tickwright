@@ -19,19 +19,32 @@ class LatestMarks:
 
     def __init__(self) -> None:
         self._marks: dict[str, MarkTick] = {}
+        # Symbols the feed has published a mark for in this process.
+        self._published: set[str] = set()
         # Replaced on every mark, so a waiter wakes once per mark (#682).
         self._arrived = asyncio.Event()
 
-    def observe_mark(self, mark: MarkTick) -> None:
-        """Take ``mark`` as its symbol's latest, unless the view holds a newer one.
+    def observe_published(self, mark: MarkTick) -> None:
+        """Take ``mark`` as its symbol's latest, because the feed just published it.
 
-        Two paths write here. ``MarkingBus`` writes at publish, and the engine's
-        bus subscription writes at delivery. A delivery can come after a newer
-        publish, so an older mark is dropped (#714).
+        Publish order is arrival order, so the last publish always wins. Stamps
+        are not compared. A live stamp is wall time, and wall time can step back.
         """
-        held = self._marks.get(mark.symbol)
-        if held is not None and mark.ts_event < held.ts_event:
+        self._published.add(mark.symbol)
+        self._take(mark)
+
+    def observe_mark(self, mark: MarkTick) -> None:
+        """Take a mark the bus delivered, unless the feed already published one.
+
+        A delivery can come after a newer publish, so it never replaces a
+        published mark. It still fills a symbol the feed has not published
+        here, like an old mark in the Kafka backlog (#565) or a feed on a raw bus.
+        """
+        if mark.symbol in self._published:
             return
+        self._take(mark)
+
+    def _take(self, mark: MarkTick) -> None:
         self._marks[mark.symbol] = mark
         arrived, self._arrived = self._arrived, asyncio.Event()
         arrived.set()
@@ -77,7 +90,7 @@ class MarkingBus:
         # Before the forward, which may wait behind a slow handler. The mark is
         # received now, even if the bus delivers it later.
         if isinstance(event, MarkTick):
-            self._marks.observe_mark(event)
+            self._marks.observe_published(event)
         await self._bus.publish(event)
 
     async def drain(self) -> None:

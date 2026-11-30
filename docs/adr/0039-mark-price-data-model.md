@@ -20,7 +20,7 @@ The projection is fed the mark by **subscribing to `MarkTick` on the `EventBus`*
 
 - There is now one latest-mark view per process. The projection, the guard, and the adapter's price cap all read it. This replaces "no shared cache" above.
 - A thin wrapper around the bus writes the view, then forwards the mark. Only the feeds get the wrapper. So both feeds and both bus backends are covered, and a new venue's feed cannot forget it.
-- The adapter no longer subscribes to `MarkTick`. The engine still does, and it writes the view on delivery too. That keeps a mark left in the Kafka backlog (#565) and covers an engine built on a feed without the wrapper. The view drops a mark older than the one it holds, so a late delivery cannot overwrite a newer mark. The exit run keeps its subscription, because it only waits for a first mark.
+- The adapter no longer subscribes to `MarkTick`. The engine still does, and it writes the view on delivery too. That keeps a mark left in the Kafka backlog (#565) and covers an engine built on a feed without the wrapper. A delivered mark never replaces a mark the feed published, so a late delivery cannot overwrite a newer mark. A published mark always replaces the held one. The two are not ordered by stamp, because a live stamp is wall time and wall time can step back. Ordering by stamp would freeze the mark for the length of the step, and the guard would read the frozen mark as fresh. The exit run keeps its subscription, because it only waits for a first mark.
 - The adapter cannot import `engine` (ADR-0032), so it reads the view through a small `domain` protocol.
 - Replay stays deterministic. `ReplayFeed` moves the replay clock before it publishes, so the view never holds a mark from the future.
 
