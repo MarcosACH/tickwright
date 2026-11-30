@@ -15,7 +15,6 @@ those reads (ADR-0041 §8). The seam is implemented by ``ScopedPortfolio`` in
 ``scoped_portfolio.py``, which also reads open orders from the ``Cache``.
 """
 
-import asyncio
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -51,6 +50,8 @@ from tickwright.domain import (
     position_view,
 )
 from tickwright.observability import NamedEvent, named_event
+
+from .marks import LatestMarks
 
 _ZERO = Decimal("0")
 
@@ -324,6 +325,7 @@ class PortfolioProjection:
         clock: Clock,
         leverage: LeverageBook = EMPTY_LEVERAGE_BOOK,
         specs: Mapping[str, InstrumentSpec] | None = None,
+        marks: LatestMarks | None = None,
     ) -> None:
         # The venue's declaration, not just the account opened from it: it is
         # what tells the recovery path whether this run's genesis was *declared*
@@ -353,15 +355,11 @@ class PortfolioProjection:
         # the fill stamp is. The Tier-2 recheck reads it (#682), and so does
         # the check after the mode read (#700).
         self._writes_applied = 0
-        # The Tier-2 half, and the asymmetry with the line above is the model:
-        # accumulated ledger state is ordering-critical and so is written
-        # synchronously on the fill path, while a latest-value cache is not —
-        # a slightly-late mark is a slightly-stale valuation, which Tier-2
-        # tolerates by construction, being alert-only and never healed
-        # (ADR-0039). So this half arrives by plain bus subscription.
-        self._marks: dict[str, MarkTick] = {}
-        # Set and replaced on every mark, so a waiter wakes once per mark (#682).
-        self._mark_arrived = asyncio.Event()
+        # The Tier-2 half. It is not ledger state, so it is not written on the
+        # fill path. It is the process's one latest-mark view, written when the
+        # feed publishes, so the guard and this projection read the same mark
+        # even while the bus is held (ADR-0039, #714).
+        self._marks = marks if marks is not None else LatestMarks()
         # The **resolved** per-symbol map (ADR-0044 §2), complete over the
         # strategy-traded set and identical to the one the ``Exchange`` holds,
         # because the composition root resolved it once and injected it twice.
@@ -422,9 +420,7 @@ class PortfolioProjection:
         A late or superseded mark is therefore harmless, which is what licenses
         this half of the projection being bus-fed where Tier-1's is not.
         """
-        self._marks[mark.symbol] = mark
-        arrived, self._mark_arrived = self._mark_arrived, asyncio.Event()
-        arrived.set()
+        self._marks.observe_mark(mark)
 
     async def marks_after(self, observed: Mapping[str, int]) -> None:
         """Return once every symbol in ``observed`` has a mark newer than its stamp.
@@ -433,11 +429,7 @@ class PortfolioProjection:
         reconcile cycle uses this to check a Tier-2 gap again on the next mark
         (#682). It never times out. The caller bounds the wait.
         """
-        while not all(
-            (mark := self._marks.get(symbol)) is not None and mark.ts_event > ts_ns
-            for symbol, ts_ns in observed.items()
-        ):
-            await self._mark_arrived.wait()
+        await self._marks.marks_after(observed)
 
     def latest_mark(self, symbol: str) -> MarkTick | None:
         """The last mark taken for ``symbol``, or ``None`` before the first one.
@@ -446,7 +438,7 @@ class PortfolioProjection:
         age is not checked here. The guard holds the clock, so it judges that
         (ADR-0051).
         """
-        return self._marks.get(symbol)
+        return self._marks.latest_mark(symbol)
 
     def observe_venue_liquidation(self, state: VenueAccountState) -> None:
         """Take the venue's own liquidation prices — Tier-2's other write verb.
@@ -1395,7 +1387,7 @@ class PortfolioProjection:
         claim about which field values a position — and the one that drifted would
         value the book against a different mark than the reading beside it.
         """
-        return {symbol: mark.price for symbol, mark in self._marks.items()}
+        return {symbol: mark.price for symbol, mark in self._marks.by_symbol().items()}
 
     def _rows(self, positions: Iterable[Position] | None = None) -> dict[str, SymbolValuation]:
         """Every symbol's account-grain row, folded once over the book (#304).
@@ -1436,7 +1428,7 @@ class PortfolioProjection:
         is held in it, and which of them matter is the caller's held-ness
         question rather than this fold's.
         """
-        return {symbol: mark.ts_event for symbol, mark in self._marks.items()}
+        return {symbol: mark.ts_event for symbol, mark in self._marks.by_symbol().items()}
 
     def _view(
         self,
@@ -1477,7 +1469,7 @@ class PortfolioProjection:
         missing row is never "no exposure". It is rows built off another book,
         and a fallback here would read that as a flat symbol and hide it.
         """
-        mark = self._marks.get(position.symbol)
+        mark = self._marks.latest_mark(position.symbol)
         return position_view(
             position,
             row=rows[position.symbol],
