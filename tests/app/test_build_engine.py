@@ -34,6 +34,7 @@ from tickwright.adapters.paper import PaperExchange, PaperExchangeConfig
 from tickwright.adapters.store import SQLiteStore, SQLiteStoreConfig
 from tickwright.app.build import (
     StrategyLoadRefusal,
+    assemble_engine,
     build_bus,
     build_clock,
     build_engine,
@@ -49,6 +50,7 @@ from tickwright.domain import (
     AggressorSide,
     FillReport,
     InstrumentSpec,
+    LeverageBook,
     LeverageOutOfBounds,
     LeverageSpec,
     MarketOrder,
@@ -1188,6 +1190,71 @@ def test_the_model_and_the_venue_receive_the_identical_resolved_map(tmp_path: Pa
     assert len(faults) == 1
     assert "LeverageOutOfBounds" in faults[0]["error"]
     assert "BTC" in faults[0]["error"]
+
+
+def test_an_assembled_engine_hands_the_caller_s_leverage_book_to_the_ledger_and_the_venue(
+    tmp_path: Path,
+) -> None:
+    # The verify runner registers its own strategies, so config cannot name
+    # their leverage. It hands the book in instead. Both consumers must get it.
+    config = _config(
+        tmp_path,
+        paper={
+            "instrument_specs": {"BTC": replace(_SPEC, max_leverage=40)},
+            "genesis_collateral": GENESIS,
+        },
+    )
+    book = LeverageBook.resolve({"BTC": LeverageSpec(mode="cross", leverage=50)}, traded=["BTC"])
+    engine = assemble_engine(config, bus=InMemoryBus(), leverage=book)
+
+    assert engine.portfolio.leverage_for("BTC") == LeverageSpec(mode="cross", leverage=50)
+
+    with capture_events() as events:
+        exit_code = asyncio.run(engine.run())
+
+    # The venue refuses the 50x its 40x cap cannot carry. So it got the same book.
+    assert exit_code != 0
+    faults = [event for event in events if event["event"] == NamedEvent.ENGINE_FAULTED]
+    assert len(faults) == 1
+    assert "LeverageOutOfBounds" in faults[0]["error"]
+
+
+def test_an_assembled_engine_reads_the_mark_its_feed_published_before_the_bus_delivers_it(
+    tmp_path: Path,
+) -> None:
+    # A handler ahead of the engine's holds the mark's delivery, as a slow venue
+    # call holds the bus (#714). The engine must read the mark anyway. That only
+    # holds when the feed and the engine share one view.
+    ticks = tmp_path / "ticks.jsonl"
+    ticks.write_text(
+        '{"symbol": "BTC", "price": "42000", "size": "1", "aggressor_side": "buy",'
+        ' "trade_id": "t1", "ts_event": 1000}\n'
+    )
+    config = _config(tmp_path, replay={"path": ticks})
+
+    async def main() -> MarkTick | None:
+        bus = InMemoryBus()
+        engine = assemble_engine(config, bus=bus, leverage=resolve_leverage(config))
+        held = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow(_: MarkTick) -> None:
+            held.set()
+            await release.wait()
+
+        # Subscribed before the run, so it is ahead of the engine's own handler.
+        bus.subscribe(MarkTick, slow)
+        run = asyncio.create_task(engine.run())
+        await asyncio.wait_for(held.wait(), timeout=5)
+        seen = engine.portfolio.latest_mark("BTC")
+        release.set()
+        await engine.stop()
+        await run
+        return seen
+
+    seen = asyncio.run(main())
+
+    assert seen is not None and seen.price == Decimal("42000")
 
 
 def test_a_live_run_reads_the_leverage_without_touching_a_paper_block(
