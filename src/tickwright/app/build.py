@@ -38,6 +38,7 @@ from tickwright.domain import (
     EventBus,
     Exchange,
     InstrumentSpec,
+    LatestMarkReader,
     LeverageBook,
     MarketFeed,
     Order,
@@ -54,6 +55,7 @@ from tickwright.domain import (
 )
 from tickwright.engine.exit_run import ExitJob, Flatten, OperatorCancelAll
 from tickwright.engine.guard import NoopGuard, RealGuard
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 
 # Imported at module top, unlike the kafka/psycopg arms: the venue package is
@@ -113,8 +115,12 @@ def build_exchange(
     clock: Clock,
     store: Store,
     leverage: LeverageBook,
+    marks: LatestMarkReader,
 ) -> Exchange:
     """Select the venue.
+
+    ``marks`` is the process's one latest-mark view. The live venue caps a
+    MARKET by it, so it must be the view the engine holds (#714).
 
     ``leverage`` is **required**, unlike the adapters' own defaulted parameter:
     this is the root's builder, and the one thing it can do that a direct
@@ -164,6 +170,7 @@ def build_exchange(
                 config=config.hyperliquid,
                 bus=bus,
                 clock=clock,
+                marks=marks,
                 universe=universe,
                 # The boot guards run before the barrier and so cannot be
                 # barrier steps, but they face the same boot-time venue and
@@ -392,7 +399,12 @@ def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
     # structural rather than a convention two call sites have to keep
     # (ADR-0044 §2).
     leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
+    # One view, handed to the engine and the venue, so the guard, the
+    # portfolio, and the MARKET cap read the same mark (#714).
+    marks = LatestMarks()
+    exchange = build_exchange(
+        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
+    )
     feed = build_feed(config, bus=bus, clock=clock)
     guard = build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock)
     engine = Engine(
@@ -405,6 +417,7 @@ def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
         config=config.engine,
         leverage=leverage,
         exit_job=exit_job,
+        marks=marks,
     )
     if exit_job is not None:
         return engine

@@ -61,6 +61,7 @@ from .exit_run import ExitContext, ExitJob, ExitOutcome, ExitStatus
 from .feed_handle import FeedHandle
 from .guard import NoopGuard
 from .ledger_reconcile import LedgerReconciliation, ValuationBand
+from .marks import LatestMarks
 from .portfolio import PortfolioProjection
 from .reconcile import ReconcileConfig, Reconciler
 from .scoped_portfolio import ScopedPortfolio
@@ -128,6 +129,7 @@ class Engine:
         config: EngineConfig | None = None,
         leverage: LeverageBook = EMPTY_LEVERAGE_BOOK,
         exit_job: ExitJob | None = None,
+        marks: LatestMarks | None = None,
     ) -> None:
         self._bus = bus
         # With a job this is a one-shot exit run (ADR-0052). It boots the same
@@ -162,6 +164,9 @@ class Engine:
             clock=clock,
             leverage=leverage,
             specs=exchange.instrument_specs(),
+            # The one view per process. The root hands the same one to a venue
+            # that prices from the mark, so both read one mark (#714).
+            marks=marks,
         )
         self._execution = ExecutionManager(
             bus=bus,

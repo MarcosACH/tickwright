@@ -60,6 +60,7 @@ from tickwright.domain import (
     VenueOrderView,
     VenueReadFailure,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.observability import NamedEvent
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -96,10 +97,19 @@ def make_exchange(
         signing_key=SecretStr(TEST_SIGNING_KEY),
         slippage_bound=Decimal("0.05"),
     )
+    marks = LatestMarks()
+
+    # Stands in for the feed's ``MarkingBus``: a mark these tests publish
+    # reaches the view the adapter prices from (#714).
+    async def observe(mark: MarkTick) -> None:
+        marks.observe_mark(mark)
+
+    bus.subscribe(MarkTick, observe)
     return HyperliquidExchange(
         config=config,
         bus=bus,
         clock=clock,
+        marks=marks,
         universe=UNIVERSE,
         post=post,
         # The funding socket ``start()`` opens (#300). Its frames are

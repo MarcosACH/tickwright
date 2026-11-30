@@ -49,6 +49,7 @@ from tickwright.domain import (
     TimeInForce,
     derive_cloid,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -157,10 +158,12 @@ def _run_one_life(
         config = HyperliquidConfig(
             testnet=True, symbols=["BTC"], signing_key=SecretStr(TEST_SIGNING_KEY)
         )
+        marks = LatestMarks()
         exchange = HyperliquidExchange(
             config=config,
             bus=bus,
             clock=clock,
+            marks=marks,
             universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
             post=network,
             connect=idle_ws,
@@ -183,6 +186,7 @@ def _run_one_life(
             store=store,
             exchange=exchange,
             feed=HyperliquidFeed(config=config, bus=bus, clock=clock, connect=idle_ws),
+            marks=marks,
         )
         run = asyncio.create_task(engine.run())
         if faults:
@@ -310,10 +314,12 @@ def test_a_stop_during_boot_denies_an_intent_that_arrives_in_the_teardown(
         config = HyperliquidConfig(
             testnet=True, symbols=["BTC"], signing_key=SecretStr(TEST_SIGNING_KEY)
         )
+        marks = LatestMarks()
         exchange = HyperliquidExchange(
             config=config,
             bus=bus,
             clock=clock,
+            marks=marks,
             universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
             post=network,
             connect=idle_ws,
@@ -334,6 +340,7 @@ def test_a_stop_during_boot_denies_an_intent_that_arrives_in_the_teardown(
             store=store,
             exchange=exchange,
             feed=_BacklogArrivesInTheTeardown(broker, intent),
+            marks=marks,
         )
         return await asyncio.wait_for(engine.run(), timeout=5)
 
@@ -516,6 +523,7 @@ def test_a_stop_while_the_venue_is_dark_ends_a_boot_with_a_kafka_backlog(
                 config=config,
                 bus=bus,
                 clock=clock,
+                marks=LatestMarks(),
                 universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
                 post=venue,
                 connect=idle_ws,

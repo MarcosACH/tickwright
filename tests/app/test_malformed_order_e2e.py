@@ -39,6 +39,7 @@ from tickwright.domain import (
     SignalEmitter,
     TimeInForce,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 
 SECOND_NS = 1_000_000_000
@@ -141,7 +142,10 @@ def test_a_bad_order_raises_in_the_strategy_and_the_engine_keeps_trading(
     clock = build_clock(config)
     store = build_store(config)
     leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
+    marks = LatestMarks()
+    exchange = build_exchange(
+        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
+    )
     engine = Engine(
         bus=bus,
         clock=clock,
@@ -151,6 +155,7 @@ def test_a_bad_order_raises_in_the_strategy_and_the_engine_keeps_trading(
         guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
         config=config.engine,
         leverage=leverage,
+        marks=marks,
     )
     strategy = SendsABadOrderOnce(engine.emitter_for("buyer"), order_type=order_type, price=price)
     engine.register(strategy, symbols={"BTC"})

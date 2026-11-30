@@ -36,6 +36,7 @@ from tickwright.domain import (
     VenueSubscriptionUnreachable,
 )
 from tickwright.engine.checkpoint import Checkpointer
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.portfolio import PortfolioProjection
 from tickwright.venues.hyperliquid import (
     HyperliquidConfig,
@@ -74,6 +75,7 @@ def make_exchange(
         config=config,
         bus=bus,
         clock=clock,
+        marks=LatestMarks(),
         universe=UNIVERSE,
         post=post,
         connect=connect,

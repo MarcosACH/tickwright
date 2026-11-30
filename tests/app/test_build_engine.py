@@ -63,6 +63,7 @@ from tickwright.domain import (
     wake_interval_refusal,
 )
 from tickwright.engine.guard import NoopGuard, RealGuard
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 from tickwright.observability.catalog import NamedEvent
 from tickwright.observability.testing import capture_events
@@ -158,6 +159,7 @@ def test_exchange_discriminant_selects_the_paper_exchange(tmp_path: Path) -> Non
         clock=ManualClock(),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
     assert isinstance(exchange, PaperExchange)
     # The venue owns the specs (ADR-0031): config flowed through to the seam.
@@ -186,6 +188,7 @@ def test_exchange_discriminant_selects_hyperliquid_with_meta_sourced_specs(
         clock=LiveClock(),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
 
     assert isinstance(exchange, HyperliquidExchange)
@@ -235,6 +238,7 @@ def test_the_hyperliquid_arm_hands_the_adapter_the_engine_s_startup_budget(
         clock=clock,
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
 
     with pytest.raises(VenueAccountModeUnreadable):
@@ -328,6 +332,7 @@ def test_the_hyperliquid_arm_hands_the_adapter_the_engine_s_open_order_interval(
         clock=clock,
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
     ref = OrderRef(cloid=cloid, symbol="BTC", quantity=Decimal("0.5"))
 
@@ -1019,6 +1024,7 @@ def _fill_price_from_built_paper(config: AppConfig) -> Decimal:
         clock=ManualClock(start_ns=1_000),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
     fills: list[FillReport] = []
     bus.subscribe(FillReport, lambda r: _record_fill(fills, r))
@@ -1174,6 +1180,7 @@ def test_a_live_run_reads_the_leverage_without_touching_a_paper_block(
         clock=LiveClock(),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
 
     with pytest.raises(LeverageOutOfBounds) as refusal:

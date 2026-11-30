@@ -45,6 +45,7 @@ from tickwright.domain import (
     SignalEmitter,
     TimeInForce,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 
 SECOND_NS = 1_000_000_000
@@ -195,7 +196,10 @@ def _wire(
     clock = build_clock(config)
     store = build_store(config)
     leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
+    marks = LatestMarks()
+    exchange = build_exchange(
+        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
+    )
     engine = Engine(
         bus=bus,
         clock=clock,
@@ -205,6 +209,7 @@ def _wire(
         guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
         config=config.engine,
         leverage=leverage,
+        marks=marks,
     )
     strategy = ScriptedStrategy(
         emitter=engine.emitter_for("scripted"),

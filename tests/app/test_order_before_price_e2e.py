@@ -38,6 +38,7 @@ from tickwright.domain import (
     SignalEmitter,
     TimeInForce,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 
 SECOND_NS = 1_000_000_000
@@ -125,7 +126,10 @@ def test_an_order_before_the_first_price_fails_and_the_engine_keeps_trading(
     clock = build_clock(config)
     store = build_store(config)
     leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
+    marks = LatestMarks()
+    exchange = build_exchange(
+        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
+    )
     engine = Engine(
         bus=bus,
         clock=clock,
@@ -135,6 +139,7 @@ def test_an_order_before_the_first_price_fails_and_the_engine_keeps_trading(
         guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
         config=config.engine,
         leverage=leverage,
+        marks=marks,
     )
     strategy = BuysBtcOnEveryTick(engine.emitter_for("buyer"))
     engine.register(strategy, symbols={"BTC", "ETH"})

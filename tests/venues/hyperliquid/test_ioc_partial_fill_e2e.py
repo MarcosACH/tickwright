@@ -45,6 +45,7 @@ from tickwright.domain import (
 )
 from tickwright.domain.enums import AggressorSide
 from tickwright.engine.execution import ExecutionManager
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.reconcile import PassResult, ReconcileConfig, Reconciler
 from tickwright.venues.hyperliquid import (
     HyperliquidConfig,
@@ -86,12 +87,14 @@ def _run(
         bus = InMemoryBus()
         clock = ManualClock(start_ns=NS)
         config = ReconcileConfig()
+        marks = LatestMarks()
         exchange = HyperliquidExchange(
             config=HyperliquidConfig(
                 testnet=True, symbols=["BTC"], signing_key=SecretStr(TEST_SIGNING_KEY)
             ),
             bus=bus,
             clock=clock,
+            marks=marks,
             universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
             post=post,
             startup_timeout_seconds=60.0,
@@ -111,9 +114,7 @@ def _run(
                 ts_init=NS,
             )
         )
-        await exchange.on_mark(
-            MarkTick(symbol="BTC", price=Decimal("104000"), ts_event=NS, ts_init=NS)
-        )
+        marks.observe_mark(MarkTick(symbol="BTC", price=Decimal("104000"), ts_event=NS, ts_init=NS))
         store = SQLiteStore(":memory:")
         checks = checkpointer(store, clock=clock)
         manager = ExecutionManager(bus=bus, exchange=exchange, checkpointer=checks)

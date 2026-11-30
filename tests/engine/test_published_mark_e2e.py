@@ -6,6 +6,7 @@ Real code everywhere except the HTTP transport and the clock (ADR-0022).
 """
 
 import asyncio
+from dataclasses import dataclass
 from decimal import Decimal
 
 import pytest
@@ -17,8 +18,10 @@ from pydantic import SecretStr
 from tickwright.adapters.clock import ManualClock
 from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import (
+    AggressorSide,
     ExecutionReport,
     InstrumentSpec,
+    MarketTick,
     MarkTick,
     OrderState,
     OrderType,
@@ -70,16 +73,43 @@ def _far_sell(symbol: str, seq: int) -> PlaceSignal:
     )
 
 
-def _states_after_one_wake(
-    backend: str, *, btc_place_seconds: float, fresh_eth_mark: bool = True
-) -> dict[str, OrderState]:
+def _market_sell(symbol: str, seq: int) -> PlaceSignal:
+    return PlaceSignal(
+        ts_event=NS,
+        ts_init=NS,
+        strategy_id="soak",
+        symbol=symbol,
+        seq=seq,
+        side=Side.SELL,
+        quantity=QTY[symbol],
+        order_type=OrderType.MARKET,
+        time_in_force=TimeInForce.IOC,
+    )
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    states: dict[str, OrderState]
+    # The price the ETH order went out at, or None if it never reached the venue.
+    eth_wire_price: str | None
+
+
+def _after_one_wake(
+    backend: str,
+    *,
+    btc_place_seconds: float,
+    fresh_eth_price: Decimal | None = PRICE["ETH"],
+    eth_market: bool = False,
+) -> _Outcome:
     """One wake emits a BTC sell, then an ETH sell, as the soak exerciser does.
 
     The venue holds the BTC place for ``btc_place_seconds``. During that call the
-    feed publishes a fresh ETH mark from its own task, as ``ConflatingIngress``
-    does, unless ``fresh_eth_mark`` is false. Returns each order's state."""
+    feed publishes a fresh ETH mark at ``fresh_eth_price`` from its own task, as
+    ``ConflatingIngress`` does. ``None`` publishes nothing. The ETH sell is a far
+    limit, or a MARKET when ``eth_market`` is set."""
+    eth_signal = _market_sell("ETH", 2) if eth_market else _far_sell("ETH", 2)
 
-    async def main() -> dict[str, OrderState]:
+    async def main() -> _Outcome:
         bus = make_bus(backend)
         marks = LatestMarks()
         # The feed's bus. Only the feed publishes marks, and only through this.
@@ -87,14 +117,17 @@ def _states_after_one_wake(
         clock = ManualClock(start_ns=NS)
         venue = FakeExchangeApi({"order": resting_response(oid=91)})
         feed_tasks: list[asyncio.Task[None]] = []
+        eth_wire_prices: list[str] = []
 
         async def post(url: str, payload: dict) -> object:
             orders = (payload.get("action") or {}).get("orders") or []
+            if orders and orders[0]["a"] == ASSET["ETH"]:
+                eth_wire_prices.append(orders[0]["p"])
             if orders and orders[0]["a"] == ASSET["BTC"]:
                 clock.advance_to(clock.timestamp_ns() + int(btc_place_seconds * SEC))
-            if orders and orders[0]["a"] == ASSET["BTC"] and fresh_eth_mark:
+            if orders and orders[0]["a"] == ASSET["BTC"] and fresh_eth_price is not None:
                 now = clock.timestamp_ns()
-                fresh = MarkTick(symbol="ETH", price=PRICE["ETH"], ts_event=now, ts_init=now)
+                fresh = MarkTick(symbol="ETH", price=fresh_eth_price, ts_event=now, ts_init=now)
                 feed_tasks.append(asyncio.create_task(feed_bus.publish(fresh)))
                 # One loop turn, so the feed task starts its publish now.
                 await asyncio.sleep(0)
@@ -106,6 +139,7 @@ def _states_after_one_wake(
             ),
             bus=bus,
             clock=clock,
+            marks=marks,
             universe=HyperliquidUniverse(specs=SPECS, asset_indices=ASSET),
             post=post,
             startup_timeout_seconds=60.0,
@@ -121,7 +155,7 @@ def _states_after_one_wake(
 
         async def on_wake(wake: Wake) -> None:
             await bus.publish(_far_sell("BTC", 1))
-            await bus.publish(_far_sell("ETH", 2))
+            await bus.publish(eth_signal)
 
         bus.subscribe(PlaceSignal, manager.on_signal)
         bus.subscribe(ExecutionReport, manager.on_execution_report)
@@ -132,15 +166,30 @@ def _states_after_one_wake(
                 await feed_bus.publish(
                     MarkTick(symbol=symbol, price=PRICE[symbol], ts_event=NS, ts_init=NS)
                 )
+                # A MARKET is also bounded by the last trade (ADR-0059).
+                await feed_bus.publish(
+                    MarketTick(
+                        symbol=symbol,
+                        price=PRICE[symbol],
+                        size=Decimal("1"),
+                        aggressor_side=AggressorSide.BUY,
+                        trade_id="t",
+                        seq=0,
+                        ts_event=NS,
+                        ts_init=NS,
+                    )
+                )
             await bus.publish(Wake(strategy_id="soak", ts_event=NS, ts_init=NS))
             await asyncio.gather(*feed_tasks)
             await bus.drain()
             states = {}
-            for signal in (_far_sell("BTC", 1), _far_sell("ETH", 2)):
+            for signal in (_far_sell("BTC", 1), eth_signal):
                 order = store.get_order(derive_cloid(signal.signal_id))
                 assert order is not None
                 states[signal.symbol] = order.state
-            return states
+            return _Outcome(
+                states=states, eth_wire_price=eth_wire_prices[0] if eth_wire_prices else None
+            )
         finally:
             await bus.close()
             store.close()
@@ -152,15 +201,29 @@ def _states_after_one_wake(
 def test_a_slow_place_on_one_symbol_does_not_deny_another_on_a_fresh_mark(backend: str) -> None:
     # 10.1 s is past the default mark max age of 10 s. The ETH mark from before
     # the wake is that old when ETH is checked, but a fresh one was published.
-    states = _states_after_one_wake(backend, btc_place_seconds=10.1)
+    outcome = _after_one_wake(backend, btc_place_seconds=10.1)
 
-    assert states == {"BTC": OrderState.LIVE, "ETH": OrderState.LIVE}
+    assert outcome.states == {"BTC": OrderState.LIVE, "ETH": OrderState.LIVE}
 
 
 @pytest.mark.parametrize("backend", BUS_BACKENDS)
 def test_a_mark_older_than_the_max_age_still_denies_after_a_slow_place(backend: str) -> None:
     # The same slow BTC place, but the feed publishes nothing new for ETH. The newest
     # ETH mark is 10.1 s old at check time, past the 10 s max age.
-    states = _states_after_one_wake(backend, btc_place_seconds=10.1, fresh_eth_mark=False)
+    outcome = _after_one_wake(backend, btc_place_seconds=10.1, fresh_eth_price=None)
 
-    assert states == {"BTC": OrderState.LIVE, "ETH": OrderState.DENIED}
+    assert outcome.states == {"BTC": OrderState.LIVE, "ETH": OrderState.DENIED}
+
+
+@pytest.mark.parametrize("backend", BUS_BACKENDS)
+def test_a_market_order_is_capped_by_the_mark_published_during_a_slow_place(
+    backend: str,
+) -> None:
+    # The ETH mark moves from 3000 to 3100 while the BTC place is slow. A sell
+    # takes no less than the mark less the 5% slippage bound: 3100 x 0.95.
+    # The old mark would give 2850.
+    outcome = _after_one_wake(
+        backend, btc_place_seconds=1.0, fresh_eth_price=Decimal("3100"), eth_market=True
+    )
+
+    assert outcome.eth_wire_price == "2945"

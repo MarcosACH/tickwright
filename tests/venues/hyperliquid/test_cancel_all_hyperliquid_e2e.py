@@ -37,6 +37,7 @@ from tickwright.domain import (
     Side,
 )
 from tickwright.engine.exit_run import OperatorCancelAll
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -178,12 +179,14 @@ def _cancel_all(
     clock = ManualClock(start_ns=(ACK_MS + 60_000) * 1_000_000)
     store = SQLiteStore(tmp_path / "saga.db")
     store.checkpoint(_acked_saga(), ts_ns=500)
+    marks = LatestMarks()
     exchange = HyperliquidExchange(
         config=HyperliquidConfig(
             testnet=True, symbols=["BTC"], signing_key=SecretStr(TEST_SIGNING_KEY)
         ),
         bus=bus,
         clock=clock,
+        marks=marks,
         universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
         post=post,
         connect=idle_ws,
@@ -206,6 +209,7 @@ def _cancel_all(
         exchange=exchange,
         feed=ReplayFeed(path=_ticks(tmp_path / "ticks.jsonl"), bus=bus, clock=clock),
         exit_job=OperatorCancelAll(),
+        marks=marks,
     )
 
     with capture_events() as logs:
