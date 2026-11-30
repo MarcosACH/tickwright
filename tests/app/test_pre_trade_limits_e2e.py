@@ -283,7 +283,7 @@ def _wire(config: AppConfig, steps: Sequence[Step], *, bus: EventBus | None = No
         clock=clock,
         store=store,
         exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock),
+        feed=build_feed(config, bus=bus, clock=clock, marks=marks),
         guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
         config=config.engine,
         leverage=leverage,

@@ -135,7 +135,7 @@ def test_an_order_before_the_first_price_fails_and_the_engine_keeps_trading(
         clock=clock,
         store=store,
         exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock),
+        feed=build_feed(config, bus=bus, clock=clock, marks=marks),
         guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
         config=config.engine,
         leverage=leverage,

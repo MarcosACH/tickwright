@@ -53,6 +53,7 @@ from tickwright.domain import (
     LeverageSpec,
     MarketOrder,
     MarketTick,
+    MarkTick,
     OrderRef,
     OrderState,
     Side,
@@ -356,13 +357,63 @@ def test_the_hyperliquid_exchange_requires_a_signing_key(tmp_path: Path) -> None
 
 
 def test_feed_discriminant_selects_the_replay_feed(tmp_path: Path) -> None:
-    feed = build_feed(_config(tmp_path, feed="replay"), bus=InMemoryBus(), clock=ManualClock())
+    feed = build_feed(
+        _config(tmp_path, feed="replay"),
+        bus=InMemoryBus(),
+        clock=ManualClock(),
+        marks=LatestMarks(),
+    )
     assert isinstance(feed, ReplayFeed)
+
+
+def test_the_built_feed_puts_a_mark_in_the_view_before_the_bus_delivers_it(
+    tmp_path: Path,
+) -> None:
+    # A slow handler holds the bus, as a slow venue call does (#714). The feed's
+    # mark must reach the view anyway, so the guard can judge against it.
+    ticks = tmp_path / "ticks.jsonl"
+    ticks.write_text(
+        '{"symbol": "BTC", "price": "42000", "size": "1", "aggressor_side": "buy",'
+        ' "trade_id": "t1", "ts_event": 1000}\n'
+    )
+    config = _config(tmp_path, replay={"path": ticks})
+
+    async def main() -> tuple[MarkTick | None, list[MarkTick]]:
+        bus = InMemoryBus()
+        marks = LatestMarks()
+        feed = build_feed(config, bus=bus, clock=ManualClock(), marks=marks)
+        release = asyncio.Event()
+        held = asyncio.Event()
+        delivered: list[MarkTick] = []
+
+        async def slow(_: MarketTick) -> None:
+            held.set()
+            await release.wait()
+
+        async def deliver(mark: MarkTick) -> None:
+            delivered.append(mark)
+
+        bus.subscribe(MarketTick, slow)
+        bus.subscribe(MarkTick, deliver)
+        holder = asyncio.create_task(bus.publish(_market_tick("41000")))
+        await asyncio.wait_for(held.wait(), timeout=5)
+        await feed.start()
+        await asyncio.wait_for(feed.run(), timeout=5)
+        seen = (marks.latest_mark("BTC"), list(delivered))
+        release.set()
+        await asyncio.wait_for(holder, timeout=5)
+        await feed.stop()
+        return seen
+
+    in_view, delivered = asyncio.run(main())
+
+    assert in_view is not None and in_view.price == Decimal("42000")
+    assert delivered == []
 
 
 def test_feed_discriminant_selects_the_hyperliquid_feed(tmp_path: Path) -> None:
     config = _config(tmp_path, feed="hyperliquid", hyperliquid={"symbols": ["BTC"]})
-    feed = build_feed(config, bus=InMemoryBus(), clock=LiveClock())
+    feed = build_feed(config, bus=InMemoryBus(), clock=LiveClock(), marks=LatestMarks())
     assert isinstance(feed, HyperliquidFeed)
 
 

@@ -302,7 +302,11 @@ def build_clock(config: AppConfig) -> Clock:
             assert_never(unreachable)
 
 
-def build_feed(config: AppConfig, *, bus: EventBus, clock: Clock) -> MarketFeed:
+def build_feed(config: AppConfig, *, bus: EventBus, clock: Clock, marks: LatestMarks) -> MarketFeed:
+    # The feed publishes through the view. So a mark is in the view when the
+    # feed publishes it, even while a slow venue call holds the bus (#714).
+    # ``marks`` is required, so no caller can build a feed that skips the view.
+    bus = MarkingBus(bus, marks)
     match config.feed:
         case "replay":
             # Both narrowings hold by construction: config validation requires
@@ -405,9 +409,7 @@ def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
     exchange = build_exchange(
         config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
     )
-    # Only the feed publishes through the view. So a mark is in the view when the
-    # feed publishes it, even while a slow venue call holds the bus (#714).
-    feed = build_feed(config, bus=MarkingBus(bus, marks), clock=clock)
+    feed = build_feed(config, bus=bus, clock=clock, marks=marks)
     guard = build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock)
     engine = Engine(
         bus=bus,

@@ -151,7 +151,7 @@ def test_a_bad_order_raises_in_the_strategy_and_the_engine_keeps_trading(
         clock=clock,
         store=store,
         exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock),
+        feed=build_feed(config, bus=bus, clock=clock, marks=marks),
         guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
         config=config.engine,
         leverage=leverage,
