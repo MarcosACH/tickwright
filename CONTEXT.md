@@ -729,6 +729,10 @@ adding an impl adds **one arm** at the top of the app, touching no adapter and n
 **No plugin registry and no discovery** (a deliberate non-goal). See ADR-0032, ADR-0021. Strategies
 are the one exception to the `match`. Config names each strategy by import path, and the engine
 imports that one class (ADR-0061).
+The wiring itself is `assemble_engine(config, bus=, leverage=)`. It builds the engine with no
+strategy registered. `build_engine` calls it. So do tests and the verify runner that register their
+own strategies. Some parts reach more than one reader, like the latest-mark view (#714). A copy of
+the wiring could hand two readers different ones.
 _Avoid_: registry, plugin loader, DI container (implies the rejected runtime-pluggability surface).
 
 **Dependency direction** (adapter isolation):

@@ -32,11 +32,8 @@ from tickwright.adapters.feed import ReplayFeedConfig
 from tickwright.adapters.paper import PaperExchangeConfig
 from tickwright.adapters.store import PostgresStoreConfig, SQLiteStoreConfig
 from tickwright.app.build import (
+    assemble_engine,
     build_bus,
-    build_clock,
-    build_exchange,
-    build_feed,
-    build_guard,
     build_store,
     resolve_leverage,
 )
@@ -56,7 +53,6 @@ from tickwright.domain import (
     TimeInForce,
 )
 from tickwright.engine.guard import PreTradeLimits, RateCap, SymbolLimits
-from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 
 SECOND_NS = 1_000_000_000
@@ -269,26 +265,9 @@ class _Life:
 
 
 def _wire(config: AppConfig, steps: Sequence[Step], *, bus: EventBus | None = None) -> _Life:
-    """``build_engine`` with the scripted strategy registered and the bus swappable."""
+    """The root's engine with the scripted strategy registered and the bus swappable."""
     bus = bus if bus is not None else build_bus(config)
-    clock = build_clock(config)
-    store = build_store(config)
-    leverage = resolve_leverage(config)
-    marks = LatestMarks()
-    exchange = build_exchange(
-        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
-    )
-    engine = Engine(
-        bus=bus,
-        clock=clock,
-        store=store,
-        exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock, marks=marks),
-        guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
-        config=config.engine,
-        leverage=leverage,
-        marks=marks,
-    )
+    engine = assemble_engine(config, bus=bus, leverage=resolve_leverage(config))
     strategy = ScriptedStrategy(
         emitter=engine.emitter_for("scripted"),
         script={step.ts_ns: step.orders for step in steps},

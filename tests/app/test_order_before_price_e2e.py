@@ -18,15 +18,7 @@ from never_wakes import NeverWakes
 from tickwright.adapters.feed import ReplayFeedConfig
 from tickwright.adapters.paper import PaperExchangeConfig
 from tickwright.adapters.store import SQLiteStoreConfig
-from tickwright.app.build import (
-    build_bus,
-    build_clock,
-    build_exchange,
-    build_feed,
-    build_guard,
-    build_store,
-    resolve_leverage,
-)
+from tickwright.app.build import build_engine
 from tickwright.app.config import AppConfig
 from tickwright.domain import (
     InstrumentSpec,
@@ -38,8 +30,6 @@ from tickwright.domain import (
     SignalEmitter,
     TimeInForce,
 )
-from tickwright.engine.marks import LatestMarks
-from tickwright.engine.runner import Engine
 
 SECOND_NS = 1_000_000_000
 
@@ -122,25 +112,8 @@ def test_an_order_before_the_first_price_fails_and_the_engine_keeps_trading(
         # the venue side, so the guard steps aside.
         guard="noop",
     )
-    bus = build_bus(config)
-    clock = build_clock(config)
-    store = build_store(config)
-    leverage = resolve_leverage(config)
-    marks = LatestMarks()
-    exchange = build_exchange(
-        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
-    )
-    engine = Engine(
-        bus=bus,
-        clock=clock,
-        store=store,
-        exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock, marks=marks),
-        guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
-        config=config.engine,
-        leverage=leverage,
-        marks=marks,
-    )
+    # The config names no strategy, so the root registers none. The test adds its own.
+    engine = build_engine(config)
     strategy = BuysBtcOnEveryTick(engine.emitter_for("buyer"))
     engine.register(strategy, symbols={"BTC", "ETH"})
 
