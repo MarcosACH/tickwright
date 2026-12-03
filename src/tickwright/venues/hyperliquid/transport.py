@@ -5,7 +5,8 @@ JSON to the venue, while the feed and the funding ingest hold open a websocket.
 Both live here because both are consumed by more than one adapter, and neither
 belongs to the adapter that happened to need it first. Failures surface as
 ``OSError`` (``TimeoutError`` included), the connectivity-guard vocabulary every
-caller keys on.
+caller keys on. The one exception is a JSON body that does not decode. A body
+arrived, so it is ``UnreadableBody``, a ``ValueError`` (ADR-0048 §1).
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -18,8 +19,9 @@ if TYPE_CHECKING:
 
 type PostJson = Callable[[str, dict[str, Any]], Awaitable[object]]
 """POSTs ``payload`` as JSON to ``url`` and returns the decoded response,
-raising ``OSError`` (``TimeoutError`` included) on transport failure, and
-``IpRateLimited`` on an HTTP 429. Defaults to the real client; tests inject fakes."""
+raising ``OSError`` (``TimeoutError`` included) on transport failure,
+``IpRateLimited`` on an HTTP 429, and ``UnreadableBody`` on a JSON body that
+does not decode. Defaults to the real client; tests inject fakes."""
 
 
 HTTP_TIMEOUT_SECONDS = 30.0
@@ -39,6 +41,19 @@ class IpRateLimited(ConnectionError):
     """
 
 
+class UnreadableBody(ValueError):
+    """The venue answered with a JSON body that does not decode.
+
+    A body arrived, so this is not a failed send. ADR-0048 §1 files it as an
+    unreadable body, so it is a ``ValueError`` and never an ``OSError``. ``body``
+    is the text that arrived, so the read can quote it.
+    """
+
+    def __init__(self, url: str, body: str) -> None:
+        super().__init__(f"hyperliquid response from {url} is not JSON")
+        self.body = body
+
+
 async def post_json(url: str, payload: dict[str, Any]) -> object:
     """The real transport. Imported lazily so the package stays light until a
     live component is actually built (mirrors the feed's websockets import)."""
@@ -51,11 +66,23 @@ async def post_json(url: str, payload: dict[str, Any]) -> object:
                 if response.status == 429:
                     raise IpRateLimited(f"hyperliquid request to {url} hit the IP rate limit")
                 response.raise_for_status()
-                return await response.json()
+                try:
+                    return await response.json()
+                except ValueError as exc:
+                    # Only the decode is guarded. The body is already read, so
+                    # text() sends nothing, and "replace" means it cannot raise.
+                    raise UnreadableBody(url, await response.text(errors="replace")) from exc
     except aiohttp.ClientError as exc:
         # Non-OSError client failures (an HTTP error status, a broken payload)
         # join the one failure vocabulary the connectivity guard keys on.
         raise ConnectionError(f"hyperliquid request to {url} failed: {exc}") from exc
+    except TimeoutError as exc:
+        # aiohttp raises a bare TimeoutError, and str() of it is "". The read logs
+        # str(exc), so without a message the log cannot say it timed out (#715).
+        # It stays a TimeoutError, so it is still the OSError the guards key on.
+        raise TimeoutError(
+            f"hyperliquid request to {url} timed out after {HTTP_TIMEOUT_SECONDS:g} s"
+        ) from exc
 
 
 @dataclass(frozen=True)

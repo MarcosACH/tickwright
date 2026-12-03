@@ -68,7 +68,7 @@ from tickwright.venues.hyperliquid import (
     HyperliquidExchange,
     HyperliquidUniverse,
 )
-from tickwright.venues.hyperliquid.transport import IpRateLimited
+from tickwright.venues.hyperliquid.transport import IpRateLimited, UnreadableBody
 
 CLOID = "0x" + "ab" * 16
 UNACKED_REF = OrderRef(cloid=CLOID, symbol="BTC")
@@ -1581,6 +1581,7 @@ def test_fetch_order_fails_when_the_fills_read_behind_a_dropped_record_fails() -
     for failure, verdict in (
         (ConnectionError("reset"), VenueReadFailure.SEND_FAILED),
         ({"unexpected": 1}, VenueReadFailure.UNREADABLE_BODY),
+        (UnreadableBody("https://venue/info", "{not json"), VenueReadFailure.UNREADABLE_BODY),
     ):
         post = FakeExchangeApi(
             {"orderStatus": {"status": "unknownOid"}, "userFillsByTime": failure}
@@ -1885,6 +1886,36 @@ def test_an_unreadable_placement_body_is_named_with_the_body_it_could_not_read()
 
     (failed,) = [e for e in events if e["event"] == NamedEvent.EXCHANGE_REQUEST_FAILED]
     assert "keys=['status', 'response']" in str(failed["error"])
+
+
+def test_a_placement_answer_that_is_not_json_is_an_unreadable_body_quoting_the_text() -> None:
+    # The venue answered, so the order may have landed and no refusal goes out.
+    # Reconcile-by-cloid resolves it, as for any unreadable placement body.
+    # Before, the decode error escaped the read and faulted the run.
+    post = FakeExchangeApi({"order": UnreadableBody("https://venue/exchange", "{not json")})
+
+    with capture_events() as events:
+        reports = asyncio.run(
+            place_and_collect_reports(post, limit_order(Side.BUY, "0.5", "42000"))
+        )
+
+    assert reports == []
+    (failed,) = [e for e in events if e["event"] == NamedEvent.EXCHANGE_REQUEST_FAILED]
+    assert failed["request"] == "place"
+    assert "{not json" in str(failed["error"])
+
+
+def test_a_plain_value_error_from_the_placement_send_faults_the_run() -> None:
+    # The read catches UnreadableBody by name, not ValueError. The send also
+    # signs, so a ValueError there is a bug in this process. Read as a venue
+    # failure, it would leave the order to reconcile and the run would go on.
+    post = FakeExchangeApi({"order": ValueError("a signing bug")})
+
+    with capture_events() as events:
+        with pytest.raises(ValueError, match="a signing bug"):
+            asyncio.run(place_and_collect_reports(post, limit_order(Side.BUY, "0.5", "42000")))
+
+    assert not [e for e in events if e["event"] == NamedEvent.EXCHANGE_REQUEST_FAILED]
 
 
 class _HandlerFailure(ValueError):
