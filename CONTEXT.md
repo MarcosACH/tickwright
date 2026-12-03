@@ -488,6 +488,9 @@ The snapshot the [[PreTradeGuard]] judges an order against, for one symbol and o
 the [[Account net size]], the unfilled remainder of same-side open orders, and the latest mark with
 its time. The [[Checkpointer]] builds it. The [[ExecutionManager]] passes it into each check. It
 makes no judgment itself. See ADR-0051.
+The latest mark is the newest one the feed has published, even if the bus has not delivered it yet.
+A mark waiting in the bus queue is not stale. Its age is measured at check time, just before the
+send (#714).
 _Avoid_: exposure, risk view.
 
 **Kill-switch**:
@@ -726,6 +729,10 @@ adding an impl adds **one arm** at the top of the app, touching no adapter and n
 **No plugin registry and no discovery** (a deliberate non-goal). See ADR-0032, ADR-0021. Strategies
 are the one exception to the `match`. Config names each strategy by import path, and the engine
 imports that one class (ADR-0061).
+The wiring itself is `assemble_engine(config, bus=, leverage=)`. It builds the engine with no
+strategy registered. `build_engine` calls it. So do tests and the verify runner that register their
+own strategies. Some parts reach more than one reader, like the latest-mark view (#714). A copy of
+the wiring could hand two readers different ones.
 _Avoid_: registry, plugin loader, DI container (implies the rejected runtime-pluggability surface).
 
 **Dependency direction** (adapter isolation):

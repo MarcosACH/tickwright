@@ -34,6 +34,7 @@ from tickwright.adapters.paper import PaperExchange, PaperExchangeConfig
 from tickwright.adapters.store import SQLiteStore, SQLiteStoreConfig
 from tickwright.app.build import (
     StrategyLoadRefusal,
+    assemble_engine,
     build_bus,
     build_clock,
     build_engine,
@@ -49,10 +50,12 @@ from tickwright.domain import (
     AggressorSide,
     FillReport,
     InstrumentSpec,
+    LeverageBook,
     LeverageOutOfBounds,
     LeverageSpec,
     MarketOrder,
     MarketTick,
+    MarkTick,
     OrderRef,
     OrderState,
     Side,
@@ -63,6 +66,7 @@ from tickwright.domain import (
     wake_interval_refusal,
 )
 from tickwright.engine.guard import NoopGuard, RealGuard
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 from tickwright.observability.catalog import NamedEvent
 from tickwright.observability.testing import capture_events
@@ -158,6 +162,7 @@ def test_exchange_discriminant_selects_the_paper_exchange(tmp_path: Path) -> Non
         clock=ManualClock(),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
     assert isinstance(exchange, PaperExchange)
     # The venue owns the specs (ADR-0031): config flowed through to the seam.
@@ -186,6 +191,7 @@ def test_exchange_discriminant_selects_hyperliquid_with_meta_sourced_specs(
         clock=LiveClock(),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
 
     assert isinstance(exchange, HyperliquidExchange)
@@ -235,6 +241,7 @@ def test_the_hyperliquid_arm_hands_the_adapter_the_engine_s_startup_budget(
         clock=clock,
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
 
     with pytest.raises(VenueAccountModeUnreadable):
@@ -328,6 +335,7 @@ def test_the_hyperliquid_arm_hands_the_adapter_the_engine_s_open_order_interval(
         clock=clock,
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
     ref = OrderRef(cloid=cloid, symbol="BTC", quantity=Decimal("0.5"))
 
@@ -351,13 +359,63 @@ def test_the_hyperliquid_exchange_requires_a_signing_key(tmp_path: Path) -> None
 
 
 def test_feed_discriminant_selects_the_replay_feed(tmp_path: Path) -> None:
-    feed = build_feed(_config(tmp_path, feed="replay"), bus=InMemoryBus(), clock=ManualClock())
+    feed = build_feed(
+        _config(tmp_path, feed="replay"),
+        bus=InMemoryBus(),
+        clock=ManualClock(),
+        marks=LatestMarks(),
+    )
     assert isinstance(feed, ReplayFeed)
+
+
+def test_the_built_feed_puts_a_mark_in_the_view_before_the_bus_delivers_it(
+    tmp_path: Path,
+) -> None:
+    # A slow handler holds the bus, as a slow venue call does (#714). The feed's
+    # mark must reach the view anyway, so the guard can judge against it.
+    ticks = tmp_path / "ticks.jsonl"
+    ticks.write_text(
+        '{"symbol": "BTC", "price": "42000", "size": "1", "aggressor_side": "buy",'
+        ' "trade_id": "t1", "ts_event": 1000}\n'
+    )
+    config = _config(tmp_path, replay={"path": ticks})
+
+    async def main() -> tuple[MarkTick | None, list[MarkTick]]:
+        bus = InMemoryBus()
+        marks = LatestMarks()
+        feed = build_feed(config, bus=bus, clock=ManualClock(), marks=marks)
+        release = asyncio.Event()
+        held = asyncio.Event()
+        delivered: list[MarkTick] = []
+
+        async def slow(_: MarketTick) -> None:
+            held.set()
+            await release.wait()
+
+        async def deliver(mark: MarkTick) -> None:
+            delivered.append(mark)
+
+        bus.subscribe(MarketTick, slow)
+        bus.subscribe(MarkTick, deliver)
+        holder = asyncio.create_task(bus.publish(_market_tick("41000")))
+        await asyncio.wait_for(held.wait(), timeout=5)
+        await feed.start()
+        await asyncio.wait_for(feed.run(), timeout=5)
+        seen = (marks.latest_mark("BTC"), list(delivered))
+        release.set()
+        await asyncio.wait_for(holder, timeout=5)
+        await feed.stop()
+        return seen
+
+    in_view, delivered = asyncio.run(main())
+
+    assert in_view is not None and in_view.price == Decimal("42000")
+    assert delivered == []
 
 
 def test_feed_discriminant_selects_the_hyperliquid_feed(tmp_path: Path) -> None:
     config = _config(tmp_path, feed="hyperliquid", hyperliquid={"symbols": ["BTC"]})
-    feed = build_feed(config, bus=InMemoryBus(), clock=LiveClock())
+    feed = build_feed(config, bus=InMemoryBus(), clock=LiveClock(), marks=LatestMarks())
     assert isinstance(feed, HyperliquidFeed)
 
 
@@ -1019,6 +1077,7 @@ def _fill_price_from_built_paper(config: AppConfig) -> Decimal:
         clock=ManualClock(start_ns=1_000),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
     fills: list[FillReport] = []
     bus.subscribe(FillReport, lambda r: _record_fill(fills, r))
@@ -1133,6 +1192,71 @@ def test_the_model_and_the_venue_receive_the_identical_resolved_map(tmp_path: Pa
     assert "BTC" in faults[0]["error"]
 
 
+def test_an_assembled_engine_hands_the_caller_s_leverage_book_to_the_ledger_and_the_venue(
+    tmp_path: Path,
+) -> None:
+    # The verify runner registers its own strategies, so config cannot name
+    # their leverage. It hands the book in instead. Both consumers must get it.
+    config = _config(
+        tmp_path,
+        paper={
+            "instrument_specs": {"BTC": replace(_SPEC, max_leverage=40)},
+            "genesis_collateral": GENESIS,
+        },
+    )
+    book = LeverageBook.resolve({"BTC": LeverageSpec(mode="cross", leverage=50)}, traded=["BTC"])
+    engine = assemble_engine(config, bus=InMemoryBus(), leverage=book)
+
+    assert engine.portfolio.leverage_for("BTC") == LeverageSpec(mode="cross", leverage=50)
+
+    with capture_events() as events:
+        exit_code = asyncio.run(engine.run())
+
+    # The venue refuses the 50x its 40x cap cannot carry. So it got the same book.
+    assert exit_code != 0
+    faults = [event for event in events if event["event"] == NamedEvent.ENGINE_FAULTED]
+    assert len(faults) == 1
+    assert "LeverageOutOfBounds" in faults[0]["error"]
+
+
+def test_an_assembled_engine_reads_the_mark_its_feed_published_before_the_bus_delivers_it(
+    tmp_path: Path,
+) -> None:
+    # A handler ahead of the engine's holds the mark's delivery, as a slow venue
+    # call holds the bus (#714). The engine must read the mark anyway. That only
+    # holds when the feed and the engine share one view.
+    ticks = tmp_path / "ticks.jsonl"
+    ticks.write_text(
+        '{"symbol": "BTC", "price": "42000", "size": "1", "aggressor_side": "buy",'
+        ' "trade_id": "t1", "ts_event": 1000}\n'
+    )
+    config = _config(tmp_path, replay={"path": ticks})
+
+    async def main() -> MarkTick | None:
+        bus = InMemoryBus()
+        engine = assemble_engine(config, bus=bus, leverage=resolve_leverage(config))
+        held = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow(_: MarkTick) -> None:
+            held.set()
+            await release.wait()
+
+        # Subscribed before the run, so it is ahead of the engine's own handler.
+        bus.subscribe(MarkTick, slow)
+        run = asyncio.create_task(engine.run())
+        await asyncio.wait_for(held.wait(), timeout=5)
+        seen = engine.portfolio.latest_mark("BTC")
+        release.set()
+        await engine.stop()
+        await run
+        return seen
+
+    seen = asyncio.run(main())
+
+    assert seen is not None and seen.price == Decimal("42000")
+
+
 def test_a_live_run_reads_the_leverage_without_touching_a_paper_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1174,6 +1298,7 @@ def test_a_live_run_reads_the_leverage_without_touching_a_paper_block(
         clock=LiveClock(),
         store=SQLiteStore(":memory:"),
         leverage=resolve_leverage(config),
+        marks=LatestMarks(),
     )
 
     with pytest.raises(LeverageOutOfBounds) as refusal:

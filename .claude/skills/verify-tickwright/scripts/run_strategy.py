@@ -1,8 +1,8 @@
 """Run the engine with one of the verification strategies instead of a configured one.
 
 Mirrors ``src/tickwright/app/cli.py``: the same ``AppSettings`` read from
-the scratch ``.env``, the same per-seam builders, the same ``Engine.run()``
-exit-code contract. The differences are the hand-registered strategy and the
+the scratch ``.env``, the same root wiring (``assemble_engine``), the same
+``Engine.run()`` exit-code contract. The differences are the hand-registered strategy and the
 leverage book, which ``AppConfig`` refuses for a symbol no configured strategy
 trades, so it is read here from ``VERIFY_LEVERAGE`` instead.
 
@@ -38,17 +38,9 @@ from strategies import (
     Wiring,
 )
 
-from tickwright.app.build import (
-    build_bus,
-    build_clock,
-    build_exchange,
-    build_feed,
-    build_guard,
-    build_store,
-)
+from tickwright.app.build import assemble_engine, build_bus
 from tickwright.app.config import AppSettings
 from tickwright.domain import LeverageBook, LeverageSpec, Side
-from tickwright.engine.runner import Engine
 from tickwright.observability.logging import configure_logging
 
 NAMES = ("round_trip_then_flat", "take_profit", "margin_watch", "dual_symbol", "rest_then_hold")
@@ -78,22 +70,7 @@ def main() -> int:
     }
     leverage = LeverageBook.resolve(configured, traded=traded)
 
-    bus = build_bus(config)
-    clock = build_clock(config)
-    store = build_store(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
-    feed = build_feed(config, bus=bus, clock=clock)
-    guard = build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock)
-    engine = Engine(
-        bus=bus,
-        clock=clock,
-        store=store,
-        exchange=exchange,
-        feed=feed,
-        guard=guard,
-        config=config.engine,
-        leverage=leverage,
-    )
+    engine = assemble_engine(config, bus=build_bus(config), leverage=leverage)
 
     def wiring(strategy_id: str, sym: str) -> Wiring:
         return Wiring(

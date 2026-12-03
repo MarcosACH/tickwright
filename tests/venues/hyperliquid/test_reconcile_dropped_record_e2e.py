@@ -42,6 +42,7 @@ from tickwright.domain import (
     derive_cloid,
 )
 from tickwright.engine.execution import ExecutionManager
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.reconcile import PassResult, ReconcileConfig, Reconciler
 from tickwright.venues.hyperliquid import (
     HyperliquidConfig,
@@ -100,6 +101,7 @@ def _make_exchange(
         ),
         bus=bus,
         clock=clock,
+        marks=LatestMarks(),
         universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
         post=post,
         startup_timeout_seconds=60.0,

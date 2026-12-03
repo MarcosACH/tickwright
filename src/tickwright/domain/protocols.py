@@ -14,7 +14,7 @@ from typing import Protocol, runtime_checkable
 
 from .account import Account, AccountSpec, AccountView
 from .enums import OrderState
-from .events import Event, MarketTick, OrderEvent, PlaceSignal, Wake
+from .events import Event, MarketTick, MarkTick, OrderEvent, PlaceSignal, Wake
 from .instrument import GuardDecision, InstrumentSpec, KillSwitchState, PreTradeReading
 from .order import OpenOrderView, Order
 from .position import Position, PositionView
@@ -322,6 +322,18 @@ class Portfolio(Protocol):
 
         Raises ``OpenOrdersReadBeforeStart`` until the strategies start.
         ``restore()`` is the first place the read works."""
+        ...
+
+
+class LatestMarkReader(Protocol):
+    """Reads the newest mark the feed published, before the bus delivers it (#714).
+
+    A venue adapter prices from it, so it lives in ``domain``. The engine's
+    ``LatestMarks`` is the one implementation (ADR-0032).
+    """
+
+    def latest_mark(self, symbol: str) -> MarkTick | None:
+        """The newest mark for ``symbol``, or ``None`` before the first one."""
         ...
 
 

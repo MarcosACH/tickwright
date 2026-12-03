@@ -8,9 +8,10 @@ aggressive IOC limit at ``latest × (1 ± slippage_bound)``, capped by
 price rule, ``post_only`` becomes ALO, LIMIT passes through as GTC/IOC.
 Signing borrows the SDK's utilities only (ADR-0021) — the HTTP call is our own
 async client, and the nonce comes from the injected ``Clock`` (ADR-0005),
-never the SDK's wall-time helper. The trade and the mark a MARKET is bounded
-against come from the market data stream. The adapter subscribes itself, like
-every consumer of market data.
+never the SDK's wall-time helper. The trade a MARKET is bounded against comes
+from the market data stream, which the adapter subscribes to itself. The mark
+comes from the engine's latest-mark view. The bus can hold a fresh mark behind
+a slow venue call, and the view has it already (#714).
 """
 
 import functools
@@ -30,11 +31,11 @@ from tickwright.domain import (
     ExternalOrderRef,
     FillReport,
     InstrumentSpec,
+    LatestMarkReader,
     LeverageBook,
     LimitOrder,
     MarketOrder,
     MarketTick,
-    MarkTick,
     OrderRef,
     OrderRefusal,
     OrderRefusedReport,
@@ -132,6 +133,7 @@ class HyperliquidExchange:
         config: HyperliquidConfig,
         bus: EventBus,
         clock: Clock,
+        marks: LatestMarkReader,
         universe: HyperliquidUniverse,
         startup_timeout_seconds: float,
         cut_part_wait_seconds: float,
@@ -175,7 +177,9 @@ class HyperliquidExchange:
         # account is a deployment fact, not something that moves at runtime.
         self._account_spec = account_spec(config, address=self._user_address)
         self._latest_price: dict[str, Decimal] = {}
-        self._latest_mark: dict[str, Decimal] = {}
+        # A stale trade can sit far from the market. The mark keeps a MARKET
+        # within the bound of where the venue values the coin (ADR-0059).
+        self._marks = marks
         # The last nonce sent: the venue requires per-address nonces to be
         # strictly increasing, and the ms-truncated clock would collide on two
         # sends inside one millisecond — this floor keeps them monotonic.
@@ -188,9 +192,6 @@ class HyperliquidExchange:
         # The MARKET slippage bound needs the latest traded price, and the tick
         # stream is where prices live (ADR-0027) — subscribe like any consumer.
         bus.subscribe(MarketTick, self.on_tick)
-        # A stale trade can sit far from the market. The mark keeps a MARKET
-        # within the bound of where the venue values the coin (ADR-0059).
-        bus.subscribe(MarkTick, self.on_mark)
         # The live half of ADR-0037: the venue pays funding at its own
         # boundaries and this ingests it. Built here rather than in ``run()`` so
         # that ``stop()`` has something to close even if the runner never got as
@@ -285,9 +286,6 @@ class HyperliquidExchange:
 
     async def on_tick(self, tick: MarketTick) -> None:
         self._latest_price[tick.symbol] = tick.price
-
-    async def on_mark(self, mark: MarkTick) -> None:
-        self._latest_mark[mark.symbol] = mark.price
 
     async def place(self, order: PlaceOrder) -> None:
         try:
@@ -922,9 +920,10 @@ class HyperliquidExchange:
             raise _MissingPrice(f"no market tick cached for {order.symbol!r}")
         # A trade alone could be stale, so a missing mark is a missing price
         # (ADR-0059).
-        mark = self._latest_mark.get(order.symbol)
-        if mark is None:
+        latest_mark = self._marks.latest_mark(order.symbol)
+        if latest_mark is None:
             raise _MissingPrice(f"no mark cached for {order.symbol!r}")
+        mark = latest_mark.price
         bound = (
             1 + self._config.slippage_bound
             if order.side is Side.BUY

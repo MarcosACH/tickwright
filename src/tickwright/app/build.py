@@ -38,6 +38,7 @@ from tickwright.domain import (
     EventBus,
     Exchange,
     InstrumentSpec,
+    LatestMarkReader,
     LeverageBook,
     MarketFeed,
     Order,
@@ -54,6 +55,7 @@ from tickwright.domain import (
 )
 from tickwright.engine.exit_run import ExitJob, Flatten, OperatorCancelAll
 from tickwright.engine.guard import NoopGuard, RealGuard
+from tickwright.engine.marks import LatestMarks, MarkingBus
 from tickwright.engine.runner import Engine
 
 # Imported at module top, unlike the kafka/psycopg arms: the venue package is
@@ -113,8 +115,12 @@ def build_exchange(
     clock: Clock,
     store: Store,
     leverage: LeverageBook,
+    marks: LatestMarkReader,
 ) -> Exchange:
     """Select the venue.
+
+    ``marks`` is the process's one latest-mark view. The live venue caps a
+    MARKET by it, so it must be the view the engine holds (#714).
 
     ``leverage`` is **required**, unlike the adapters' own defaulted parameter:
     this is the root's builder, and the one thing it can do that a direct
@@ -164,6 +170,7 @@ def build_exchange(
                 config=config.hyperliquid,
                 bus=bus,
                 clock=clock,
+                marks=marks,
                 universe=universe,
                 # The boot guards run before the barrier and so cannot be
                 # barrier steps, but they face the same boot-time venue and
@@ -295,7 +302,11 @@ def build_clock(config: AppConfig) -> Clock:
             assert_never(unreachable)
 
 
-def build_feed(config: AppConfig, *, bus: EventBus, clock: Clock) -> MarketFeed:
+def build_feed(config: AppConfig, *, bus: EventBus, clock: Clock, marks: LatestMarks) -> MarketFeed:
+    # The feed publishes through the view. So a mark is in the view when the
+    # feed publishes it, even while a slow venue call holds the bus (#714).
+    # ``marks`` is required, so no caller can build a feed that skips the view.
+    bus = MarkingBus(bus, marks)
     match config.feed:
         case "replay":
             # Both narrowings hold by construction: config validation requires
@@ -380,22 +391,33 @@ def build_exit_job(
     return _build_engine(config, exit_job=OperatorCancelAll(new_store=new_store))
 
 
-def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
-    # Load first, so a bad entry refuses before the store or the venue exists.
-    # An exit run trades nothing, so it loads no strategy.
-    loaded = [] if exit_job is not None else [_load_strategy(c) for c in config.strategies]
-    bus = build_bus(config)
+def assemble_engine(
+    config: AppConfig,
+    *,
+    bus: EventBus,
+    leverage: LeverageBook,
+    exit_job: ExitJob | None = None,
+) -> Engine:
+    """Wire the engine on the caller's bus and leverage book, with no strategy registered.
+
+    This is the one place the parts are put together. ``build_engine`` calls it.
+    So do the tests and the verify runner that register their own strategies.
+    Some parts must reach more than one reader, and a copy of this wiring could
+    miss one without any test failing.
+    """
     clock = build_clock(config)
     store = build_store(config)
-    # Resolved once, injected twice. Both consumers below take *this* book,
-    # which is what makes "the model and the venue compute off the same input"
-    # structural rather than a convention two call sites have to keep
-    # (ADR-0044 §2).
-    leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
-    feed = build_feed(config, bus=bus, clock=clock)
+    # One view, handed to the engine and the venue, so the guard, the
+    # portfolio, and the MARKET cap read the same mark (#714).
+    marks = LatestMarks()
+    # One book, handed to the venue and the engine, so the model and the venue
+    # compute off the same input (ADR-0044 §2).
+    exchange = build_exchange(
+        config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
+    )
+    feed = build_feed(config, bus=bus, clock=clock, marks=marks)
     guard = build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock)
-    engine = Engine(
+    return Engine(
         bus=bus,
         clock=clock,
         store=store,
@@ -405,6 +427,16 @@ def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
         config=config.engine,
         leverage=leverage,
         exit_job=exit_job,
+        marks=marks,
+    )
+
+
+def _build_engine(config: AppConfig, *, exit_job: ExitJob | None) -> Engine:
+    # Load first, so a bad entry refuses before the store or the venue exists.
+    # An exit run trades nothing, so it loads no strategy.
+    loaded = [] if exit_job is not None else [_load_strategy(c) for c in config.strategies]
+    engine = assemble_engine(
+        config, bus=build_bus(config), leverage=resolve_leverage(config), exit_job=exit_job
     )
     if exit_job is not None:
         return engine

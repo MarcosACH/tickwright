@@ -34,6 +34,7 @@ from tickwright.domain import (
     VenueLeverageMismatch,
     VenueLeveragePushFailed,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.observability import NamedEvent
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -170,6 +171,7 @@ def _exchange(
         ),
         bus=InMemoryBus(),
         clock=clock if clock is not None else ManualClock(),
+        marks=LatestMarks(),
         universe=UNIVERSE,
         post=post,
         # Not under test here: ``start()`` also opens the funding socket (#300),
@@ -1094,6 +1096,7 @@ def test_a_leverage_above_the_venue_cap_refuses_to_start_on_live_too() -> None:
         ),
         bus=InMemoryBus(),
         clock=ManualClock(),
+        marks=LatestMarks(),
         universe=HyperliquidUniverse(
             specs={
                 "BTC": InstrumentSpec(

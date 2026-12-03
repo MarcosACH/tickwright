@@ -19,6 +19,7 @@ from tickwright.adapters.bus import InMemoryBus
 from tickwright.adapters.clock import ManualClock
 from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import ComponentState, InstrumentSpec
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -79,6 +80,7 @@ def _stop_during_outage(tmp_path: Path, venue: VenueDarkOn) -> tuple[int, Engine
                 config=config,
                 bus=bus,
                 clock=clock,
+                marks=LatestMarks(),
                 universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
                 post=venue,
                 connect=idle_ws,

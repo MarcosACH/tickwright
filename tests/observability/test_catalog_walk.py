@@ -89,6 +89,7 @@ from tickwright.engine.execution import ExecutionManager
 from tickwright.engine.exit_run import Flatten, OperatorCancelAll
 from tickwright.engine.guard import RealGuard
 from tickwright.engine.ledger_reconcile import LedgerReconciliation
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.reconcile import PassResult, ReconcileConfig, Reconciler
 from tickwright.engine.runner import Engine
 from tickwright.engine.strategy_host import StrategyHost
@@ -595,6 +596,7 @@ def _drive_exchange_request_failed() -> None:
             ),
             bus=InMemoryBus(),
             clock=ManualClock(),
+            marks=LatestMarks(),
             universe=HyperliquidUniverse(specs={"BTC": _SPEC}, asset_indices={"BTC": 0}),
             startup_timeout_seconds=60.0,
             cut_part_wait_seconds=30.0,
@@ -629,6 +631,7 @@ def _drive_exchange_action_rejected() -> None:
             ),
             bus=InMemoryBus(),
             clock=ManualClock(),
+            marks=LatestMarks(),
             universe=HyperliquidUniverse(specs={"BTC": _SPEC}, asset_indices={"BTC": 0}),
             startup_timeout_seconds=60.0,
             cut_part_wait_seconds=30.0,
@@ -676,6 +679,7 @@ def _place_answered_with_error(error: str) -> None:
             ),
             bus=InMemoryBus(),
             clock=ManualClock(),
+            marks=LatestMarks(),
             universe=HyperliquidUniverse(specs={"BTC": _SPEC}, asset_indices={"BTC": 0}),
             startup_timeout_seconds=60.0,
             cut_part_wait_seconds=30.0,
@@ -708,6 +712,7 @@ def _drive_exchange_spot_order_skipped() -> None:
             ),
             bus=InMemoryBus(),
             clock=ManualClock(),
+            marks=LatestMarks(),
             universe=HyperliquidUniverse(specs={"BTC": _SPEC}, asset_indices={"BTC": 0}),
             startup_timeout_seconds=60.0,
             cut_part_wait_seconds=30.0,
@@ -739,6 +744,7 @@ def _drive_exchange_leverage_unchanged() -> None:
             ),
             bus=InMemoryBus(),
             clock=ManualClock(),
+            marks=LatestMarks(),
             universe=HyperliquidUniverse(specs={"BTC": _SPEC}, asset_indices={"BTC": 0}),
             startup_timeout_seconds=60.0,
             cut_part_wait_seconds=30.0,

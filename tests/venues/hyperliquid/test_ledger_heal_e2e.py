@@ -36,6 +36,7 @@ from tickwright.engine.ledger_reconcile import (
     DivergenceTier,
     LedgerReconciliation,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.observability import NamedEvent
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -156,6 +157,7 @@ def _exchange(snapshot: dict) -> tuple[HyperliquidExchange, FakeExchangeApi]:
             ),
             bus=InMemoryBus(),
             clock=ManualClock(),
+            marks=LatestMarks(),
             universe=UNIVERSE,
             post=post,
             startup_timeout_seconds=60.0,

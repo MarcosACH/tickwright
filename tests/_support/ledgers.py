@@ -25,6 +25,7 @@ from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import Account, AccountSpec, Clock, OrderFillEvent, Portfolio, Side, Store
 from tickwright.engine.cache import Cache
 from tickwright.engine.checkpoint import Checkpointer
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.portfolio import PortfolioProjection
 from tickwright.engine.scoped_portfolio import ScopedPortfolio
 
@@ -44,7 +45,9 @@ def _spec(genesis: Decimal) -> AccountSpec:
     return AccountSpec(account_id="paper-default", genesis_collateral=genesis)
 
 
-def checkpointer(store: Store, *, clock: Clock, genesis: Decimal = GENESIS) -> Checkpointer:
+def checkpointer(
+    store: Store, *, clock: Clock, genesis: Decimal = GENESIS, marks: LatestMarks | None = None
+) -> Checkpointer:
     """The manager's one collaborator, over the suite's own ``store`` and clock.
 
     This is what a saga-focused suite wires: the ``Checkpointer`` builds both
@@ -72,7 +75,7 @@ def checkpointer(store: Store, *, clock: Clock, genesis: Decimal = GENESIS) -> C
     if store.load_account() is None:
         ts_ns = clock.timestamp_ns()
         store.checkpoint_ledger(account=Account.open(spec, ts_ns=ts_ns), ts_ns=ts_ns)
-    return Checkpointer(spec=spec, store=store, clock=clock)
+    return Checkpointer(spec=spec, store=store, clock=clock, marks=marks)
 
 
 def ledger(store: Store, *, genesis: Decimal = GENESIS) -> PortfolioProjection:

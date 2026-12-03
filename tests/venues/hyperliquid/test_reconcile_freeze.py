@@ -37,6 +37,7 @@ from tickwright.domain import (
     VenueReadUnresolvable,
 )
 from tickwright.engine.cache import Cache
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.reconcile import PassResult, ReconcileConfig, Reconciler
 from tickwright.observability import NamedEvent
 from tickwright.observability.testing import capture_events
@@ -87,6 +88,7 @@ def _make_exchange(
         ),
         bus=bus,
         clock=clock,
+        marks=LatestMarks(),
         universe=HyperliquidUniverse(specs={"BTC": BTC_SPEC}, asset_indices={"BTC": 3}),
         post=post,
         startup_timeout_seconds=60.0,

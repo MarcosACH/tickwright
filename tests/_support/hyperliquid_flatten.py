@@ -29,6 +29,7 @@ from tickwright.adapters.clock import ManualClock
 from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import Account, InstrumentSpec, Position
 from tickwright.engine.exit_run import Flatten
+from tickwright.engine.marks import LatestMarks
 from tickwright.engine.runner import Engine, EngineConfig
 from tickwright.venues.hyperliquid import (
     HyperliquidConfig,
@@ -318,10 +319,13 @@ def run_flatten(
     config = HyperliquidConfig(
         testnet=True, symbols=["BTC"], signing_key=SecretStr(TEST_SIGNING_KEY)
     )
+    # The engine and the venue share one view, as ``build_engine`` wires them.
+    marks = LatestMarks()
     exchange = HyperliquidExchange(
         config=config,
         bus=bus,
         clock=clock,
+        marks=marks,
         universe=HyperliquidUniverse(
             specs={"BTC": BTC_SPEC, "HYPE": HYPE_SPEC},
             asset_indices={"BTC": 3, "HYPE": HYPE_ASSET},
@@ -352,6 +356,7 @@ def run_flatten(
         feed=HyperliquidFeed(config=config, bus=bus, clock=clock, connect=socket.connect),
         config=engine_config,
         exit_job=Flatten(feed_ends=False),
+        marks=marks,
     )
     # No cap here. The suite timeout in pyproject.toml ends a hung run (#510). A 5 s cap
     # here failed runs that were only slow on a busy runner (#623).

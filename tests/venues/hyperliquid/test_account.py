@@ -32,6 +32,7 @@ from tickwright.domain import (
     VenueAccountState,
     VenueReadFailure,
 )
+from tickwright.engine.marks import LatestMarks
 from tickwright.observability import NamedEvent
 from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import (
@@ -324,6 +325,7 @@ def _exchange(
         ),
         bus=InMemoryBus(),
         clock=ManualClock(),
+        marks=LatestMarks(),
         universe=UNIVERSE,
         # No routes by default: the ``account_spec`` tests below reach the venue
         # for nothing, and an unrouted request is a loud failure rather than a

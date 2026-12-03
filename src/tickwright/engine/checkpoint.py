@@ -68,6 +68,7 @@ from tickwright.domain import (
 
 from .cache import Cache
 from .flatten_split import flatten_split
+from .marks import LatestMarks
 from .portfolio import HealChange, PortfolioProjection
 
 
@@ -82,6 +83,7 @@ class Checkpointer:
         clock: Clock,
         leverage: LeverageBook = EMPTY_LEVERAGE_BOOK,
         specs: Mapping[str, InstrumentSpec] | None = None,
+        marks: LatestMarks | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
@@ -99,7 +101,7 @@ class Checkpointer:
         self._specs = dict(specs or {})
         self._cache = Cache(store=store)
         self._portfolio = PortfolioProjection(
-            spec=spec, store=store, clock=clock, leverage=leverage, specs=specs
+            spec=spec, store=store, clock=clock, leverage=leverage, specs=specs, marks=marks
         )
 
     @property

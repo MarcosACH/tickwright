@@ -19,15 +19,7 @@ from never_wakes import NeverWakes
 from tickwright.adapters.feed import ReplayFeedConfig
 from tickwright.adapters.paper import PaperExchangeConfig
 from tickwright.adapters.store import SQLiteStoreConfig
-from tickwright.app.build import (
-    build_bus,
-    build_clock,
-    build_exchange,
-    build_feed,
-    build_guard,
-    build_store,
-    resolve_leverage,
-)
+from tickwright.app.build import build_engine
 from tickwright.app.config import AppConfig
 from tickwright.domain import (
     InstrumentSpec,
@@ -39,7 +31,6 @@ from tickwright.domain import (
     SignalEmitter,
     TimeInForce,
 )
-from tickwright.engine.runner import Engine
 
 SECOND_NS = 1_000_000_000
 
@@ -137,21 +128,8 @@ def test_a_bad_order_raises_in_the_strategy_and_the_engine_keeps_trading(
             genesis_collateral=Decimal("1000000"),
         ),
     )
-    bus = build_bus(config)
-    clock = build_clock(config)
-    store = build_store(config)
-    leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
-    engine = Engine(
-        bus=bus,
-        clock=clock,
-        store=store,
-        exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock),
-        guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
-        config=config.engine,
-        leverage=leverage,
-    )
+    # The config names no strategy, so the root registers none. The test adds its own.
+    engine = build_engine(config)
     strategy = SendsABadOrderOnce(engine.emitter_for("buyer"), order_type=order_type, price=price)
     engine.register(strategy, symbols={"BTC"})
 

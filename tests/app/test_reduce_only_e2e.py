@@ -22,15 +22,7 @@ from never_wakes import NeverWakes
 from tickwright.adapters.feed import ReplayFeedConfig
 from tickwright.adapters.paper import PaperExchangeConfig
 from tickwright.adapters.store import SQLiteStoreConfig
-from tickwright.app.build import (
-    build_bus,
-    build_clock,
-    build_exchange,
-    build_feed,
-    build_guard,
-    build_store,
-    resolve_leverage,
-)
+from tickwright.app.build import assemble_engine, build_bus, resolve_leverage
 from tickwright.app.config import AppConfig
 from tickwright.domain import (
     InstrumentSpec,
@@ -191,21 +183,9 @@ def _wire(
         # covers the guard.
         guard="noop",
     )
+    # The test holds the bus to read the venue's own status reports.
     bus = build_bus(config)
-    clock = build_clock(config)
-    store = build_store(config)
-    leverage = resolve_leverage(config)
-    exchange = build_exchange(config, bus=bus, clock=clock, store=store, leverage=leverage)
-    engine = Engine(
-        bus=bus,
-        clock=clock,
-        store=store,
-        exchange=exchange,
-        feed=build_feed(config, bus=bus, clock=clock),
-        guard=build_guard(config, specs=exchange.instrument_specs(), store=store, clock=clock),
-        config=config.engine,
-        leverage=leverage,
-    )
+    engine = assemble_engine(config, bus=bus, leverage=resolve_leverage(config))
     strategy = ScriptedStrategy(
         emitter=engine.emitter_for("scripted"),
         script={int(seconds * SECOND_NS): sends for seconds, sends in script.items()},
