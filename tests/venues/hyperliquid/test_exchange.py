@@ -1905,6 +1905,19 @@ def test_a_placement_answer_that_is_not_json_is_an_unreadable_body_quoting_the_t
     assert "{not json" in str(failed["error"])
 
 
+def test_a_plain_value_error_from_the_placement_send_faults_the_run() -> None:
+    # The read catches UnreadableBody by name, not ValueError. The send also
+    # signs, so a ValueError there is a bug in this process. Read as a venue
+    # failure, it would leave the order to reconcile and the run would go on.
+    post = FakeExchangeApi({"order": ValueError("a signing bug")})
+
+    with capture_events() as events:
+        with pytest.raises(ValueError, match="a signing bug"):
+            asyncio.run(place_and_collect_reports(post, limit_order(Side.BUY, "0.5", "42000")))
+
+    assert not [e for e in events if e["event"] == NamedEvent.EXCHANGE_REQUEST_FAILED]
+
+
 class _HandlerFailure(ValueError):
     """A bug anywhere downstream of a published venue fact.
 
