@@ -24,7 +24,7 @@ from typing import Any, NoReturn
 from tickwright.domain import VenueFactUnsupported, VenueReadFailure, exact_figure
 from tickwright.observability import NamedEvent, named_event
 
-from .transport import IpRateLimited
+from .transport import IpRateLimited, UnreadableBody
 
 UNREADABLE = (ArithmeticError, KeyError, TypeError, ValueError)
 """What reading a reported body raises when it cannot be read.
@@ -82,7 +82,8 @@ async def read[T](
       arrived, so there is nothing to parse: ``SEND_FAILED``;
     - the **body** arrived and could not be read (``UNREADABLE``) — a shape
       outside the venue's contract, a missing field, a figure that is not one:
-      ``UNREADABLE_BODY``;
+      ``UNREADABLE_BODY``. A body that is not JSON at all fails inside the send,
+      so it arrives as ``UnreadableBody`` and gets the same verdict;
     - the venue answered HTTP 429 (``IpRateLimited``), a send failure with a
       known cause: ``RATE_LIMITED_IP`` (ADR-0056).
 
@@ -150,6 +151,11 @@ async def read[T](
     except OSError as exc:
         _failed_send(request=request, cloids=cloids, error=exc)
         return VenueReadFailure.SEND_FAILED
+    except UnreadableBody as exc:
+        # Caught by its own type, never as a ValueError. The send also signs,
+        # and a bug there must still fault the run.
+        _unreadable_body(request=request, cloids=cloids, error=exc, response=exc.body)
+        return VenueReadFailure.UNREADABLE_BODY
     try:
         return normalize(response)
     except UNREADABLE as exc:

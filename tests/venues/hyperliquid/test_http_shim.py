@@ -45,6 +45,19 @@ def test_a_body_that_is_not_json_is_a_connection_error_carrying_the_url() -> Non
         asyncio.run(_post_to(html_error_page, {"type": "meta"}))
 
 
+def test_a_json_body_that_does_not_decode_is_an_unreadable_body_carrying_the_text() -> None:
+    async def broken_json(request: web.Request) -> web.Response:
+        return web.Response(status=200, text="{not json", content_type="application/json")
+
+    # A body arrived, so this is not a dead send (ADR-0048 §1). It must still be
+    # a type the read catches. A bare JSONDecodeError escaped it and faulted the run.
+    with pytest.raises(transport.UnreadableBody, match="/info") as raised:
+        asyncio.run(_post_to(broken_json, {"type": "meta"}))
+    assert raised.value.body == "{not json"
+    assert isinstance(raised.value, ValueError)
+    assert not isinstance(raised.value, OSError)
+
+
 def test_an_http_error_status_is_a_connection_error_carrying_the_url() -> None:
     async def internal_error(request: web.Request) -> web.Response:
         return web.Response(status=500, text="venue down")
