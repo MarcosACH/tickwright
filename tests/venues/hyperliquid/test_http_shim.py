@@ -95,3 +95,16 @@ def test_a_venue_that_never_answers_is_an_os_error_within_the_bound(
     with pytest.raises(OSError):
         asyncio.run(_post_to_a_silent_peer({"type": "meta"}))
     assert time.monotonic() - started < 5
+
+
+def test_a_venue_that_never_answers_says_it_timed_out_and_after_how_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The read logs str(exc). A bare TimeoutError prints as "", so the operator
+    # could not tell a timeout from any other failure (#715).
+    monkeypatch.setattr(transport, "HTTP_TIMEOUT_SECONDS", 0.1)
+
+    with pytest.raises(TimeoutError) as raised:
+        asyncio.run(_post_to_a_silent_peer({"type": "meta"}))
+    assert "/info" in str(raised.value)
+    assert "timed out after 0.1 s" in str(raised.value)

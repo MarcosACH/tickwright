@@ -56,6 +56,13 @@ async def post_json(url: str, payload: dict[str, Any]) -> object:
         # Non-OSError client failures (an HTTP error status, a broken payload)
         # join the one failure vocabulary the connectivity guard keys on.
         raise ConnectionError(f"hyperliquid request to {url} failed: {exc}") from exc
+    except TimeoutError as exc:
+        # aiohttp raises a bare TimeoutError, and str() of it is "". The read logs
+        # str(exc), so without a message the log cannot say it timed out (#715).
+        # It stays a TimeoutError, so it is still the OSError the guards key on.
+        raise TimeoutError(
+            f"hyperliquid request to {url} timed out after {HTTP_TIMEOUT_SECONDS:g} s"
+        ) from exc
 
 
 @dataclass(frozen=True)
