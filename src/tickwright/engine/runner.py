@@ -379,22 +379,27 @@ class Engine:
         # The continuous reconciliation cadences (ADR-0011/0024), paced
         # by virtual time (ADR-0033): they run for the life of the
         # TaskGroup and stop with the reverse shutdown below.
-        self._cadence_tasks = [
-            tg.create_task(
-                run_cadence(
-                    clock=self._clock,
-                    interval_seconds=self._reconcile_config.inflight_interval_seconds,
-                    cycle=self._reconciler.reconcile_inflight,
-                )
-            ),
-            tg.create_task(
-                run_cadence(
-                    clock=self._clock,
-                    interval_seconds=self._reconcile_config.open_order_interval_seconds,
-                    cycle=self._reconciler.reconcile_open_orders,
-                )
-            ),
-        ]
+        # Add to the list, never replace it. The mark watch joins it when the
+        # feed starts (#717). A replace that ran after that would drop the
+        # watch, and the teardown would wait on it forever.
+        self._cadence_tasks.extend(
+            [
+                tg.create_task(
+                    run_cadence(
+                        clock=self._clock,
+                        interval_seconds=self._reconcile_config.inflight_interval_seconds,
+                        cycle=self._reconciler.reconcile_inflight,
+                    )
+                ),
+                tg.create_task(
+                    run_cadence(
+                        clock=self._clock,
+                        interval_seconds=self._reconcile_config.open_order_interval_seconds,
+                        cycle=self._reconciler.reconcile_open_orders,
+                    )
+                ),
+            ]
+        )
         # The account grain joins them on the **live path alone**
         # (ADR-0034): paper has no second account to compare the ledger
         # against, and `PaperExchange` answers this read `None` by
@@ -850,7 +855,10 @@ class Engine:
         """Cancel the continuous reconciliation loops and wait them out, so no
         cycle is still publishing heals while the bus drains and the store
         closes behind it. On the fault path the TaskGroup already cancelled
-        them; cancelling a done task is a no-op."""
+        them; cancelling a done task is a no-op.
+
+        The strategy wake-ups and the mark watch (#717) share the list, so
+        this step ends them too."""
         for task in self._cadence_tasks:
             task.cancel()
         await asyncio.gather(*self._cadence_tasks, return_exceptions=True)
