@@ -11,15 +11,20 @@ from pathlib import Path
 from mark_outages import replay_rows, run_replay
 from structlog.typing import EventDict
 
+from tickwright.engine.runner import EngineConfig
 from tickwright.observability.testing import capture_events
 
 
 def _outage_events(
-    tmp_path: Path, rows: list[tuple[str, int]], *, traded: set[str]
+    tmp_path: Path,
+    rows: list[tuple[str, int]],
+    *,
+    traded: set[str],
+    config: EngineConfig | None = None,
 ) -> list[EventDict]:
     path = replay_rows(tmp_path, rows)
     with capture_events() as logs:
-        run_replay(path, traded=traded, last_offset=rows[-1][1])
+        run_replay(path, traded=traded, last_offset=rows[-1][1], config=config)
     return [log for log in logs if str(log["event"]).startswith("feed.mark_")]
 
 
@@ -57,3 +62,20 @@ def test_one_outage_logs_one_stale_warning_however_many_checks_see_it(tmp_path: 
     assert [event["event"] for event in btc] == ["feed.mark_stale"]
     # The warning comes from the first check past the threshold.
     assert btc[0]["age_seconds"] == 70
+
+
+def test_a_gap_of_exactly_the_threshold_logs_nothing(tmp_path: Path) -> None:
+    # The check at 60 s sees a mark exactly 60 s old. Only an older one is stale.
+    assert _outage_events(tmp_path, [("BTC", 0), ("BTC", 60)], traded={"BTC"}) == []
+
+
+def test_the_stale_threshold_comes_from_the_engine_config(tmp_path: Path) -> None:
+    # 40 s is quiet under the default 60 s, and stale under 30 s.
+    events = _outage_events(
+        tmp_path,
+        [("BTC", 0), ("BTC", 40)],
+        traded={"BTC"},
+        config=EngineConfig(mark_stale_after_seconds=30.0),
+    )
+
+    assert [(event["event"], event["age_seconds"]) for event in events] == [("feed.mark_stale", 40)]
