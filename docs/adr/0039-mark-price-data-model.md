@@ -55,6 +55,17 @@ Still no store write and no history. Writing the view per feed was rejected, bec
   missing or stale mark no longer denies it. The rule lives in
   [ADR-0051](./0051-pre-trade-limits.md) §Decision.**)**
 
+  **(Amended by [#717](https://github.com/MarcosACH/tickwright/issues/717), a mark outage is
+  logged:** a dead feed used to leave no line in the log. Now the engine checks each traded
+  symbol's latest mark every 5 seconds. A mark older than `engine.mark_stale_after_seconds`,
+  default 60, logs `feed.mark_stale` as a warning. The next new mark logs `feed.mark_resumed` with
+  the length of the gap. A symbol with no mark yet counts from the first check. Counting from clock
+  0 would warn on every replay, because a replay starts far from 0. The check reads the latest-mark
+  map, so every feed gets it with no venue code. It runs on its own cadence, so the read path still
+  has no clock. It only logs. It changes no order decision, and the guard's rules above stay. Its
+  threshold is a third setting, apart from the band's and the guard's max age. Those two decide
+  alerts and orders. This one only tells the operator the feed is quiet. It has no off value.**)**
+
 How `None` **surfaces through the `Portfolio` Protocol** (per-field nullability, whether the seam hides it) is the read-API ticket's call (#135 — **now fixed by ADR-0041 §6**); this ADR fixes only the underlying policy. Full-disconnect staleness — the reconcile stream *also* down — is the recovery / "freeze-never-flat" window owned by the read-seam (#135 — read-seam reporting **fixed by ADR-0041 §7**) and durability (#137) tickets.
 
 ## Paper and replay: the last-trade proxy, one provenance per deployment

@@ -717,6 +717,8 @@ ALARM_EVENTS = (
     "exchange.order_rejected",
     # One drop is normal. A drop about once a minute is the #672 regression.
     "venue.socket_dropped",
+    # The feed sent no mark for a traded symbol past the threshold (#717).
+    "feed.mark_stale",
 )
 
 

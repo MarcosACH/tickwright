@@ -645,6 +645,12 @@ at its last value, a wholly-absent mark makes the mark-dependent Tier-2 reads **
 fabricated flat). Prices are `Decimal`. See ADR-0039, ADR-0034, ADR-0027.
 _Avoid_: oracle price (a different venue price — used for funding, not margining), mid, index price.
 
+**Mark outage**:
+A span in which a symbol the engine trades gets no new [[MarkTick]] for longer than
+`mark_stale_after_seconds`. It starts with `feed.mark_stale` and ends with `feed.mark_resumed`,
+which carries its length. It changes no order decision. See ADR-0039.
+_Avoid_: feed down, socket dropped (a dropped socket that reconnects fast is not an outage).
+
 **Conflation**:
 Shedding stale market data under backpressure by keeping only the **latest value per stream per
 symbol** — [[MarketTick]] and [[MarkTick]] are two streams, each last-value-wins **on its own**,
