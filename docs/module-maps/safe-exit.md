@@ -72,6 +72,10 @@ for callers. With a job, `run()` returns 0, 1, or 2 (ADR-0060) instead of the AD
     only when there are symbols, because the live feed refuses the call until #475.**)**
     **(Built by #475:** `HyperliquidFeed.add_symbols()` adds the coins to its subscription, and
     `start()` subscribes them. The handle still calls it only when there are symbols.**)**
+    **(Changed by #717:** after `feed.start()` and before `feed.run()`, the handle calls the
+    runner's `on_started` with the symbols it added. The runner then starts the mark watch for
+    those symbols and the host's. So an exit run has one cadence. It only logs, and the same
+    teardown cancels it.**)**
   - The job runs as a task in this group. `exchange.run()` runs beside it as today.
 - When the job returns, request the stop and run the reverse shutdown as today.
 - Map the job's `ExitOutcome`, a signal, or a fault to the exit code. SIGINT and SIGTERM cancel

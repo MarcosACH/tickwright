@@ -23,7 +23,7 @@ the Engine never knows a concrete.
 import asyncio
 import signal
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass
 from functools import partial
 
@@ -344,7 +344,9 @@ class Engine:
             await self._boot_unless_stopped()
             async with asyncio.TaskGroup() as tg:
                 # Built on both paths, because the teardown reads it.
-                self._feed_handle = FeedHandle(self._feed, tg)
+                self._feed_handle = FeedHandle(
+                    self._feed, tg, on_started=partial(self._watch_marks, tg)
+                )
                 self._finish_boot(tg, self._feed_handle)
                 tg.create_task(self._stop_when_requested())
         except Exception as exc:
@@ -416,12 +418,23 @@ class Engine:
                     )
                 )
             )
+        # Strategy wake-ups pace on the same clock and stop with the same
+        # cancel (ADR-0062). The host builds the Wake, so the runner only paces.
+        self._cadence_tasks.extend(
+            tg.create_task(run_aligned(clock=self._clock, interval_seconds=interval, cycle=wake))
+            for interval, wake in self._host.wake_schedules()
+        )
+
+    def _watch_marks(self, tg: asyncio.TaskGroup, added: Collection[str]) -> None:
+        """Watch the marks of every symbol the feed carries, once it has started."""
         # A quiet feed logs nothing of its own, so the engine watches the
-        # marks (#717). Same clock and same cancel as the cadences above.
+        # marks (#717). It starts with the feed on both paths, because an exit
+        # job only learns its symbols then. It joins the cadences, so the same
+        # teardown cancels it.
         watch = MarkWatch(
             clock=self._clock,
             marks=self._marks,
-            symbols=self._host.symbols(),
+            symbols={*self._host.symbols(), *added},
             stale_after_seconds=self._config.mark_stale_after_seconds,
         )
         self._cadence_tasks.append(
@@ -432,12 +445,6 @@ class Engine:
                     cycle=watch.check,
                 )
             )
-        )
-        # Strategy wake-ups pace on the same clock and stop with the same
-        # cancel (ADR-0062). The host builds the Wake, so the runner only paces.
-        self._cadence_tasks.extend(
-            tg.create_task(run_aligned(clock=self._clock, interval_seconds=interval, cycle=wake))
-            for interval, wake in self._host.wake_schedules()
         )
 
     def _start_exchange_loop(self, tg: asyncio.TaskGroup) -> None:
@@ -708,10 +715,11 @@ class Engine:
             self._execution.stopped_during_boot()
             return
         self._execution.barrier_has_cleared()
-        # An exit run starts no strategy, schedules no cadence and starts no
-        # feed. So nothing but its job can place or cancel. The job runs every
-        # reconcile pass itself, so two never overlap (ADR-0052). The venue's
-        # own long-lived half runs either way.
+        # An exit run starts no strategy, schedules no reconcile cadence and
+        # starts no feed. So nothing but its job can place or cancel. The job
+        # runs every reconcile pass itself, so two never overlap (ADR-0052).
+        # The venue's own long-lived half runs either way. The mark watch
+        # starts when the job starts the feed, and it only logs (#717).
         if self._exit_job is None:
             # Strategies after the barrier: restore snapshot, resume seq, subscribe.
             self._host.start()
