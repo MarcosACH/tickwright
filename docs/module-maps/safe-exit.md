@@ -25,7 +25,7 @@ src/tickwright/
     feed_handle.py            # FeedHandle, how every run starts the feed      NEW
     flatten.py                # Flatten and its private per-symbol loop        NEW
     flatten_split.py          # the pure pro rata split                        NEW
-    runner.py                 # Engine takes an optional ExitJob, no cadences on it
+    runner.py                 # Engine takes an optional ExitJob, no reconcile cadences on it
     execution.py              # CancelAllSignal, __operator__ orders
     checkpoint.py             # the split on the fill write, own position read
     guard.py                  # the ADR-0058 table
@@ -72,6 +72,10 @@ for callers. With a job, `run()` returns 0, 1, or 2 (ADR-0060) instead of the AD
     only when there are symbols, because the live feed refuses the call until #475.**)**
     **(Built by #475:** `HyperliquidFeed.add_symbols()` adds the coins to its subscription, and
     `start()` subscribes them. The handle still calls it only when there are symbols.**)**
+    **(Changed by #717:** after `feed.start()` and before `feed.run()`, the handle calls the
+    runner's `on_started` with the symbols it added. The runner then starts the mark watch for
+    those symbols and the host's. So an exit run has one cadence. It only logs, and the same
+    teardown cancels it.**)**
   - The job runs as a task in this group. `exchange.run()` runs beside it as today.
 - When the job returns, request the stop and run the reverse shutdown as today.
 - Map the job's `ExitOutcome`, a signal, or a fault to the exit code. SIGINT and SIGTERM cancel
@@ -258,6 +262,8 @@ context. Starts the feed through the `FeedHandle`.
 - After each attempt, run passes until the saga has a verdict. Wait the in-flight interval between
   passes with `clock.sleep`. No cadence runs in an exit run. After a replay ends, nothing moves the
   replay clock, so a cadence would never fire.
+  **(Changed by #717:** one cadence now runs in an exit run, the mark watch. It only logs. The job
+  still runs every reconcile pass itself, and the waits above still use `clock.sleep`.**)**
 - The pass needs both halves. `reconcile_inflight()` only covers `SUBMITTED` orders. A saga the
   venue already acked needs `reconcile_open_orders()`. One case is an IOC that partly fills and
   whose cancel push for the rest is lost.

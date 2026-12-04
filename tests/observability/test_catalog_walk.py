@@ -37,6 +37,7 @@ from hyperliquid_fakes import (
 )
 from hyperliquid_flatten import CLOSE_OID, AnswersFirst, HeldShort, priced_frames, run_flatten
 from ledgers import GENESIS, book_fill, checkpointer
+from mark_outages import replay_rows, run_replay
 from never_wakes import NeverWakes
 from pydantic import SecretStr
 from venue_doubles import (
@@ -1206,6 +1207,15 @@ def _drive_venue_socket_dropped() -> None:
     asyncio.run(go())
 
 
+def _drive_mark_outage() -> None:
+    """A replay with two minutes between two marks, then one more row. The
+    engine names the outage (``feed.mark_stale``) and its end
+    (``feed.mark_resumed``, #717)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = replay_rows(Path(tmp), [("BTC", 0), ("BTC", 120), ("BTC", 130)])
+        run_replay(path, traded={"BTC"}, last_offset=130)
+
+
 def _drive_account_reconciled() -> None:
     """One account-grain cycle against a venue snapshot: the ledger is
     cross-checked, the pass is named (``account.reconciled``, ADR-0034), and the
@@ -1386,6 +1396,8 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.ACCOUNT_MATERIALISED: _drive_account_materialised,
     NamedEvent.FEED_LAGGED: _drive_feed_lagged,
     NamedEvent.FEED_FRAME_DROPPED: _drive_feed_frame_dropped,
+    NamedEvent.FEED_MARK_STALE: _drive_mark_outage,
+    NamedEvent.FEED_MARK_RESUMED: _drive_mark_outage,
     NamedEvent.VENUE_SOCKET_DROPPED: _drive_venue_socket_dropped,
     NamedEvent.ENGINE_BARRIER_CLEARED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FEED_STARTED: _drive_engine_lifecycle,

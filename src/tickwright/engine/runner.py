@@ -23,7 +23,7 @@ the Engine never knows a concrete.
 import asyncio
 import signal
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass
 from functools import partial
 
@@ -61,6 +61,7 @@ from .exit_run import ExitContext, ExitJob, ExitOutcome, ExitStatus
 from .feed_handle import FeedHandle
 from .guard import NoopGuard
 from .ledger_reconcile import LedgerReconciliation, ValuationBand
+from .mark_watch import CHECK_INTERVAL_SECONDS, MarkWatch
 from .marks import LatestMarks
 from .portfolio import PortfolioProjection
 from .reconcile import ReconcileConfig, Reconciler
@@ -94,9 +95,20 @@ class EngineConfig:
     run_id: str | None = None
     """The correlation id for this run (ADR-0020); ``None`` generates one."""
 
+    mark_stale_after_seconds: float = 60.0
+    """A traded symbol with no new mark for longer than this logs ``feed.mark_stale`` (#717).
+
+    Its own term, not the guard's or the band's ``mark_max_age_seconds``. Those
+    decide orders and alerts. This one only tells the operator the feed is quiet.
+    """
+
     def __post_init__(self) -> None:
         # A bad timeout stops the boot, not the startup barrier or the teardown.
-        for name in ("startup_reconciliation_timeout_seconds", "shutdown_timeout_seconds"):
+        for name in (
+            "startup_reconciliation_timeout_seconds",
+            "shutdown_timeout_seconds",
+            "mark_stale_after_seconds",
+        ):
             duration_ns(getattr(self, name), name=name)
 
 
@@ -158,15 +170,17 @@ class Engine:
         # could point the ledger at a venue the orders do not go to. The guard
         # takes its copy of the same universe from the root (ADR-0031), which is
         # the one placement where both sides are concrete.
+        # The one view per process. The root hands the same one to a venue that
+        # prices from the mark, so both read one mark (#714). The mark watch
+        # reads it too, so it sees the marks the guard sees.
+        self._marks = marks if marks is not None else LatestMarks()
         self._checkpointer = Checkpointer(
             spec=exchange.account_spec(),
             store=store,
             clock=clock,
             leverage=leverage,
             specs=exchange.instrument_specs(),
-            # The one view per process. The root hands the same one to a venue
-            # that prices from the mark, so both read one mark (#714).
-            marks=marks,
+            marks=self._marks,
         )
         self._execution = ExecutionManager(
             bus=bus,
@@ -330,7 +344,9 @@ class Engine:
             await self._boot_unless_stopped()
             async with asyncio.TaskGroup() as tg:
                 # Built on both paths, because the teardown reads it.
-                self._feed_handle = FeedHandle(self._feed, tg)
+                self._feed_handle = FeedHandle(
+                    self._feed, tg, on_started=partial(self._watch_marks, tg)
+                )
                 self._finish_boot(tg, self._feed_handle)
                 tg.create_task(self._stop_when_requested())
         except Exception as exc:
@@ -363,22 +379,27 @@ class Engine:
         # The continuous reconciliation cadences (ADR-0011/0024), paced
         # by virtual time (ADR-0033): they run for the life of the
         # TaskGroup and stop with the reverse shutdown below.
-        self._cadence_tasks = [
-            tg.create_task(
-                run_cadence(
-                    clock=self._clock,
-                    interval_seconds=self._reconcile_config.inflight_interval_seconds,
-                    cycle=self._reconciler.reconcile_inflight,
-                )
-            ),
-            tg.create_task(
-                run_cadence(
-                    clock=self._clock,
-                    interval_seconds=self._reconcile_config.open_order_interval_seconds,
-                    cycle=self._reconciler.reconcile_open_orders,
-                )
-            ),
-        ]
+        # Add to the list, never replace it. The mark watch joins it when the
+        # feed starts (#717). A replace that ran after that would drop the
+        # watch, and the teardown would wait on it forever.
+        self._cadence_tasks.extend(
+            [
+                tg.create_task(
+                    run_cadence(
+                        clock=self._clock,
+                        interval_seconds=self._reconcile_config.inflight_interval_seconds,
+                        cycle=self._reconciler.reconcile_inflight,
+                    )
+                ),
+                tg.create_task(
+                    run_cadence(
+                        clock=self._clock,
+                        interval_seconds=self._reconcile_config.open_order_interval_seconds,
+                        cycle=self._reconciler.reconcile_open_orders,
+                    )
+                ),
+            ]
+        )
         # The account grain joins them on the **live path alone**
         # (ADR-0034): paper has no second account to compare the ledger
         # against, and `PaperExchange` answers this read `None` by
@@ -407,6 +428,28 @@ class Engine:
         self._cadence_tasks.extend(
             tg.create_task(run_aligned(clock=self._clock, interval_seconds=interval, cycle=wake))
             for interval, wake in self._host.wake_schedules()
+        )
+
+    def _watch_marks(self, tg: asyncio.TaskGroup, added: Collection[str]) -> None:
+        """Watch the marks of every symbol the feed carries, once it has started."""
+        # A quiet feed logs nothing of its own, so the engine watches the
+        # marks (#717). It starts with the feed on both paths, because an exit
+        # job only learns its symbols then. It joins the cadences, so the same
+        # teardown cancels it.
+        watch = MarkWatch(
+            clock=self._clock,
+            marks=self._marks,
+            symbols={*self._host.symbols(), *added},
+            stale_after_seconds=self._config.mark_stale_after_seconds,
+        )
+        self._cadence_tasks.append(
+            tg.create_task(
+                run_cadence(
+                    clock=self._clock,
+                    interval_seconds=CHECK_INTERVAL_SECONDS,
+                    cycle=watch.check,
+                )
+            )
         )
 
     def _start_exchange_loop(self, tg: asyncio.TaskGroup) -> None:
@@ -677,10 +720,11 @@ class Engine:
             self._execution.stopped_during_boot()
             return
         self._execution.barrier_has_cleared()
-        # An exit run starts no strategy, schedules no cadence and starts no
-        # feed. So nothing but its job can place or cancel. The job runs every
-        # reconcile pass itself, so two never overlap (ADR-0052). The venue's
-        # own long-lived half runs either way.
+        # An exit run starts no strategy, schedules no reconcile cadence and
+        # starts no feed. So nothing but its job can place or cancel. The job
+        # runs every reconcile pass itself, so two never overlap (ADR-0052).
+        # The venue's own long-lived half runs either way. The mark watch
+        # starts when the job starts the feed, and it only logs (#717).
         if self._exit_job is None:
             # Strategies after the barrier: restore snapshot, resume seq, subscribe.
             self._host.start()
@@ -811,7 +855,10 @@ class Engine:
         """Cancel the continuous reconciliation loops and wait them out, so no
         cycle is still publishing heals while the bus drains and the store
         closes behind it. On the fault path the TaskGroup already cancelled
-        them; cancelling a done task is a no-op."""
+        them; cancelling a done task is a no-op.
+
+        The strategy wake-ups and the mark watch (#717) share the list, so
+        this step ends them too."""
         for task in self._cadence_tasks:
             task.cancel()
         await asyncio.gather(*self._cadence_tasks, return_exceptions=True)

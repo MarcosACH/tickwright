@@ -56,6 +56,14 @@ class NamedEvent(StrEnum):
     # (``HyperliquidFeed``, ADR-0023).
     FEED_LAGGED = "feed.lagged"
     FEED_FRAME_DROPPED = "feed.frame_dropped"
+    # A mark outage (#717): a traded symbol had no new mark for longer than
+    # ``mark_stale_after_seconds``. The engine checks the latest marks on a
+    # cadence, so every feed gets it. It changes no order decision.
+    FEED_MARK_STALE = "feed.mark_stale"
+    # The outage ended. ``gap_seconds`` runs from the last mark before it to
+    # the newest mark the check saw. A symbol that had no mark yet counts
+    # from the engine's first check.
+    FEED_MARK_RESUMED = "feed.mark_resumed"
 
     # A venue socket ended without a stop, and the session will reconnect
     # (``WsSession``, #672). ``subscription`` says which socket it was.
@@ -320,6 +328,8 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.ACCOUNT_MATERIALISED: frozenset({"account_id", "genesis_collateral"}),
     NamedEvent.FEED_LAGGED: frozenset({"symbol", "event_id", "stream"}),
     NamedEvent.FEED_FRAME_DROPPED: frozenset({"frame", "row"}),
+    NamedEvent.FEED_MARK_STALE: frozenset({"symbol", "last_mark_at", "age_seconds"}),
+    NamedEvent.FEED_MARK_RESUMED: frozenset({"symbol", "gap_seconds"}),
     NamedEvent.VENUE_SOCKET_DROPPED: frozenset(
         {"subscription", "closed_by", "close_code", "close_reason"}
     ),
@@ -403,8 +413,12 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
 # ``venue.socket_dropped`` is a warning even though the engine reconnects by
 # itself. One drop needs nothing. A drop every minute does, and the operator
 # can only see that pattern if each drop is visible (#672, ADR-0020).
+#
+# ``feed.mark_stale`` is a warning because the log is the only place a quiet
+# feed shows. A socket that cannot reconnect logs nothing of its own (#717).
 WARNINGS: frozenset[NamedEvent] = frozenset(
     {
+        NamedEvent.FEED_MARK_STALE,
         NamedEvent.GUARD_KILL_SWITCH_RESTORED,
         NamedEvent.RECONCILE_EXTERNAL_ORDER,
         NamedEvent.VENUE_SOCKET_DROPPED,

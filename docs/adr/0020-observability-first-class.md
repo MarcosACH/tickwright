@@ -79,6 +79,10 @@ An event also goes in `WARNINGS` when the engine heals it by itself but a repeat
 operator. Each one must be visible, or nobody can see the pattern. `venue.socket_dropped` is the
 third. One dropped socket needs nothing. A drop about once a minute means the socket is not kept
 open.**)**
+**(Extended by [#717](https://github.com/MarcosACH/tickwright/issues/717):**
+`feed.mark_stale` is the fourth event in `WARNINGS`. The engine keeps running on old marks, but an
+operator must find out why the feed went quiet. Its pair `feed.mark_resumed` is `info`, because
+the feed came back by itself (ADR-0039).**)**
 
 ## Coverage requirement
 
