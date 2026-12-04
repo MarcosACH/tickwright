@@ -41,25 +41,30 @@ class MarkWatch:
         self._marks = marks
         self._symbols = symbols
         self._stale_after_ns = duration_ns(stale_after_seconds, name="mark_stale_after_seconds")
-        # The last mark before each open outage, by symbol.
-        self._stale: dict[str, MarkTick] = {}
+        # The last mark before each open outage, by symbol. ``None`` when the
+        # symbol had no mark at all.
+        self._stale: dict[str, MarkTick | None] = {}
+        self._first_check_ns: int | None = None
 
     async def check(self) -> None:
         """Log ``feed.mark_stale`` for a mark too old, and ``feed.mark_resumed`` after one."""
         now = self._clock.timestamp_ns()
+        if self._first_check_ns is None:
+            self._first_check_ns = now
+        first_check_ns = self._first_check_ns
         for symbol in sorted(self._symbols):
             mark = self._marks.latest_mark(symbol)
-            if mark is None:
-                continue
             last = self._stale.get(symbol)
-            if last is not None and mark.ts_event != last.ts_event:
+            if mark is not None and last is not None and mark.ts_event != last.ts_event:
                 del self._stale[symbol]
                 named_event(
                     NamedEvent.FEED_MARK_RESUMED,
                     symbol=symbol,
                     gap_seconds=(mark.ts_event - last.ts_event) // _NS_PER_SECOND,
                 )
-            age_ns = now - mark.ts_event
+            # A symbol with no mark yet waits from the first check. Counting from
+            # clock 0 would warn on every replay, because a replay starts far from 0.
+            age_ns = now - (first_check_ns if mark is None else mark.ts_event)
             # One warning per outage. A warning on every check would bury the
             # rest of the log during a long outage.
             if age_ns > self._stale_after_ns and symbol not in self._stale:
@@ -67,7 +72,7 @@ class MarkWatch:
                 named_event(
                     NamedEvent.FEED_MARK_STALE,
                     symbol=symbol,
-                    last_mark_at=utc_iso(mark.ts_event),
+                    last_mark_at=None if mark is None else utc_iso(mark.ts_event),
                     # Whole seconds: a log field is a str or an int, so every
                     # renderer prints it the same way (ADR-0020).
                     age_seconds=age_ns // _NS_PER_SECOND,

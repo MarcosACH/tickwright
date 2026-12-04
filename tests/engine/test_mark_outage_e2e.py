@@ -79,3 +79,22 @@ def test_the_stale_threshold_comes_from_the_engine_config(tmp_path: Path) -> Non
     )
 
     assert [(event["event"], event["age_seconds"]) for event in events] == [("feed.mark_stale", 40)]
+
+
+def test_a_traded_symbol_that_never_gets_a_mark_logs_a_stale_warning(tmp_path: Path) -> None:
+    # ETH is traded but never ticks. Its wait counts from the first check,
+    # which runs when the replay's first row moves the clock to T0.
+    rows = [("BTC", 0), ("BTC", 30), ("BTC", 70)]
+    events = _outage_events(tmp_path, rows, traded={"BTC", "ETH"})
+
+    assert [(event["event"], event["symbol"]) for event in events] == [("feed.mark_stale", "ETH")]
+    assert events[0]["last_mark_at"] is None
+    assert events[0]["age_seconds"] == 70
+
+
+def test_a_replay_that_starts_far_from_clock_zero_logs_nothing(tmp_path: Path) -> None:
+    # The clock starts at 0 and the first row is in 2026. ETH's first mark
+    # comes 30 s into the file, well inside the threshold.
+    events = _outage_events(tmp_path, [("BTC", 0), ("ETH", 30)], traded={"BTC", "ETH"})
+
+    assert events == []
