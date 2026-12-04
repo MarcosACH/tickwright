@@ -46,3 +46,14 @@ def test_the_first_mark_after_a_gap_logs_how_long_the_gap_was(tmp_path: Path) ->
     assert resumed["symbol"] == "BTC"
     # From the last mark before the gap to the first mark after it.
     assert resumed["gap_seconds"] == 120
+
+
+def test_one_outage_logs_one_stale_warning_however_many_checks_see_it(tmp_path: Path) -> None:
+    # ETH keeps the clock moving, so three checks run while BTC is quiet.
+    rows = [("BTC", 0), ("ETH", 70), ("ETH", 80), ("ETH", 90)]
+    events = _outage_events(tmp_path, rows, traded={"BTC", "ETH"})
+
+    btc = [event for event in events if event["symbol"] == "BTC"]
+    assert [event["event"] for event in btc] == ["feed.mark_stale"]
+    # The warning comes from the first check past the threshold.
+    assert btc[0]["age_seconds"] == 70

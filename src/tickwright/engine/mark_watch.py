@@ -60,7 +60,9 @@ class MarkWatch:
                     gap_seconds=(mark.ts_event - last.ts_event) // _NS_PER_SECOND,
                 )
             age_ns = now - mark.ts_event
-            if age_ns > self._stale_after_ns:
+            # One warning per outage. A warning on every check would bury the
+            # rest of the log during a long outage.
+            if age_ns > self._stale_after_ns and symbol not in self._stale:
                 self._stale[symbol] = mark
                 named_event(
                     NamedEvent.FEED_MARK_STALE,
