@@ -61,7 +61,8 @@ class NamedEvent(StrEnum):
     # cadence, so every feed gets it. It changes no order decision.
     FEED_MARK_STALE = "feed.mark_stale"
     # The outage ended. ``gap_seconds`` runs from the last mark before it to
-    # the newest mark the check saw.
+    # the newest mark the check saw. A symbol that had no mark yet counts
+    # from the engine's first check.
     FEED_MARK_RESUMED = "feed.mark_resumed"
 
     # A venue socket ended without a stop, and the session will reconnect

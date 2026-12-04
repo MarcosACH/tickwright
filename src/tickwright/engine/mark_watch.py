@@ -54,14 +54,17 @@ class MarkWatch:
         first_check_ns = self._first_check_ns
         for symbol in sorted(self._symbols):
             mark = self._marks.latest_mark(symbol)
-            last = self._stale.get(symbol)
-            if mark is not None and last is not None and mark.ts_event != last.ts_event:
-                del self._stale[symbol]
-                named_event(
-                    NamedEvent.FEED_MARK_RESUMED,
-                    symbol=symbol,
-                    gap_seconds=(mark.ts_event - last.ts_event) // _NS_PER_SECOND,
-                )
+            if mark is not None and symbol in self._stale:
+                last = self._stale[symbol]
+                if last is None or mark.ts_event != last.ts_event:
+                    del self._stale[symbol]
+                    # An outage with no mark before it started at the first check.
+                    gap_start_ns = first_check_ns if last is None else last.ts_event
+                    named_event(
+                        NamedEvent.FEED_MARK_RESUMED,
+                        symbol=symbol,
+                        gap_seconds=(mark.ts_event - gap_start_ns) // _NS_PER_SECOND,
+                    )
             # A symbol with no mark yet waits from the first check. Counting from
             # clock 0 would warn on every replay, because a replay starts far from 0.
             age_ns = now - (first_check_ns if mark is None else mark.ts_event)

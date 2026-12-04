@@ -98,3 +98,20 @@ def test_a_replay_that_starts_far_from_clock_zero_logs_nothing(tmp_path: Path) -
     events = _outage_events(tmp_path, [("BTC", 0), ("ETH", 30)], traded={"BTC", "ETH"})
 
     assert events == []
+
+
+def test_a_first_mark_after_a_no_mark_warning_ends_that_outage(tmp_path: Path) -> None:
+    # ETH waits 80 s for its first mark, then goes quiet again after it.
+    # BTC rows keep the clock moving and never break the threshold.
+    rows = [("BTC", 0), ("BTC", 30), ("BTC", 70), ("ETH", 80), ("BTC", 90), ("BTC", 150)]
+    events = _outage_events(tmp_path, rows, traded={"BTC", "ETH"})
+
+    assert [(event["event"], event["symbol"]) for event in events] == [
+        ("feed.mark_stale", "ETH"),
+        ("feed.mark_resumed", "ETH"),
+        ("feed.mark_stale", "ETH"),
+    ]
+    # From the first check, at T0, to ETH's first mark.
+    assert events[1]["gap_seconds"] == 80
+    # A closed outage lets the next one warn.
+    assert events[2]["last_mark_at"] == "2026-12-03T08:56:45.000000Z"
