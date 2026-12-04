@@ -61,6 +61,7 @@ from .exit_run import ExitContext, ExitJob, ExitOutcome, ExitStatus
 from .feed_handle import FeedHandle
 from .guard import NoopGuard
 from .ledger_reconcile import LedgerReconciliation, ValuationBand
+from .mark_watch import CHECK_INTERVAL_SECONDS, MarkWatch
 from .marks import LatestMarks
 from .portfolio import PortfolioProjection
 from .reconcile import ReconcileConfig, Reconciler
@@ -94,9 +95,20 @@ class EngineConfig:
     run_id: str | None = None
     """The correlation id for this run (ADR-0020); ``None`` generates one."""
 
+    mark_stale_after_seconds: float = 60.0
+    """A traded symbol with no new mark for longer than this logs ``feed.mark_stale`` (#717).
+
+    Its own term, not the guard's or the band's ``mark_max_age_seconds``. Those
+    decide orders and alerts. This one only tells the operator the feed is quiet.
+    """
+
     def __post_init__(self) -> None:
         # A bad timeout stops the boot, not the startup barrier or the teardown.
-        for name in ("startup_reconciliation_timeout_seconds", "shutdown_timeout_seconds"):
+        for name in (
+            "startup_reconciliation_timeout_seconds",
+            "shutdown_timeout_seconds",
+            "mark_stale_after_seconds",
+        ):
             duration_ns(getattr(self, name), name=name)
 
 
@@ -158,15 +170,17 @@ class Engine:
         # could point the ledger at a venue the orders do not go to. The guard
         # takes its copy of the same universe from the root (ADR-0031), which is
         # the one placement where both sides are concrete.
+        # The one view per process. The root hands the same one to a venue that
+        # prices from the mark, so both read one mark (#714). The mark watch
+        # reads it too, so it sees the marks the guard sees.
+        self._marks = marks if marks is not None else LatestMarks()
         self._checkpointer = Checkpointer(
             spec=exchange.account_spec(),
             store=store,
             clock=clock,
             leverage=leverage,
             specs=exchange.instrument_specs(),
-            # The one view per process. The root hands the same one to a venue
-            # that prices from the mark, so both read one mark (#714).
-            marks=marks,
+            marks=self._marks,
         )
         self._execution = ExecutionManager(
             bus=bus,
@@ -402,6 +416,23 @@ class Engine:
                     )
                 )
             )
+        # A quiet feed logs nothing of its own, so the engine watches the
+        # marks (#717). Same clock and same cancel as the cadences above.
+        watch = MarkWatch(
+            clock=self._clock,
+            marks=self._marks,
+            symbols=self._host.symbols(),
+            stale_after_seconds=self._config.mark_stale_after_seconds,
+        )
+        self._cadence_tasks.append(
+            tg.create_task(
+                run_cadence(
+                    clock=self._clock,
+                    interval_seconds=CHECK_INTERVAL_SECONDS,
+                    cycle=watch.check,
+                )
+            )
+        )
         # Strategy wake-ups pace on the same clock and stop with the same
         # cancel (ADR-0062). The host builds the Wake, so the runner only paces.
         self._cadence_tasks.extend(

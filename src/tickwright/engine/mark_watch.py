@@ -1,0 +1,60 @@
+"""``MarkWatch``: logs a mark outage, so an alert can see a dead feed (#717).
+
+A socket that cannot reconnect logs nothing, and neither does an open socket
+that sends no data. Both stop the marks. So the engine watches the marks
+themselves, from the one latest-mark view every feed writes (#714). Any feed
+gets this for free, with no venue code.
+
+It only logs. It changes no order decision (ADR-0039).
+"""
+
+from collections.abc import Collection
+
+from tickwright.domain import Clock, duration_ns
+from tickwright.observability import NamedEvent, named_event, utc_iso
+
+from .marks import LatestMarks
+
+CHECK_INTERVAL_SECONDS = 5.0
+"""How often the engine checks the marks' age.
+
+A fixed value, not config. A stale mark is logged at most this long after it
+crossed the threshold, and the gap a resume reports comes from the marks'
+own times, so the check's timing never changes it."""
+
+_NS_PER_SECOND = 1_000_000_000
+
+
+class MarkWatch:
+    """Checks each traded symbol's latest mark against ``stale_after_seconds``."""
+
+    def __init__(
+        self,
+        *,
+        clock: Clock,
+        marks: LatestMarks,
+        symbols: Collection[str],
+        stale_after_seconds: float,
+    ) -> None:
+        self._clock = clock
+        self._marks = marks
+        self._symbols = symbols
+        self._stale_after_ns = duration_ns(stale_after_seconds, name="mark_stale_after_seconds")
+
+    async def check(self) -> None:
+        """Log ``feed.mark_stale`` for each symbol whose mark is too old."""
+        now = self._clock.timestamp_ns()
+        for symbol in sorted(self._symbols):
+            mark = self._marks.latest_mark(symbol)
+            if mark is None:
+                continue
+            age_ns = now - mark.ts_event
+            if age_ns > self._stale_after_ns:
+                named_event(
+                    NamedEvent.FEED_MARK_STALE,
+                    symbol=symbol,
+                    last_mark_at=utc_iso(mark.ts_event),
+                    # Whole seconds: a log field is a str or an int, so every
+                    # renderer prints it the same way (ADR-0020).
+                    age_seconds=age_ns // _NS_PER_SECOND,
+                )

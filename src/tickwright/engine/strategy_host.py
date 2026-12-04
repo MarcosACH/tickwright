@@ -145,6 +145,10 @@ class StrategyHost:
         self._wake_intervals[strategy.strategy_id] = interval
         self._ownership = self._ownership.claim(strategy.strategy_id, symbols=declared)
 
+    def symbols(self) -> frozenset[str]:
+        """Every symbol a registered strategy trades."""
+        return frozenset().union(*self._symbols.values())
+
     def wake_schedules(self) -> list[tuple[float, Callable[[int], Awaitable[None]]]]:
         """One pair per waking strategy: its interval, and a function that
         publishes its ``Wake`` for a slot (ADR-0062).
