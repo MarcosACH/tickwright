@@ -25,7 +25,7 @@ src/tickwright/
     feed_handle.py            # FeedHandle, how every run starts the feed      NEW
     flatten.py                # Flatten and its private per-symbol loop        NEW
     flatten_split.py          # the pure pro rata split                        NEW
-    runner.py                 # Engine takes an optional ExitJob, no cadences on it
+    runner.py                 # Engine takes an optional ExitJob, no reconcile cadences on it
     execution.py              # CancelAllSignal, __operator__ orders
     checkpoint.py             # the split on the fill write, own position read
     guard.py                  # the ADR-0058 table
@@ -262,6 +262,8 @@ context. Starts the feed through the `FeedHandle`.
 - After each attempt, run passes until the saga has a verdict. Wait the in-flight interval between
   passes with `clock.sleep`. No cadence runs in an exit run. After a replay ends, nothing moves the
   replay clock, so a cadence would never fire.
+  **(Changed by #717:** one cadence now runs in an exit run, the mark watch. It only logs. The job
+  still runs every reconcile pass itself, and the waits above still use `clock.sleep`.**)**
 - The pass needs both halves. `reconcile_inflight()` only covers `SUBMITTED` orders. A saga the
   venue already acked needs `reconcile_open_orders()`. One case is an IOC that partly fills and
   whose cancel push for the rest is lost.
