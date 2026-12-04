@@ -60,6 +60,9 @@ class NamedEvent(StrEnum):
     # ``mark_stale_after_seconds``. The engine checks the latest marks on a
     # cadence, so every feed gets it. It changes no order decision.
     FEED_MARK_STALE = "feed.mark_stale"
+    # The outage ended. ``gap_seconds`` runs from the last mark before it to
+    # the newest mark the check saw.
+    FEED_MARK_RESUMED = "feed.mark_resumed"
 
     # A venue socket ended without a stop, and the session will reconnect
     # (``WsSession``, #672). ``subscription`` says which socket it was.
@@ -325,6 +328,7 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.FEED_LAGGED: frozenset({"symbol", "event_id", "stream"}),
     NamedEvent.FEED_FRAME_DROPPED: frozenset({"frame", "row"}),
     NamedEvent.FEED_MARK_STALE: frozenset({"symbol", "last_mark_at", "age_seconds"}),
+    NamedEvent.FEED_MARK_RESUMED: frozenset({"symbol", "gap_seconds"}),
     NamedEvent.VENUE_SOCKET_DROPPED: frozenset(
         {"subscription", "closed_by", "close_code", "close_reason"}
     ),

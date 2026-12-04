@@ -10,7 +10,7 @@ It only logs. It changes no order decision (ADR-0039).
 
 from collections.abc import Collection
 
-from tickwright.domain import Clock, duration_ns
+from tickwright.domain import Clock, MarkTick, duration_ns
 from tickwright.observability import NamedEvent, named_event, utc_iso
 
 from .marks import LatestMarks
@@ -19,8 +19,9 @@ CHECK_INTERVAL_SECONDS = 5.0
 """How often the engine checks the marks' age.
 
 A fixed value, not config. A stale mark is logged at most this long after it
-crossed the threshold, and the gap a resume reports comes from the marks'
-own times, so the check's timing never changes it."""
+crossed the threshold. A resume is logged at most this long after the feed
+came back. Its gap runs to the newest mark the check sees, so it can read up
+to this long more than the true gap."""
 
 _NS_PER_SECOND = 1_000_000_000
 
@@ -40,16 +41,27 @@ class MarkWatch:
         self._marks = marks
         self._symbols = symbols
         self._stale_after_ns = duration_ns(stale_after_seconds, name="mark_stale_after_seconds")
+        # The last mark before each open outage, by symbol.
+        self._stale: dict[str, MarkTick] = {}
 
     async def check(self) -> None:
-        """Log ``feed.mark_stale`` for each symbol whose mark is too old."""
+        """Log ``feed.mark_stale`` for a mark too old, and ``feed.mark_resumed`` after one."""
         now = self._clock.timestamp_ns()
         for symbol in sorted(self._symbols):
             mark = self._marks.latest_mark(symbol)
             if mark is None:
                 continue
+            last = self._stale.get(symbol)
+            if last is not None and mark.ts_event != last.ts_event:
+                del self._stale[symbol]
+                named_event(
+                    NamedEvent.FEED_MARK_RESUMED,
+                    symbol=symbol,
+                    gap_seconds=(mark.ts_event - last.ts_event) // _NS_PER_SECOND,
+                )
             age_ns = now - mark.ts_event
             if age_ns > self._stale_after_ns:
+                self._stale[symbol] = mark
                 named_event(
                     NamedEvent.FEED_MARK_STALE,
                     symbol=symbol,

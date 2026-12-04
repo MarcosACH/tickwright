@@ -34,3 +34,15 @@ def test_a_mark_gap_over_a_minute_logs_a_stale_warning(tmp_path: Path) -> None:
     assert stale[0]["last_mark_at"] == "2026-12-03T08:55:25.000000Z"
     # The check that saw the gap ran when the clock reached the next row.
     assert stale[0]["age_seconds"] == 120
+
+
+def test_the_first_mark_after_a_gap_logs_how_long_the_gap_was(tmp_path: Path) -> None:
+    # The row at 130 moves the clock on, so a check runs after the mark at 120.
+    events = _outage_events(tmp_path, [("BTC", 0), ("BTC", 120), ("BTC", 130)], traded={"BTC"})
+
+    assert [event["event"] for event in events] == ["feed.mark_stale", "feed.mark_resumed"]
+    resumed = events[1]
+    assert resumed["log_level"] == "info"
+    assert resumed["symbol"] == "BTC"
+    # From the last mark before the gap to the first mark after it.
+    assert resumed["gap_seconds"] == 120

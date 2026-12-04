@@ -1208,11 +1208,12 @@ def _drive_venue_socket_dropped() -> None:
 
 
 def _drive_mark_outage() -> None:
-    """A replay with two minutes between two marks. The engine names the
-    outage (``feed.mark_stale``, #717)."""
+    """A replay with two minutes between two marks, then one more row. The
+    engine names the outage (``feed.mark_stale``) and its end
+    (``feed.mark_resumed``, #717)."""
     with tempfile.TemporaryDirectory() as tmp:
-        path = replay_rows(Path(tmp), [("BTC", 0), ("BTC", 120)])
-        run_replay(path, traded={"BTC"}, last_offset=120)
+        path = replay_rows(Path(tmp), [("BTC", 0), ("BTC", 120), ("BTC", 130)])
+        run_replay(path, traded={"BTC"}, last_offset=130)
 
 
 def _drive_account_reconciled() -> None:
@@ -1396,6 +1397,7 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.FEED_LAGGED: _drive_feed_lagged,
     NamedEvent.FEED_FRAME_DROPPED: _drive_feed_frame_dropped,
     NamedEvent.FEED_MARK_STALE: _drive_mark_outage,
+    NamedEvent.FEED_MARK_RESUMED: _drive_mark_outage,
     NamedEvent.VENUE_SOCKET_DROPPED: _drive_venue_socket_dropped,
     NamedEvent.ENGINE_BARRIER_CLEARED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FEED_STARTED: _drive_engine_lifecycle,
