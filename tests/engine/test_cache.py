@@ -42,6 +42,21 @@ def test_rebuilt_cache_serves_the_stores_checkpointed_saga() -> None:
     assert cache.get_order("0xmissing") is None
 
 
+def test_get_order_reads_the_store_for_an_order_memory_does_not_hold() -> None:
+    """Memory holds only working orders (issue #728). A late fill, a redelivered
+    signal, the stray pass and flatten all still need the finished ones, so the
+    lookup itself must fall back to the store."""
+    store = SQLiteStore(":memory:")
+    cache = Cache(store=store)
+    cache.rebuild()
+    filled = _order("0xdone")
+    filled.state = OrderState.FILLED
+    store.checkpoint(filled, ts_ns=1)
+
+    assert cache.get_order("0xdone") == filled
+    assert cache.get_order("0xmissing") is None
+
+
 def test_checkpoint_writes_through_to_the_store_and_the_projection() -> None:
     store = SQLiteStore(":memory:")
     cache = Cache(store=store)

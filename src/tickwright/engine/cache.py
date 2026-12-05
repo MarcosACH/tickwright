@@ -76,8 +76,17 @@ class Cache:
         self._last_event_ns = {}
 
     def get_order(self, cloid: str) -> Order | None:
-        """The saga for ``cloid`` as of the last checkpoint, or ``None`` if unknown."""
-        return self._orders.get(cloid)
+        """The saga for ``cloid`` as of the last checkpoint, or ``None`` if unknown.
+
+        Memory holds only working orders, so a miss reads the store. A finished
+        order is still needed: a late fill, a redelivered signal, the stray pass
+        and flatten all look one up (issue #728). The read is not kept, or
+        memory would grow with history again.
+        """
+        order = self._orders.get(cloid)
+        if order is None:
+            return self._store.get_order(cloid)
+        return order
 
     def all_orders(self) -> list[Order]:
         """Every saga the projection holds, terminal or not, in no promised order.
