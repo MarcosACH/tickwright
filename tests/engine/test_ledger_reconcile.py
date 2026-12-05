@@ -4381,6 +4381,33 @@ def test_a_stale_mark_suppresses_the_alert_and_is_counted_on_the_record() -> Non
     assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, 4, 0)
 
 
+def test_a_mark_26_seconds_old_is_suppressed_by_default() -> None:
+    """The 2026-12-04 soak pass, at the default band (#730).
+
+    Engine B logged ``valuation.divergence`` at a BTC mark 26.3 s old. The
+    whole gap was the price move over those 26 s, not an accounting error.
+    On today's testnet the mark moves past ``rtol`` in seconds, so an old mark
+    cannot be judged. Past 10 s the feed has stalled, and the figure is counted
+    on ``suppressed`` instead of alerted. The book is the case above, with only
+    the clock moved.
+    """
+    store = SQLiteStore(":memory:")
+    keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + 26 * _NS_PER_SECOND))
+    projection = keeper.portfolio
+    _book_fill(projection, quantity="0.002", price="64809")
+    _mark(projection, "BTC", "65000")
+    venue = _held("100001.000", ("BTC", "0.002", "1.000"))
+    cycle = LedgerReconciliation(exchange=_AccountVenue(venue), checkpointer=keeper)
+
+    with capture_events() as logs:
+        divergences = asyncio.run(cycle.reconcile_account())
+
+    assert divergences is not None
+    assert _alerts(logs) == []
+    record = _recorded(logs)
+    assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, 4, 0)
+
+
 def test_a_stale_cross_mark_suppresses_the_maintenance_finding() -> None:
     """A stale mark on a **cross** symbol suppresses the maintenance finding.
 

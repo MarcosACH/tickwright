@@ -172,14 +172,17 @@ class ValuationBand:
     ``free_margin`` headroom by blinding every figure beside it.
     """
 
-    mark_max_age_seconds: float = 60.0
+    mark_max_age_seconds: float = 10.0
     """Beyond this, a figure is not banded wider — it is not alerted at all.
 
-    The horizon rather than a third tolerance, and it belongs on the band
-    because it is the band's own domain of validity: ``rtol`` is sized on #142's
-    measured skew, which was measured **over 60 seconds** (60 s max ``3.9e-04``,
-    still inside ``rtol``). Past it there is no evidence a band could be built
-    from, so the honest response is to stop claiming one applies.
+    It marks when the feed counts as stalled (#730). It no longer claims to be
+    the age where skew stays inside ``rtol``. On the 2026-12-04 testnet, 4.7% of
+    3 s skews were already over ``rtol``. The recheck handles skew on a fresh
+    mark, because it waits for the venue's own mark (#682, #690, #695).
+
+    Why 10 s: a healthy testnet feed went silent for at most 5.7 s in 24 h. Every
+    gap over 10 s was a feed failure. The guard's own mark age is also 10 s.
+    A real gap seen at an old mark is judged again on the next pass.
 
     An explicit term rather than a multiple of ``reconcile.account_interval_seconds``,
     which is the runner's pacing: deriving it there would make a slower cadence
