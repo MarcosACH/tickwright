@@ -257,6 +257,16 @@ ADR-0034 deferred the numeric tolerance to this ticket. It applies to the mark-d
 
   The cost is that a fill or a funding payment during the mode check can leave an alert a later mark would have cleared. The heals do not change here. ADR-0046 §4 says what a write does to them.**)**
 
+**(Corrected by [#730](https://github.com/MarcosACH/tickwright/issues/730): `mark_max_age_seconds` defaults to 10 s, not 60 s.** The #194 block above sets 60 s because #142 saw skew stay inside `rtol` over 60 s. That evidence is out of date. #142 sampled a quiet 5-minute window. On 2026-12-04 the soak logged two `valuation.divergence` passes at BTC marks 26.3 s and 22.0 s old. The whole gap was the price move over that age.
+
+  Measured again over 24 h of soak `MarkTick`s, about 83,000 per symbol. On BTC, 4.7% of 3 s skews were already over `rtol`, and 55.8% of 60 s skews. ETH was close. So no age keeps the skew inside `rtol` on today's testnet. A fresh mark still works, because the recheck waits for the venue's own mark (#682, #690, #695). An old mark is what breaks the check.
+
+  - The setting now says when the feed counts as stalled. It no longer claims to be where skew stays inside `rtol`. The recheck covers skew.
+  - Why 10 s: in the same 24 h, every mark gap over 10 s was a feed failure. The longest healthy silence was 5.7 s. The guard's own max age is also 10 s, and #729 reconnects a silent market-data socket after 10 s.
+  - The rule does not change. A figure past the age is suppressed and counted on `suppressed`. The guard's setting stays separate.
+
+  The cost is that a real gap seen during a stall waits one pass. It is judged on the next pass with a fresh mark, and it still alerts there.**)**
+
 ## 7. Paper account genesis numbers
 
 Paper runs the same compute as live (ADR-0034); it merely has no venue to cross-check against. Given the genesis collateral configured by [#136](https://github.com/MarcosACH/tickwright/issues/136) (that ticket owns the *config*; this owns the *formulas*) — **since settled by ADR-0042**, which makes it a strictly positive `PaperExchangeConfig` field with no default, **demanded by `AppConfig`'s validator whenever `exchange == "paper"`** (never required at field level, which would force a paper number onto a live run — ADR-0042 §1), and ingests the live path's from the venue:

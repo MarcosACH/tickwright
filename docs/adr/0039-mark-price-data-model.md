@@ -66,6 +66,12 @@ Still no store write and no history. Writing the view per feed was rejected, bec
   threshold is a third setting, apart from the band's and the guard's max age. Those two decide
   alerts and orders. This one only tells the operator the feed is quiet. It has no off value.**)**
 
+  **(Corrected by [#730](https://github.com/MarcosACH/tickwright/issues/730): the band's age gate
+  defaults to 10 s, not 60 s.** The #194 block above gives 60 s and #142's reason for it. That
+  evidence is out of date. Testnet marks now move past `rtol` within seconds. The gate now says
+  when the feed counts as stalled, and the recheck covers skew on a fresh mark. The full reason is
+  in [ADR-0040](./0040-reported-margin-leverage-liquidation-model.md) §6, in its #730 block.**)**
+
 How `None` **surfaces through the `Portfolio` Protocol** (per-field nullability, whether the seam hides it) is the read-API ticket's call (#135 — **now fixed by ADR-0041 §6**); this ADR fixes only the underlying policy. Full-disconnect staleness — the reconcile stream *also* down — is the recovery / "freeze-never-flat" window owned by the read-seam (#135 — read-seam reporting **fixed by ADR-0041 §7**) and durability (#137) tickets.
 
 ## Paper and replay: the last-trade proxy, one provenance per deployment

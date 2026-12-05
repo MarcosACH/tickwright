@@ -4354,9 +4354,8 @@ def test_a_stale_mark_suppresses_the_alert_and_is_counted_on_the_record() -> Non
     behavior 1's — a 0.002 long entered at 64809 and marked at 65000 against a
     venue pricing it at 1.000 — which alerts on all four at a fresh mark;
     the only thing this case changes is a clock 90 seconds past the mark's
-    stamp, against the 60-second horizon #142 measured skew over. Beyond it
-    there is no evidence a band could be built from, so the figure is not banded
-    wider, it is not alerted at all.
+    stamp, past the 10-second default where the feed counts as stalled (#730).
+    Past it the figure is not banded wider, it is not alerted at all.
     """
     store = SQLiteStore(":memory:")
     keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + 90 * _NS_PER_SECOND))
@@ -4570,7 +4569,7 @@ def test_a_stale_mark_for_a_symbol_traded_back_to_flat_silences_nothing() -> Non
 
     Two marks of different ages is what makes the case discriminating. ETH was
     bought and sold back to flat and its mark is 90 seconds old, past the
-    60-second horizon; BTC is genuinely held and its mark was stamped at the
+    10-second horizon; BTC is genuinely held and its mark was stamped at the
     clock this pass reads, so BTC alone can never explain a suppression. What is
     pinned is that every alert still fires and ``suppressed`` is zero — a pass
     that suppresses here is reporting a dead symbol's staleness as the live
