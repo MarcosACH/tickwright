@@ -4408,6 +4408,37 @@ def test_a_mark_26_seconds_old_is_suppressed_by_default() -> None:
     assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, 4, 0)
 
 
+@pytest.mark.parametrize(
+    ("age_ns", "alerted", "suppressed"),
+    [
+        pytest.param(10 * _NS_PER_SECOND, 4, 0, id="exactly-10s-alerts"),
+        pytest.param(10 * _NS_PER_SECOND + 1, 0, 4, id="just-over-10s-is-suppressed"),
+    ],
+)
+def test_the_default_mark_age_edge_sits_at_10_seconds(
+    age_ns: int, alerted: int, suppressed: int
+) -> None:
+    """A mark exactly 10 s old is still judged. One nanosecond more is not (#730).
+
+    The same book as the case above, with only the clock moved to each side of
+    the default.
+    """
+    store = SQLiteStore(":memory:")
+    keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + age_ns))
+    projection = keeper.portfolio
+    _book_fill(projection, quantity="0.002", price="64809")
+    _mark(projection, "BTC", "65000")
+    venue = _held("100001.000", ("BTC", "0.002", "1.000"))
+    cycle = LedgerReconciliation(exchange=_AccountVenue(venue), checkpointer=keeper)
+
+    with capture_events() as logs:
+        asyncio.run(cycle.reconcile_account())
+
+    assert len(_alerts(logs)) == alerted
+    record = _recorded(logs)
+    assert (record["tier_2"], record["suppressed"]) == (4, suppressed)
+
+
 def test_a_stale_cross_mark_suppresses_the_maintenance_finding() -> None:
     """A stale mark on a **cross** symbol suppresses the maintenance finding.
 
