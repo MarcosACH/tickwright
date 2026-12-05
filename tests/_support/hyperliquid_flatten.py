@@ -106,7 +106,7 @@ def _short(coin: str, size: str, entry: str) -> dict:
 class _TurnPacedClock(ManualClock):
     """A ``ManualClock`` whose ``sleep`` lets the loop run many turns before time moves.
 
-    A plain ``ManualClock`` returns from ``sleep`` without yielding, so flatten's
+    A plain ``ManualClock`` yields only once in ``sleep``, so flatten's
     first-price wait would always time out before the feed reads a frame. On a
     real clock the venue's subscribe answer arrives well inside that wait.
 

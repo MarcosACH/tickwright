@@ -7,6 +7,12 @@ feed-driven virtual time in replay and tests (ADR-0027). The naive loop —
 `sleep` *advances* virtual time immediately and never suspends, so the loop busy-spins and races
 `ReplayFeed.advance_to` into a backward-time `ValueError`. Pacing off `asyncio.sleep` instead
 would violate ADR-0005 and make the deterministic-replay promise false.
+**(Amended in [#729](https://github.com/MarcosACH/tickwright/issues/729):** `ManualClock.sleep`
+now moves time through `advance_to` and then yields once. A waiter due inside a sleep is released
+and runs before the sleeper goes on, as on `LiveClock`. Before, it fired only at the next replay
+row. A paper fill's latency then let funding price an hour on the position after the fill, not
+the one held at the hour. The rule here is unchanged. `sleep` still moves time itself, so a loop
+paced on it still runs ahead of the feed.**)**
 
 The primitive is one method on the `Clock` seam — `sleep_until(ts_ns)` — defined as a **pure
 waiter**: it never advances time itself, and returns only once the clock has actually crossed the
