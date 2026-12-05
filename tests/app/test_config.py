@@ -688,7 +688,7 @@ def test_the_alert_band_is_operator_settable_and_defaults_to_the_documented_term
 
     The defaults are asserted as literals rather than read off the class, which
     is the point of pinning them here: they are a *shipped promise* — 1 cent of
-    rounding floor, 0.1% of notional, and a 60-second horizon past which a
+    rounding floor, 0.1% of notional, and a 10-second horizon past which a
     figure is not banded wider but dropped from the alert entirely — and a
     silent change to any of the three changes which cycles wake an operator.
 
@@ -702,7 +702,7 @@ def test_the_alert_band_is_operator_settable_and_defaults_to_the_documented_term
     paper = PaperExchangeConfig(genesis_collateral=Decimal("100000"))
 
     assert AppConfig(replay=replay, paper=paper).engine.band == ValuationBand(
-        atol=Decimal("0.01"), rtol=Decimal("0.001"), mark_max_age_seconds=60.0
+        atol=Decimal("0.01"), rtol=Decimal("0.001"), mark_max_age_seconds=10.0
     )
 
     tuned = AppConfig(
