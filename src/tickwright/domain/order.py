@@ -54,8 +54,9 @@ _LEGAL_TRANSITIONS: frozenset[tuple[OrderState, OrderState]] = frozenset(
 )
 
 # The terminal states: no transition leaves them, so a cancel request against
-# one is a no-op (ADR-0010 taxonomy, ADR-0026).
-_TERMINAL_STATES: frozenset[OrderState] = frozenset(
+# one is a no-op (ADR-0010 taxonomy, ADR-0026). The store reads it too, so a
+# boot loads only the orders not in it (issue #728).
+TERMINAL_STATES: frozenset[OrderState] = frozenset(
     {
         OrderState.FILLED,
         OrderState.CANCELLED,
@@ -161,7 +162,7 @@ class Order:
     @property
     def is_terminal(self) -> bool:
         """Whether the saga has reached a terminal state (no transition leaves it)."""
-        return self.state in _TERMINAL_STATES
+        return self.state in TERMINAL_STATES
 
     def request_cancel(self, *, signal_id: str, ts_ns: int) -> bool:
         """Record cancel intent as a durable marker, **not** an FSM state (ADR-0026).

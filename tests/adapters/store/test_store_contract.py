@@ -115,6 +115,7 @@ _SEAM_CALLS: Mapping[str, Callable[[Store], object]] = {
     "checkpoint": lambda store: store.checkpoint(_order(), ts_ns=1_000),
     "get_order": lambda store: store.get_order("0xabc"),
     "all_orders": lambda store: store.all_orders(),
+    "open_orders": lambda store: store.open_orders(),
     "has_orders": lambda store: store.has_orders(),
     "history": lambda store: store.history("0xabc"),
     "save_strategy_snapshot": lambda store: store.save_strategy_snapshot(
@@ -826,6 +827,29 @@ def test_the_seq_record_only_goes_up_and_survives_a_reopen(store_backend: Backen
         reopened.raise_seq("trivial", 7)
 
         assert reopened.seq_records() == {"trivial": 7, "other": 2}
+
+
+def test_open_orders_are_every_saga_not_yet_finished(store_backend: Backend) -> None:
+    """The boot's read (issue #728): it loads the orders still in play and none
+    of the history."""
+    states = list(OrderState)
+    orders = [
+        replace(_order(), cloid=f"0x{index:03d}", signal_id=f"trivial:BTC:{index}", state=state)
+        for index, state in enumerate(states)
+    ]
+    with store_backend.open() as store:
+        for ts_ns, order in enumerate(orders):
+            store.checkpoint(order, ts_ns=ts_ns)
+
+        loaded = store.open_orders()
+
+    assert sorted(o.cloid for o in loaded) == sorted(o.cloid for o in orders if not o.is_terminal)
+    assert {o.state for o in loaded} == {
+        OrderState.PENDING,
+        OrderState.SUBMITTED,
+        OrderState.LIVE,
+        OrderState.PARTIALLY_FILLED,
+    }
 
 
 def test_order_seq_high_water_is_the_highest_seq_each_strategys_orders_consumed(

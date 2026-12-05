@@ -25,6 +25,7 @@ from types import TracebackType
 from typing import Any, ClassVar, Concatenate, Protocol, Self
 
 from tickwright.domain import (
+    TERMINAL_STATES,
     Account,
     KillSwitchState,
     Order,
@@ -205,6 +206,20 @@ class SqlStore(ABC):
     def all_orders(self) -> list[Order]:
         """Rebuild every checkpointed saga — the recovery mass-read (ADR-0009)."""
         rows = self._execute(f"SELECT {READ_COLUMN_LIST} FROM orders ORDER BY cloid").fetchall()
+        return [restore_order(row) for row in rows]
+
+    @_member
+    def open_orders(self) -> list[Order]:
+        """Rebuild every saga not yet in a terminal state — the boot's read.
+
+        It names the terminal states rather than the open ones, so a state added
+        later is loaded, not lost."""
+        terminal = sorted(state.value for state in TERMINAL_STATES)
+        marks = ", ".join(self._p for _ in terminal)
+        rows = self._execute(
+            f"SELECT {READ_COLUMN_LIST} FROM orders WHERE state NOT IN ({marks}) ORDER BY cloid",
+            terminal,
+        ).fetchall()
         return [restore_order(row) for row in rows]
 
     @_member

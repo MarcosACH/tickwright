@@ -91,6 +91,26 @@ def test_a_finished_order_leaves_memory() -> None:
     assert cache.last_event_ts("0xdone") is None
 
 
+def test_a_rebuild_loads_only_working_orders() -> None:
+    """A restart must not reload the history, or memory grows with it again
+    (issue #728). The finished order is still found, through the store."""
+    store = _ReadRecordingStore()
+    working = _order("0xlive")
+    working.state = OrderState.LIVE
+    filled = _order("0xdone")
+    filled.state = OrderState.FILLED
+    store.checkpoint(working, ts_ns=1)
+    store.checkpoint(filled, ts_ns=2)
+    cache = Cache(store=store)
+
+    cache.rebuild()
+
+    assert cache.get_order("0xlive") == working
+    assert cache.get_order("0xdone") == filled
+    assert store.reads == ["0xdone"]
+    assert cache.open_orders() == [working]
+
+
 def test_the_seq_high_water_still_counts_an_order_that_left_memory() -> None:
     """No ``signal_id`` may be reused after a restart (ADR-0016). A finished
     order's seq, and its cancel's, still count once memory dropped it."""

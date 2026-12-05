@@ -493,10 +493,9 @@ def test_recovery_reads_the_ledger_before_it_rebuilds_the_order_cache() -> None:
     """The ledger recovers first, ahead of the order cache (ADR-0043 §6/§10).
 
     Load-bearing rather than tidy: the ledger asks for the account row and the
-    partitions behind it, where the rebuild deserializes every saga in the store
-    — partitions are bounded by strategy × symbol, sagas by all the history the
-    store holds. Behind the rebuild, a restart that must not trade at all would
-    pay that mass read before finding out.
+    partitions behind it, where the rebuild deserializes every working saga.
+    Behind the rebuild, a restart that must not trade at all would pay that
+    read before finding out. Since #728 the rebuild skips finished sagas.
 
     ``tests/engine/test_runner_e2e.py`` pins that the *runner* recovers through
     this at all; the rule itself is asserted here, where it is now owned — so a
@@ -507,7 +506,7 @@ def test_recovery_reads_the_ledger_before_it_rebuilds_the_order_cache() -> None:
 
     checkpointer.recover()
 
-    assert timeline == ["ledger.load_account", "cache.all_orders"]
+    assert timeline == ["ledger.load_account", "cache.open_orders"]
 
 
 def test_a_refused_store_is_never_mass_read_for_the_cache_it_will_not_use() -> None:

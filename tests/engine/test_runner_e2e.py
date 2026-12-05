@@ -1833,7 +1833,7 @@ def test_the_ledger_is_recovered_before_the_order_cache_is_rebuilt(tmp_path: Pat
 
     assert asyncio.run(main()) == 0
 
-    assert timeline[:2] == ["ledger.load_account", "cache.all_orders"]
+    assert timeline[:2] == ["ledger.load_account", "cache.open_orders"]
 
 
 class _SeqRecordingStrategy(NeverWakes):
@@ -1859,13 +1859,14 @@ class _SeqRecordingStrategy(NeverWakes):
         return None
 
 
-def test_a_start_deserializes_the_saga_history_once(tmp_path: Path) -> None:
-    """The boot reads the saga history one time (issue #233).
+def test_a_start_never_deserializes_the_saga_history(tmp_path: Path) -> None:
+    """The boot loads the working orders once and never the whole history
+    (issues #233, #728).
 
-    ``cache.rebuild()`` is that read. The strategy seq high-water (ADR-0016)
-    is folded from the read-model it rebuilt, not from a second pass over the
-    store. The cost grows with all the history the store holds, and it is paid
-    on the recovery path, so the count is the behavior.
+    ``cache.rebuild()`` is the one load. The strategy seq high-water (ADR-0016)
+    reads the store's seq columns, so it builds no saga. The cost of a full
+    load grows with all the history the store holds, so the count is the
+    behavior.
     """
     timeline: list[str] = []
     strategy = _SeqRecordingStrategy("trivial")
@@ -1910,7 +1911,8 @@ def test_a_start_deserializes_the_saga_history_once(tmp_path: Path) -> None:
 
     assert asyncio.run(main()) == 0
 
-    assert timeline.count("cache.all_orders") == 1
+    assert timeline.count("cache.open_orders") == 1
+    assert "store.all_orders" not in timeline
     # The seeded saga consumed seq 1, so the strategy resumes at 2.
     assert strategy.next_seq == 2
 

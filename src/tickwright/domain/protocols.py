@@ -383,6 +383,11 @@ class Store(Protocol):
         projection is rebuilt from (ADR-0009)."""
         ...
 
+    def open_orders(self) -> list[Order]:
+        """Rebuild every saga not yet in a terminal state. The ``Cache`` loads
+        these at boot and leaves the finished history here (issue #728)."""
+        ...
+
     def save_strategy_snapshot(self, strategy_id: str, data: bytes, *, ts_ns: int) -> None:
         """Durably record ``strategy_id``'s opaque state bytes (ADR-0016).
 

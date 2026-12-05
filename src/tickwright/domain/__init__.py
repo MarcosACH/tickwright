@@ -86,7 +86,7 @@ from .leverage import (
     LeverageSpec,
     MarginMode,
 )
-from .order import WORKING_STATES, OpenOrderView, Order
+from .order import TERMINAL_STATES, WORKING_STATES, OpenOrderView, Order
 from .ownership import SymbolOwnership
 from .pacing import Backoff, Deadline
 from .position import (
@@ -168,6 +168,7 @@ __all__ = [
     "DEFAULT_LEVERAGE",
     "EMPTY_LEVERAGE_BOOK",
     "OPERATOR",
+    "TERMINAL_STATES",
     "UNATTRIBUTED",
     "WORKING_STATES",
     "Account",

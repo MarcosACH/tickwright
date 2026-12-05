@@ -75,8 +75,10 @@ class Cache:
         self._last_event_ns[order.cloid] = ts_ns
 
     def rebuild(self) -> None:
-        """Reload the projection from the durable store (recovery step 2)."""
-        self._orders = {order.cloid: order for order in self._store.all_orders()}
+        """Reload the working orders from the durable store (recovery step 2).
+
+        The finished history stays in the store, where ``get_order`` reads it."""
+        self._orders = {order.cloid: order for order in self._store.open_orders()}
         self._last_event_ns = {}
 
     def get_order(self, cloid: str) -> Order | None:
