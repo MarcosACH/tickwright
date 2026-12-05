@@ -16,6 +16,11 @@ takes: a ``subscribe`` run on every connection (which is what makes a reconnect
 resume rather than idle) and a ``consume`` that returns when the connection
 dies. Everything else is this module's, once.
 
+A consumer may also end a socket itself. The feed closes one that has sent no
+market data for ``MARKET_DATA_SILENCE_SECONDS`` (#729). The session treats that
+close like any other drop: it logs it, backs off, and reconnects. The funding
+socket has no such limit, because it is quiet between hourly payments (#672).
+
 **Only a dead socket is answered here.** That is a failed connect, or a
 ``ConnectionError`` from a reconnect's ``subscribe`` (#674). Anything else raised by
 ``subscribe`` or ``consume`` leaves the session untouched, because both adapters are supervised

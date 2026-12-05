@@ -110,7 +110,7 @@ def test_a_keepalive_timeout_reads_as_the_client_closing(monkeypatch: pytest.Mon
     """A peer that stops answering pings is closed by our client, not the venue.
 
     The constants are patched down so the timeout fires in well under a second.
-    With them left to ``websockets``, this would wait 50 s. The close wait is
+    With the real values, this would wait 42 s. The close wait is
     patched too, because a peer that reads nothing never answers our close.
     """
     monkeypatch.setattr(transport, "WS_PING_INTERVAL_SECONDS", 0.05)
@@ -176,6 +176,59 @@ def test_close_ends_a_reader_parked_on_the_socket() -> None:
     # blocked on ends its iteration, which is the contract ``WsConnection``
     # states and both reconnect loops stand on.
     assert asyncio.run(scenario()) == []
+
+
+def test_our_close_reads_as_the_client_with_its_code_and_reason() -> None:
+    """The feed closes a silent socket with a reason, so the drop log can say why (#729)."""
+
+    async def hold_open(peer: ServerConnection) -> None:
+        await peer.wait_closed()
+
+    async def scenario() -> WsClose | None:
+        async with _peer(hold_open) as url:
+            connection = await open_websocket(url)
+            reader = asyncio.create_task(_drain(connection))
+            await asyncio.sleep(0)  # let the reader park on recv()
+            await connection.close(code=1000, reason="no market data for 10 s")
+            await reader
+            return connection.close_info
+
+    assert asyncio.run(scenario()) == WsClose(
+        closed_by="client", code=1000, reason="no market data for 10 s"
+    )
+
+
+def test_our_close_on_a_dead_peer_ends_the_reader_within_three_seconds() -> None:
+    """A dead peer never answers our close, so the client waits out its close wait.
+
+    The reader ends only after that wait, and the feed reconnects only after
+    the reader ends. So the wait adds to every silence close (#729). The real
+    constant runs here, unpatched, because its size is what this test pins.
+    """
+
+    async def scenario() -> WsClose | None:
+        client_done = asyncio.Event()
+
+        async def dead(peer: ServerConnection) -> None:
+            # A peer that reads nothing never answers our close frame.
+            peer.transport.pause_reading()
+            await client_done.wait()
+            peer.transport.abort()
+
+        async with _peer(dead) as url:
+            connection = await open_websocket(url)
+            reader = asyncio.create_task(_drain(connection))
+            await asyncio.sleep(0)  # let the reader park on recv()
+            await connection.close(code=1000, reason="no market data for 10 s")
+            await asyncio.wait_for(reader, timeout=3)
+            client_done.set()
+            return connection.close_info
+
+    started = time.monotonic()
+    close = asyncio.run(scenario())
+
+    assert time.monotonic() - started < 3
+    assert close == WsClose(closed_by="client", code=1000, reason="no market data for 10 s")
 
 
 def test_a_send_on_a_socket_the_peer_dropped_is_a_connection_error() -> None:

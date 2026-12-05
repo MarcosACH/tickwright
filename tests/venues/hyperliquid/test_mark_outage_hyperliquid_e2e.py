@@ -26,21 +26,6 @@ from tickwright.observability.testing import capture_events
 from tickwright.venues.hyperliquid import HyperliquidConfig, HyperliquidFeed
 
 
-class _WallClock(ManualClock):
-    """A virtual clock where a sleep moves time for every waiter, as a wall clock does.
-
-    ``ManualClock.sleep`` moves time but wakes no one parked in ``sleep_until``.
-    The mark check parks there. Under it, no check would run during the backoff.
-    The live feed runs on ``LiveClock`` (``build_clock``), where both kinds of
-    wait see the same time. This clock gives the test that, with no real wait.
-    """
-
-    async def sleep(self, seconds: float) -> None:
-        self.advance_to(self.timestamp_ns() + int(seconds * S))
-        # Let the woken checks run before the sleeper goes on.
-        await asyncio.sleep(0)
-
-
 class _Quiet(NeverWakes):
     """A strategy that trades BTC and never sends a signal."""
 
@@ -74,7 +59,8 @@ def test_a_feed_that_cannot_reconnect_logs_a_stale_mark_then_its_resume() -> Non
 
     async def outage(logs: list[EventDict]) -> None:
         bus = InMemoryBus()
-        clock = _WallClock(start_ns=T0 * S)
+        # The backoff sleeps release the mark check, so it runs during the outage.
+        clock = ManualClock(start_ns=T0 * S)
         engine = Engine(
             bus=bus,
             clock=clock,
