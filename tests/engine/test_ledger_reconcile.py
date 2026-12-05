@@ -4380,38 +4380,12 @@ def test_a_stale_mark_suppresses_the_alert_and_is_counted_on_the_record() -> Non
     assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, 4, 0)
 
 
-def test_a_mark_26_seconds_old_is_suppressed_by_default() -> None:
-    """The 2026-12-04 soak pass, at the default band (#730).
-
-    Engine B logged ``valuation.divergence`` at a BTC mark 26.3 s old. The
-    whole gap was the price move over those 26 s, not an accounting error.
-    On today's testnet the mark moves past ``rtol`` in seconds, so an old mark
-    cannot be judged. Past 10 s a healthy feed would have sent a newer mark, so
-    the figure is counted on ``suppressed`` instead of alerted. The book is the case above, with only
-    the clock moved.
-    """
-    store = SQLiteStore(":memory:")
-    keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + 26 * _NS_PER_SECOND))
-    projection = keeper.portfolio
-    _book_fill(projection, quantity="0.002", price="64809")
-    _mark(projection, "BTC", "65000")
-    venue = _held("100001.000", ("BTC", "0.002", "1.000"))
-    cycle = LedgerReconciliation(exchange=_AccountVenue(venue), checkpointer=keeper)
-
-    with capture_events() as logs:
-        divergences = asyncio.run(cycle.reconcile_account())
-
-    assert divergences is not None
-    assert _alerts(logs) == []
-    record = _recorded(logs)
-    assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, 4, 0)
-
-
 @pytest.mark.parametrize(
     ("age_ns", "alerted", "suppressed"),
     [
         pytest.param(10 * _NS_PER_SECOND, 4, 0, id="exactly-10s-alerts"),
         pytest.param(10 * _NS_PER_SECOND + 1, 0, 4, id="just-over-10s-is-suppressed"),
+        pytest.param(26 * _NS_PER_SECOND, 0, 4, id="soak-2026-12-04-26s-is-suppressed"),
     ],
 )
 def test_the_default_mark_age_edge_sits_at_10_seconds(
@@ -4419,8 +4393,13 @@ def test_the_default_mark_age_edge_sits_at_10_seconds(
 ) -> None:
     """A mark exactly 10 s old is still judged. One nanosecond more is not (#730).
 
-    The same book as the case above, with only the clock moved to each side of
-    the default.
+    The 26 s row is the 2026-12-04 soak pass. Engine B logged
+    ``valuation.divergence`` at a BTC mark 26.3 s old. The whole gap was the
+    price move over those 26 s, not an accounting error. Past 10 s a healthy
+    feed would have sent a newer mark, so the figure is counted on
+    ``suppressed`` instead of alerted.
+
+    The same book as the case above, with only the clock moved.
     """
     store = SQLiteStore(":memory:")
     keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + age_ns))
@@ -4431,11 +4410,12 @@ def test_the_default_mark_age_edge_sits_at_10_seconds(
     cycle = LedgerReconciliation(exchange=_AccountVenue(venue), checkpointer=keeper)
 
     with capture_events() as logs:
-        asyncio.run(cycle.reconcile_account())
+        divergences = asyncio.run(cycle.reconcile_account())
 
+    assert divergences is not None
     assert len(_alerts(logs)) == alerted
     record = _recorded(logs)
-    assert (record["tier_2"], record["suppressed"]) == (4, suppressed)
+    assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, suppressed, 0)
 
 
 def test_a_stale_cross_mark_suppresses_the_maintenance_finding() -> None:
