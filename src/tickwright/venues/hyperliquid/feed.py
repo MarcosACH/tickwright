@@ -37,8 +37,10 @@ MARKET_DATA_SILENCE_SECONDS = 10
 """How long the market-data socket may send no market data before the feed
 closes it and reconnects (#729).
 
-A socket can stay open and send nothing. Only the websocket keepalive would end
-it, after up to 50 s, and all that time positions are valued at an old mark.
+A socket can stay open and send nothing. Without this limit only the websocket
+keepalive ends it, after up to 42 s, and all that time positions are valued at
+an old mark. With it, the worst case is this limit, plus the close wait
+(``WS_CLOSE_TIMEOUT_SECONDS``), plus the first reconnect backoff.
 
 Healthy market data is never quiet this long. The venue sends ``activeAssetCtx``
 about once a second per coin, even when nothing trades. On testnet, 2026-12-04

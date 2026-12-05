@@ -175,12 +175,16 @@ WS_PING_TIMEOUT_SECONDS = 20.0
 Such a close is the client's, with code 1011. The drop log says so (#686).
 The value matches the client's default, so behavior does not change."""
 
-WS_CLOSE_TIMEOUT_SECONDS = 10.0
+WS_CLOSE_TIMEOUT_SECONDS = 2.0
 """How long the client waits for the peer to answer its close frame.
 
 After a keepalive timeout the peer is usually gone, so the socket ends only
-when this wait runs out. Pinned so a test can shorten it. The value matches the
-client's default, so behavior does not change."""
+when this wait runs out. Pinned so a test can shorten it.
+
+Lower than the client's 10 s default (#729). The feed closes a socket that has
+sent no market data, and that peer is often dead too. The reader ends only
+after this wait, so every second here delays the reconnect. A healthy venue
+answers a close in one round trip, well under 1 s."""
 
 
 async def open_websocket(url: str) -> WsConnection:
