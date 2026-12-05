@@ -9,8 +9,9 @@ feed-driven virtual time in replay and tests (ADR-0027). The naive loop —
 would violate ADR-0005 and make the deterministic-replay promise false.
 **(Amended in [#729](https://github.com/MarcosACH/tickwright/issues/729):** `ManualClock.sleep`
 now moves time through `advance_to` and then yields once. A waiter due inside a sleep is released
-and runs before the sleeper goes on, as on `LiveClock`. Before, it fired only at the next replay
-row. A paper fill's latency then let funding price an hour on the position after the fill, not
+and gets one turn before the sleeper goes on. That turn lasts until the waiter's first await. A
+value it reads after that await may already include the sleeper's change. Before, it fired only at
+the next replay row. A paper fill's latency then let funding price an hour on the position after the fill, not
 the one held at the hour. The rule here is unchanged. `sleep` still moves time itself, so a loop
 paced on it still runs ahead of the feed.**)**
 
