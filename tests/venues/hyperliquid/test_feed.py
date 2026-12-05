@@ -345,6 +345,54 @@ def test_stop_does_not_trigger_a_reconnect() -> None:
     assert len(connect.asked) == 1
 
 
+async def _loop_turns(turns: int = 50) -> None:
+    """Give every ready task a chance to run, for a check that nothing happened."""
+    for _ in range(turns):
+        await asyncio.sleep(0)
+
+
+def test_a_socket_silent_for_ten_seconds_is_closed_and_reconnected() -> None:
+    """The venue sends one mark, then keeps the socket open and sends nothing.
+
+    Healthy market data is never quiet for 10 s (#729), so the feed closes the
+    socket at 10 s of virtual time and connects again. Before 10 s it waits.
+    """
+    silent = FakeWsConnection([asset_ctx_frame("BTC", "100")])
+    second = FakeWsConnection([])
+    connect = FakeConnector([silent, second])
+
+    async def main() -> tuple[bool, int]:
+        clock = ManualClock()
+        feed = HyperliquidFeed(
+            config=HyperliquidConfig(symbols=["BTC"]),
+            bus=InMemoryBus(),
+            clock=clock,
+            connect=connect,
+        )
+        await feed.start()
+        run = asyncio.create_task(feed.run())
+        await asyncio.wait_for(silent.drained.wait(), timeout=2)
+
+        clock.advance_to(9_999_000_000)
+        await _loop_turns()
+        closed_early = silent.closed
+        connects_early = len(connect.asked)
+
+        clock.advance_to(10_000_000_000)
+        await asyncio.wait_for(second.drained.wait(), timeout=2)
+        await feed.stop()
+        await asyncio.wait_for(run, timeout=2)
+        assert silent.closed
+        assert len(second.sent) == 2  # resubscribed: trades and activeAssetCtx
+        return closed_early, connects_early
+
+    closed_early, connects_early = asyncio.run(main())
+
+    assert not closed_early
+    assert connects_early == 1
+    assert len(connect.asked) == 2
+
+
 def _drive_marks(
     frames: list[str], *, symbols: list[str], until_marks: int
 ) -> tuple[list[MarkTick], FakeWsConnection]:

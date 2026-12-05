@@ -31,6 +31,22 @@ from .session import WsSession
 from .transport import Connect, WsConnection, open_websocket
 
 _NS_PER_MS = 1_000_000
+_NS_PER_SECOND = 1_000_000_000
+
+MARKET_DATA_SILENCE_SECONDS = 10
+"""How long the market-data socket may send no market data before the feed
+closes it and reconnects (#729).
+
+A socket can stay open and send nothing. Only the websocket keepalive would end
+it, after up to 50 s, and all that time positions are valued at an old mark.
+
+Healthy market data is never quiet this long. The venue sends ``activeAssetCtx``
+about once a second per coin, even when nothing trades. On testnet, 2026-12-04
+to 2026-12-05, the longest healthy silence was 6.7 s, and every silence over
+20 s was a failure. On mainnet a 3-minute probe saw a 1.46 s maximum, even on
+the lowest-volume coin. A module constant, not config, for the reason
+``PING_INTERVAL_SECONDS`` gives: the cadence is the venue's.
+"""
 # A dropped frame/row is echoed into its named event for triage; truncated so a
 # pathological payload can never bloat the logs.
 _MAX_LOGGED_FRAME = 200
@@ -53,6 +69,8 @@ class HyperliquidFeed:
         self._seq_by_symbol: dict[str, int] = {}
         # A list, not a set, so the subscribe order is the order given.
         self._symbols = list(config.symbols)
+        # When the current socket last sent market data. Reset per connection.
+        self._heard_ns = 0
         self._session = WsSession(
             name="market data",
             config=config,
@@ -87,13 +105,33 @@ class HyperliquidFeed:
         cancels both. A new buffer means no stale tick survives a reconnect.
         """
         ingress = ConflatingIngress(bus=self._bus)
+        self._heard_ns = self._clock.timestamp_ns()
         async with asyncio.TaskGroup() as tg:
-            tg.create_task(self._read_frames(connection, ingress))
+            watch = tg.create_task(self._close_when_silent(connection))
+            tg.create_task(self._read_frames(connection, ingress, watch))
             tg.create_task(ingress.drain())
 
-    async def _read_frames(self, connection: WsConnection, ingress: ConflatingIngress) -> None:
+    async def _close_when_silent(self, connection: WsConnection) -> None:
+        """Close the socket once it has sent no market data for
+        ``MARKET_DATA_SILENCE_SECONDS``.
+
+        Closing ends the reader's iteration, so the session sees a drop and
+        reconnects. Waits with ``sleep_until`` for the reason the session's ping
+        does: a ``ManualClock`` ``sleep`` would move time on its own.
+        """
+        silence_ns = MARKET_DATA_SILENCE_SECONDS * _NS_PER_SECOND
+        while True:
+            await self._clock.sleep_until(self._heard_ns + silence_ns)
+            if self._clock.timestamp_ns() >= self._heard_ns + silence_ns:
+                await connection.close()
+                return
+
+    async def _read_frames(
+        self, connection: WsConnection, ingress: ConflatingIngress, watch: asyncio.Task[None]
+    ) -> None:
         try:
             async for frame in connection:
+                self._heard_ns = self._clock.timestamp_ns()
                 for tick in self._parse(frame):
                     ingress.offer(tick)
                     # One turn of the loop per trade: a keeping-up drain publishes
@@ -102,6 +140,8 @@ class HyperliquidFeed:
                     await asyncio.sleep(0)
         finally:
             ingress.close()
+            # The socket is over, so there is nothing left to watch.
+            watch.cancel()
 
     async def _subscribe(self, connection: WsConnection) -> None:
         """Both public channels, per coin: the trades that make ticks and the
