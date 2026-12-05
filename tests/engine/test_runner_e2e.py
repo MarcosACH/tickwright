@@ -696,6 +696,7 @@ def _live_run(
     venue: Exchange,
     *,
     opening_cash: Decimal = Decimal("0"),
+    stop: bool = True,
 ) -> int:
     """One supervised life of a strategy-less engine over ``venue``.
 
@@ -703,6 +704,9 @@ def _live_run(
     live, where ``Account.open`` resolves a ``None`` genesis and the real number
     has not been read yet, and the declared genesis on paper, where it has been
     in hand since composition.
+
+    ``stop=False`` sends no stop, for a life that ends on its own fault. A stop
+    sent during the boot ends the boot early (#614), so it would race the fault.
     """
 
     async def one_life() -> int:
@@ -720,7 +724,8 @@ def _live_run(
         # *unstarted* live ledger reports, not a collateral default.
         assert engine.portfolio_for("live").account().cash == opening_cash
         run = asyncio.create_task(engine.run())
-        await engine.stop()
+        if stop:
+            await engine.stop()
         return await run
 
     return asyncio.run(one_life())
@@ -929,7 +934,7 @@ def test_an_account_read_that_never_answers_faults_rather_than_clearing(
     store = SQLiteStore(tmp_path / "saga.db")
     venue = _LiveShapedVenue(state=None)
 
-    assert _live_run(tmp_path, store, venue) == 1  # FAULTED → non-zero exit
+    assert _live_run(tmp_path, store, venue, stop=False) == 1  # FAULTED → non-zero exit
 
     assert venue.account_reads > 1, "the budget must be retried, not spent on one read"
     reopened = SQLiteStore(tmp_path / "saga.db")
