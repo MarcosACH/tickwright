@@ -4354,7 +4354,7 @@ def test_a_stale_mark_suppresses_the_alert_and_is_counted_on_the_record() -> Non
     behavior 1's — a 0.002 long entered at 64809 and marked at 65000 against a
     venue pricing it at 1.000 — which alerts on all four at a fresh mark;
     the only thing this case changes is a clock 90 seconds past the mark's
-    stamp, past the 10-second default where the feed counts as stalled (#730).
+    stamp, past the 10-second default, the oldest mark the check judges (#730).
     Past it the figure is not banded wider, it is not alerted at all.
     """
     store = SQLiteStore(":memory:")
@@ -4386,8 +4386,8 @@ def test_a_mark_26_seconds_old_is_suppressed_by_default() -> None:
     Engine B logged ``valuation.divergence`` at a BTC mark 26.3 s old. The
     whole gap was the price move over those 26 s, not an accounting error.
     On today's testnet the mark moves past ``rtol`` in seconds, so an old mark
-    cannot be judged. Past 10 s the feed has stalled, and the figure is counted
-    on ``suppressed`` instead of alerted. The book is the case above, with only
+    cannot be judged. Past 10 s a healthy feed would have sent a newer mark, so
+    the figure is counted on ``suppressed`` instead of alerted. The book is the case above, with only
     the clock moved.
     """
     store = SQLiteStore(":memory:")

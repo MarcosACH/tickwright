@@ -175,14 +175,21 @@ class ValuationBand:
     mark_max_age_seconds: float = 10.0
     """Beyond this, a figure is not banded wider — it is not alerted at all.
 
-    It marks when the feed counts as stalled (#730). It no longer claims to be
-    the age where skew stays inside ``rtol``. On the 2026-12-04 testnet, 4.7% of
-    3 s skews were already over ``rtol``. The recheck handles skew on a fresh
-    mark, because it waits for the venue's own mark (#682, #690, #695).
+    It is the oldest mark the check judges a figure at (#730). It no longer
+    claims to be the age where skew stays inside ``rtol``. On the 2026-12-04
+    testnet, 4.7% of 3 s skews were already over ``rtol``. The recheck handles
+    skew on a fresh mark, because it waits for the venue's own mark (#682, #690,
+    #695).
 
-    Why 10 s: a healthy testnet feed went silent for at most 5.7 s in 24 h. Every
-    gap over 10 s was a feed failure. The guard's own mark age is also 10 s.
-    A real gap seen at an old mark is judged again on the next pass.
+    Why 10 s: a healthy feed never leaves a mark this old. In 24 h of testnet
+    soak, every mark gap over 10 s was a feed failure. The longest healthy
+    silence on the market-data socket was 6.7 s (#729). The guard's own mark age
+    is also 10 s. A real gap seen at an old mark is judged again on the next pass.
+
+    It is not a mark outage. That is logged later, at
+    ``mark_stale_after_seconds`` (#717). So a figure can be suppressed with no
+    ``feed.mark_stale`` line. The ``suppressed`` count on ``account.reconciled``
+    is then the only record.
 
     An explicit term rather than a multiple of ``reconcile.account_interval_seconds``,
     which is the runner's pacing: deriving it there would make a slower cadence

@@ -261,11 +261,12 @@ ADR-0034 deferred the numeric tolerance to this ticket. It applies to the mark-d
 
   Measured again over 24 h of soak `MarkTick`s, about 83,000 per symbol. On BTC, 4.7% of 3 s skews were already over `rtol`, and 55.8% of 60 s skews. ETH was close. So no age keeps the skew inside `rtol` on today's testnet. A fresh mark still works, because the recheck waits for the venue's own mark (#682, #690, #695). An old mark is what breaks the check.
 
-  - The setting now says when the feed counts as stalled. It no longer claims to be where skew stays inside `rtol`. The recheck covers skew.
-  - Why 10 s: in the same 24 h, every mark gap over 10 s was a feed failure. The longest healthy silence was 5.7 s. The guard's own max age is also 10 s, and #729 reconnects a silent market-data socket after 10 s.
+  - The setting is now the oldest mark the check judges a figure at. A healthy feed never leaves a mark that old. It no longer claims to be where skew stays inside `rtol`. The recheck covers skew.
+  - Why 10 s: in the same 24 h, every mark gap over 10 s was a feed failure. The longest healthy silence on the market-data socket was 6.7 s ([#729](https://github.com/MarcosACH/tickwright/issues/729)'s soak check). The guard's own max age is also 10 s, and #729 reconnects a silent market-data socket after 10 s.
   - The rule does not change. A figure past the age is suppressed and counted on `suppressed`. The guard's setting stays separate.
+  - It is not a mark outage. The engine logs that at `mark_stale_after_seconds`, default 60 s (ADR-0039, #717), and that setting stays separate. So a mark 10 to 60 s old suppresses a figure with no `feed.mark_stale` line. The `suppressed` count is then the only record.
 
-  The cost is that a real gap seen during a stall waits one pass. It is judged on the next pass with a fresh mark, and it still alerts there.**)**
+  The cost is that a real gap seen at an old mark waits one pass. It is judged on the next pass with a fresh mark, and it still alerts there.**)**
 
 ## 7. Paper account genesis numbers
 
