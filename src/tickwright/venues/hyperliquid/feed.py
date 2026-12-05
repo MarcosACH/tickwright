@@ -131,8 +131,12 @@ class HyperliquidFeed:
     ) -> None:
         try:
             async for frame in connection:
-                self._heard_ns = self._clock.timestamp_ns()
-                for tick in self._parse(frame):
+                ticks = self._parse(frame)
+                if ticks:
+                    # Only prices count. A socket that only answers our pings
+                    # is alive but useless, so a pong must not reset the timer.
+                    self._heard_ns = self._clock.timestamp_ns()
+                for tick in ticks:
                     ingress.offer(tick)
                     # One turn of the loop per trade: a keeping-up drain publishes
                     # each tick before the next lands, so conflation only ever

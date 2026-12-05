@@ -393,6 +393,66 @@ def test_a_socket_silent_for_ten_seconds_is_closed_and_reconnected() -> None:
     assert len(connect.asked) == 2
 
 
+_SECOND_NS = 1_000_000_000
+
+
+@pytest.mark.parametrize(
+    ("late_frame", "closed_at_seconds"),
+    [
+        pytest.param(trades_frame(trade("BTC", "101", 2)), 15, id="trades"),
+        pytest.param(asset_ctx_frame("BTC", "101"), 15, id="activeAssetCtx"),
+        pytest.param(json.dumps({"channel": "pong"}), 10, id="pong"),
+        pytest.param(
+            json.dumps({"channel": "subscriptionResponse", "data": {"method": "subscribe"}}),
+            10,
+            id="subscriptionResponse",
+        ),
+    ],
+)
+def test_only_market_data_resets_the_silence_timer(late_frame: str, closed_at_seconds: int) -> None:
+    """A mark at 0 s, then one more frame at 5 s.
+
+    Market data at 5 s moves the close to 15 s. A ``pong`` or a
+    ``subscriptionResponse`` does not, so the close stays at 10 s. A socket that
+    only answers our pings is still silent: it carries no prices.
+    """
+    silent = FakeWsConnection([asset_ctx_frame("BTC", "100")])
+    connect = FakeConnector([silent, FakeWsConnection([])])
+
+    async def main() -> tuple[bool, bool]:
+        clock = ManualClock()
+        feed = HyperliquidFeed(
+            config=HyperliquidConfig(symbols=["BTC"]),
+            bus=InMemoryBus(),
+            clock=clock,
+            connect=connect,
+        )
+        await feed.start()
+        run = asyncio.create_task(feed.run())
+        await asyncio.wait_for(silent.drained.wait(), timeout=2)
+
+        clock.advance_to(5 * _SECOND_NS)
+        silent.deliver(late_frame)
+        await asyncio.wait_for(silent.drained.wait(), timeout=2)
+
+        clock.advance_to(closed_at_seconds * _SECOND_NS - 1)
+        await _loop_turns()
+        open_before = not silent.closed
+
+        clock.advance_to(closed_at_seconds * _SECOND_NS)
+        await _loop_turns()
+        closed_on_time = silent.closed
+
+        await feed.stop()
+        await asyncio.wait_for(run, timeout=2)
+        return open_before, closed_on_time
+
+    open_before, closed_on_time = asyncio.run(main())
+
+    assert open_before
+    assert closed_on_time
+
+
 def _drive_marks(
     frames: list[str], *, symbols: list[str], until_marks: int
 ) -> tuple[list[MarkTick], FakeWsConnection]:

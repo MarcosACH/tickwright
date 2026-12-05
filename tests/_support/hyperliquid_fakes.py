@@ -287,6 +287,8 @@ class FakeWsConnection:
         self._drop_close_info = close_info
         self._hung_up: WsClose | None = None
         self._close_info: WsClose | None = None
+        # Set by deliver(), close() or hang_up(): the idle reader has news.
+        self._wake = asyncio.Event()
 
     @property
     def close_info(self) -> WsClose | None:
@@ -316,6 +318,17 @@ class FakeWsConnection:
         """
         self._hung_up = close
         self._ended.set()
+        self._wake.set()
+
+    def deliver(self, frame: str) -> None:
+        """The venue sends ``frame`` now, on a socket already open.
+
+        For a test about *when* a frame arrives. ``drained`` clears, and fires
+        again once this frame has been processed.
+        """
+        self._frames.append(frame)
+        self.drained.clear()
+        self._wake.set()
 
     async def send(self, message: str) -> None:
         if self._hung_up is not None:
@@ -326,23 +339,26 @@ class FakeWsConnection:
     async def close(self) -> None:
         self._closed.set()
         self._ended.set()
+        self._wake.set()
 
     def __aiter__(self) -> "FakeWsConnection":
         return self
 
     async def __anext__(self) -> str:
-        if self._frames:
-            # A real socket read yields to the event loop at least once per
-            # frame; without this the reader would starve the publisher.
-            await asyncio.sleep(0)
-            return self._frames.pop(0)
-        self.drained.set()
-        if self._drop_when_drained:
-            self.hang_up(self._drop_close_info)
-        await self._ended.wait()
-        if self._hung_up is not None:
-            self._close_info = self._hung_up
-        raise StopAsyncIteration
+        while not self._frames:
+            self.drained.set()
+            if self._drop_when_drained:
+                self.hang_up(self._drop_close_info)
+            if self._ended.is_set():
+                if self._hung_up is not None:
+                    self._close_info = self._hung_up
+                raise StopAsyncIteration
+            self._wake.clear()
+            await self._wake.wait()
+        # A real socket read yields to the event loop at least once per
+        # frame; without this the reader would starve the publisher.
+        await asyncio.sleep(0)
+        return self._frames.pop(0)
 
 
 class FakeConnector:
