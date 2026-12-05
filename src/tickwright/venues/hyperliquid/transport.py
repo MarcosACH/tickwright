@@ -113,6 +113,10 @@ class WsConnection(Protocol):
 
     ``close_info`` says how the socket ended. It is ``None`` while the socket
     is open, and set once iteration has ended or a send has failed.
+
+    ``close()`` sends ``code`` and ``reason`` in its close frame. After it,
+    ``close_info`` reads them as ``closed_by="client"``, so the drop log can say
+    why we closed (#729).
     """
 
     @property
@@ -120,7 +124,7 @@ class WsConnection(Protocol):
 
     async def send(self, message: str) -> None: ...
 
-    async def close(self) -> None: ...
+    async def close(self, code: int = 1000, reason: str = "") -> None: ...
 
     def __aiter__(self) -> AsyncIterator[str]: ...
 
@@ -237,8 +241,8 @@ class _RealWsConnection:
             # apart from a bug (#672).
             raise ConnectionError(f"hyperliquid websocket closed: {exc}") from exc
 
-    async def close(self) -> None:
-        await self._connection.close()
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        await self._connection.close(code=code, reason=reason)
 
     def __aiter__(self) -> "_RealWsConnection":
         return self

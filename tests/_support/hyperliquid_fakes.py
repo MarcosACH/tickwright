@@ -287,6 +287,7 @@ class FakeWsConnection:
         self._drop_close_info = close_info
         self._hung_up: WsClose | None = None
         self._close_info: WsClose | None = None
+        self._closed_as: WsClose | None = None
         # Set by deliver(), close() or hang_up(): the idle reader has news.
         self._wake = asyncio.Event()
 
@@ -336,7 +337,12 @@ class FakeWsConnection:
             raise ConnectionError("hyperliquid websocket closed")
         self.sent.append(message)
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        """Our own close. The reader then sees ``closed_by="client"`` with
+        ``code`` and ``reason``, as the real client reports it. A venue that hung
+        up first keeps its own close, as on the real socket."""
+        if self._hung_up is None and not self._closed.is_set():
+            self._closed_as = WsClose(closed_by="client", code=code, reason=reason)
         self._closed.set()
         self._ended.set()
         self._wake.set()
@@ -350,8 +356,7 @@ class FakeWsConnection:
             if self._drop_when_drained:
                 self.hang_up(self._drop_close_info)
             if self._ended.is_set():
-                if self._hung_up is not None:
-                    self._close_info = self._hung_up
+                self._close_info = self._hung_up or self._closed_as
                 raise StopAsyncIteration
             self._wake.clear()
             await self._wake.wait()

@@ -178,6 +178,26 @@ def test_close_ends_a_reader_parked_on_the_socket() -> None:
     assert asyncio.run(scenario()) == []
 
 
+def test_our_close_reads_as_the_client_with_its_code_and_reason() -> None:
+    """The feed closes a silent socket with a reason, so the drop log can say why (#729)."""
+
+    async def hold_open(peer: ServerConnection) -> None:
+        await peer.wait_closed()
+
+    async def scenario() -> WsClose | None:
+        async with _peer(hold_open) as url:
+            connection = await open_websocket(url)
+            reader = asyncio.create_task(_drain(connection))
+            await asyncio.sleep(0)  # let the reader park on recv()
+            await connection.close(code=1000, reason="no market data for 10 s")
+            await reader
+            return connection.close_info
+
+    assert asyncio.run(scenario()) == WsClose(
+        closed_by="client", code=1000, reason="no market data for 10 s"
+    )
+
+
 def test_a_send_on_a_socket_the_peer_dropped_is_a_connection_error() -> None:
     async def drop_the_socket(peer: ServerConnection) -> None:
         peer.transport.abort()

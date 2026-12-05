@@ -453,6 +453,44 @@ def test_only_market_data_resets_the_silence_timer(late_frame: str, closed_at_se
     assert closed_on_time
 
 
+def test_the_drop_log_says_the_feed_closed_a_silent_socket() -> None:
+    """Without a reason, an operator could not tell our close from a keepalive drop."""
+    silent = FakeWsConnection([asset_ctx_frame("BTC", "100")])
+    second = FakeWsConnection([])
+    connect = FakeConnector([silent, second])
+
+    async def main() -> None:
+        clock = ManualClock()
+        feed = HyperliquidFeed(
+            config=HyperliquidConfig(symbols=["BTC"]),
+            bus=InMemoryBus(),
+            clock=clock,
+            connect=connect,
+        )
+        await feed.start()
+        run = asyncio.create_task(feed.run())
+        await asyncio.wait_for(silent.drained.wait(), timeout=2)
+        clock.advance_to(10 * _SECOND_NS)
+        await asyncio.wait_for(second.drained.wait(), timeout=2)
+        await feed.stop()
+        await asyncio.wait_for(run, timeout=2)
+
+    with capture_events() as logs:
+        asyncio.run(main())
+
+    drops = [log for log in logs if log["event"] == "venue.socket_dropped"]
+    assert drops == [
+        {
+            "event": "venue.socket_dropped",
+            "subscription": "market data",
+            "closed_by": "client",
+            "close_code": 1000,
+            "close_reason": "no market data for 10 s",
+            "log_level": "warning",
+        }
+    ]
+
+
 def _drive_marks(
     frames: list[str], *, symbols: list[str], until_marks: int
 ) -> tuple[list[MarkTick], FakeWsConnection]:

@@ -123,7 +123,10 @@ class HyperliquidFeed:
         while True:
             await self._clock.sleep_until(self._heard_ns + silence_ns)
             if self._clock.timestamp_ns() >= self._heard_ns + silence_ns:
-                await connection.close()
+                # The reason reaches the drop log, so an operator can tell this
+                # close from a keepalive timeout.
+                reason = f"no market data for {MARKET_DATA_SILENCE_SECONDS} s"
+                await connection.close(code=1000, reason=reason)
                 return
 
     async def _read_frames(
