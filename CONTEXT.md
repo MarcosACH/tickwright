@@ -649,6 +649,8 @@ _Avoid_: oracle price (a different venue price — used for funding, not margini
 A span in which a symbol the engine trades gets no new [[MarkTick]] for longer than
 `mark_stale_after_seconds`. It starts with `feed.mark_stale` and ends with `feed.mark_resumed`,
 which carries its length. It changes no order decision. See ADR-0039.
+A mark too old for the account check (`mark_max_age_seconds`, 10 s) is not an outage. It only
+holds back an account alert, counted on `suppressed` (ADR-0040 §6).
 _Avoid_: feed down, socket dropped (a dropped socket that reconnects fast is not an outage).
 
 **Conflation**:
