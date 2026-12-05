@@ -7,6 +7,7 @@ checkpoint path. These tests pin the projection contract: what the store
 persisted is exactly what the rebuilt cache serves.
 """
 
+from dataclasses import replace
 from decimal import Decimal
 
 from hypothesis import given
@@ -55,6 +56,65 @@ def test_get_order_reads_the_store_for_an_order_memory_does_not_hold() -> None:
 
     assert cache.get_order("0xdone") == filled
     assert cache.get_order("0xmissing") is None
+
+
+class _ReadRecordingStore(SQLiteStore):
+    """The real store, noting each cloid ``get_order`` reads. A read that reaches
+    the store is the one sign that memory did not hold the order."""
+
+    def __init__(self) -> None:
+        super().__init__(":memory:")
+        self.reads: list[str] = []
+
+    def get_order(self, cloid: str) -> Order | None:
+        self.reads.append(cloid)
+        return super().get_order(cloid)
+
+
+def test_a_finished_order_leaves_memory() -> None:
+    """Memory holds only working orders, so it stays one size however long the
+    engine runs (issue #728). The store keeps the history."""
+    store = _ReadRecordingStore()
+    cache = Cache(store=store)
+    order = _order("0xdone")
+    order.state = OrderState.LIVE
+    cache.checkpoint(order, ts_ns=1)
+    assert cache.get_order("0xdone") is order
+    assert store.reads == []
+
+    filled = _order("0xdone")
+    filled.state = OrderState.FILLED
+    cache.checkpoint(filled, ts_ns=2)
+
+    assert cache.get_order("0xdone") == filled
+    assert store.reads == ["0xdone"]
+    assert cache.last_event_ts("0xdone") is None
+
+
+def test_the_seq_high_water_still_counts_an_order_that_left_memory() -> None:
+    """No ``signal_id`` may be reused after a restart (ADR-0016). A finished
+    order's seq, and its cancel's, still count once memory dropped it."""
+    store = SQLiteStore(":memory:")
+    cache = Cache(store=store)
+    done = Order(
+        cloid="0xdone",
+        strategy_id="alpha",
+        signal_id="alpha:BTC:7",
+        symbol="BTC",
+        side=Side.BUY,
+        quantity=Decimal("1"),
+        order_type=OrderType.MARKET,
+    )
+    done.state = OrderState.CANCELLED
+    done.cancel_signal_id = "alpha:BTC:9"
+    working = replace(done, cloid="0xlive", signal_id="beta:ETH:4", strategy_id="beta")
+    working.state = OrderState.LIVE
+    working.cancel_signal_id = None
+    cache.checkpoint(done, ts_ns=1)
+    cache.checkpoint(working, ts_ns=2)
+    cache.raise_seq("gamma", 3)
+
+    assert cache.seq_high_water() == {"alpha": 9, "beta": 4, "gamma": 3}
 
 
 def test_checkpoint_writes_through_to_the_store_and_the_projection() -> None:
@@ -134,31 +194,6 @@ def test_open_orders_are_the_non_terminal_sagas_filtered_by_strategy_and_symbol(
     assert cache.open_orders(strategy_id="trivial", symbol="BTC") == [live]
 
 
-def test_all_orders_is_every_saga_the_projection_holds_as_a_fresh_list() -> None:
-    """The in-memory twin of ``Store.all_orders()`` (issue #233).
-
-    Terminal sagas are in it, unlike ``open_orders``. A rebuilt record and a
-    record checkpointed this session are both in it. The list is a copy, so a
-    caller that mutates it cannot reach the projection.
-    """
-    store = SQLiteStore(":memory:")
-    store.checkpoint(_order("0xrebuilt"), ts_ns=1)
-    filled = _order("0xdone")
-    filled.state = OrderState.FILLED
-    store.checkpoint(filled, ts_ns=2)
-    cache = Cache(store=store)
-    cache.rebuild()
-    this_session = _order("0xnew")
-    cache.checkpoint(this_session, ts_ns=3)
-
-    orders = cache.all_orders()
-
-    assert {order.cloid for order in orders} == {"0xrebuilt", "0xdone", "0xnew"}
-    assert {order.cloid for order in cache.open_orders()} == {"0xrebuilt", "0xnew"}
-    orders.clear()
-    assert len(cache.all_orders()) == 3
-
-
 @st.composite
 def _saga_population(draw: st.DrawFn) -> list[Order]:
     """Arbitrary checkpointed sagas: every state, marker, and dedup-set shape."""
@@ -209,4 +244,3 @@ def test_rebuilt_cache_equals_the_stores_projection_for_any_population(
     for order in orders:
         assert cache.get_order(order.cloid) == store.get_order(order.cloid) == order
     assert {o.cloid for o in cache.open_orders()} == {o.cloid for o in orders if not o.is_terminal}
-    assert {o.cloid for o in cache.all_orders()} == {o.cloid for o in orders}

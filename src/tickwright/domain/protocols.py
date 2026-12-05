@@ -424,6 +424,13 @@ class Store(Protocol):
         (ADR-0016, ADR-0055)."""
         ...
 
+    def order_seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy's orders consumed, place or cancel
+        (ADR-0016). The other half of the boot's seq fold, next to
+        ``seq_records``. It reads no whole order, because memory holds only
+        working orders (issue #728)."""
+        ...
+
     def checkpoint_ledger(
         self,
         *,

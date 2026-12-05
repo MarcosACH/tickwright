@@ -130,7 +130,9 @@ def test_a_fill_moves_the_one_store_and_both_read_models_together() -> None:
     assert account is not None
     assert account.cash == GENESIS  # An opening fill realizes nothing.
 
-    assert checkpointer.cache.get_order(order.cloid) is order
+    # A filled order has left memory (issue #728), so the cache reads it back
+    # from the store: equal to the order, not the same object.
+    assert checkpointer.cache.get_order(order.cloid) == order
     position = checkpointer.portfolio.position("BTC", strategy_id="trivial")
     assert position is not None
     assert position.size == Decimal("0.5")

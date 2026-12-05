@@ -127,6 +127,7 @@ _SEAM_CALLS: Mapping[str, Callable[[Store], object]] = {
     "load_kill_switch": lambda store: store.load_kill_switch(),
     "raise_seq": lambda store: store.raise_seq("trivial", 1),
     "seq_records": lambda store: store.seq_records(),
+    "order_seq_high_water": lambda store: store.order_seq_high_water(),
     "checkpoint_ledger": lambda store: store.checkpoint_ledger(account=_account(), ts_ns=1_000),
     "all_positions": lambda store: store.all_positions(),
     "load_account": lambda store: store.load_account(),
@@ -825,6 +826,27 @@ def test_the_seq_record_only_goes_up_and_survives_a_reopen(store_backend: Backen
         reopened.raise_seq("trivial", 7)
 
         assert reopened.seq_records() == {"trivial": 7, "other": 2}
+
+
+def test_order_seq_high_water_is_the_highest_seq_each_strategys_orders_consumed(
+    store_backend: Backend,
+) -> None:
+    """The order half of the ADR-0016 fold, read without loading the orders
+    (issue #728). A place consumed its ``signal_id``'s seq and a cancel its own.
+    The seq record is not part of it: ``seq_records`` answers that."""
+    first = _order()
+    cancelled = replace(
+        _order(), cloid="0xdef", signal_id="trivial:ETH:4", cancel_signal_id="trivial:ETH:12"
+    )
+    other = replace(_order(), cloid="0x123", strategy_id="other", signal_id="other:BTC:3")
+    with store_backend.open() as store:
+        assert store.order_seq_high_water() == {}
+
+        store.raise_seq("trivial", 99)
+        for ts_ns, order in enumerate((first, cancelled, other)):
+            store.checkpoint(order, ts_ns=ts_ns)
+
+        assert store.order_seq_high_water() == {"trivial": 12, "other": 3}
 
 
 def test_a_store_that_cannot_reach_its_backend_raises_invariant_violation(

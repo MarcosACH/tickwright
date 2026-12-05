@@ -30,6 +30,7 @@ from tickwright.domain import (
     Order,
     OrderState,
     Position,
+    SignalId,
 )
 
 from ._durability import durable
@@ -258,6 +259,20 @@ class SqlStore(ABC):
         """Every strategy's seq record. A strategy never written has no entry."""
         rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
         return {strategy_id: int(seq) for strategy_id, seq in rows}
+
+    @_member
+    def order_seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy's orders consumed, place or cancel."""
+        high_water: dict[str, int] = {}
+        rows = self._execute(
+            "SELECT strategy_id, signal_id, cancel_signal_id FROM orders"
+        ).fetchall()
+        for strategy_id, signal_id, cancel_signal_id in rows:
+            seq = SignalId.parse(signal_id).seq
+            if cancel_signal_id is not None:
+                seq = max(seq, SignalId.parse(cancel_signal_id).seq)
+            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
+        return high_water
 
     @_member
     def checkpoint_ledger(

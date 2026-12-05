@@ -6,12 +6,16 @@ are direct method calls — pull-then-subscribe, because startup events predate
 any strategy's subscription. Writes flow only through the ``ExecutionManager``'s
 checkpoint path.
 
+Memory holds only working orders. A finished order leaves it, and the store
+keeps the history, so memory stays one size however long the engine runs
+(issue #728).
+
 One exception holds no store state. The ``ExecutionManager`` marks a place call
 open and returned directly here. That mark lives only in memory, so it has no
 checkpoint to go through (#640).
 """
 
-from tickwright.domain import Order, SignalId, Store
+from tickwright.domain import Order, Store
 
 
 class Cache:
@@ -27,20 +31,14 @@ class Cache:
         # re-proves it against venue truth before anything places (ADR-0009), the
         # same in-memory-and-reset-on-restart discipline the absence trackers keep.
         self._last_event_ns: dict[str, int] = {}
-        # The seqs the emitter sent and a handled cancel all consumed (ADR-0016,
-        # ADR-0055). No saga may record them, so the seq high-water fold reads them here.
-        self._seq_records: dict[str, int] = {}
         # The cloids whose place call has not returned in this session. While a
         # send is open, a "no record" read is not proof it failed (#640). A
         # restart has no open sends, so ``rebuild`` keeps nothing here.
         self._sending: set[str] = set()
 
     def raise_seq(self, strategy_id: str, seq: int) -> None:
-        """Write through: durably raise ``strategy_id``'s seq record, then project it.
-
-        Store first, as in ``checkpoint``. The record only goes up (ADR-0055)."""
+        """Durably raise ``strategy_id``'s seq record. It only goes up (ADR-0055)."""
         self._store.raise_seq(strategy_id, seq)
-        self._seq_records[strategy_id] = max(self._seq_records.get(strategy_id, 0), seq)
 
     def checkpoint(self, order: Order, *, ts_ns: int) -> None:
         """Write through: durably checkpoint ``order``, then project it.
@@ -65,14 +63,20 @@ class Cache:
         is unchanged by the split — it is the ``ExecutionManager`` that now
         sequences the two halves on that one path, and it calls this only after
         its write returned.
+
+        A finished order leaves memory here. The ghost cycle reads recency only
+        for working orders, so its recency goes too.
         """
+        if order.is_terminal:
+            self._orders.pop(order.cloid, None)
+            self._last_event_ns.pop(order.cloid, None)
+            return
         self._orders[order.cloid] = order
         self._last_event_ns[order.cloid] = ts_ns
 
     def rebuild(self) -> None:
         """Reload the projection from the durable store (recovery step 2)."""
         self._orders = {order.cloid: order for order in self._store.all_orders()}
-        self._seq_records = self._store.seq_records()
         self._last_event_ns = {}
 
     def get_order(self, cloid: str) -> Order | None:
@@ -88,16 +92,6 @@ class Cache:
             return self._store.get_order(cloid)
         return order
 
-    def all_orders(self) -> list[Order]:
-        """Every saga the projection holds, terminal or not, in no promised order.
-
-        The in-memory twin of ``Store.all_orders()``. It exists so the boot pays
-        the store's mass read once, in ``rebuild``, and every later fold over
-        the whole history (the strategy seq high-water, ADR-0016) reads the
-        records already here (issue #233). A fresh list, like ``open_orders``.
-        """
-        return list(self._orders.values())
-
     def seq_high_water(self) -> dict[str, int]:
         """Max consumed seq per strategy across every saga (ADR-0016).
 
@@ -111,14 +105,13 @@ class Cache:
         A signal sent but unhandled at a crash, or a cancel all that marked no
         saga, leaves its seq only in the seq records. The fold starts from them
         (ADR-0016, ADR-0055).
+
+        It reads the store, because memory no longer holds finished orders
+        (issue #728). Callers ask once, when a strategy or emitter starts.
         """
-        high_water: dict[str, int] = dict(self._seq_records)
-        for order in self.all_orders():
-            seqs = [SignalId.parse(order.signal_id).seq]
-            if order.cancel_signal_id is not None:
-                seqs.append(SignalId.parse(order.cancel_signal_id).seq)
-            current = high_water.get(order.strategy_id, 0)
-            high_water[order.strategy_id] = max(current, *seqs)
+        high_water = self._store.seq_records()
+        for strategy_id, seq in self._store.order_seq_high_water().items():
+            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
         return high_water
 
     def last_event_ts(self, cloid: str) -> int | None:
