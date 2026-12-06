@@ -160,7 +160,7 @@ def test_every_signal_kind_is_in_the_seq_record_before_the_bus_sees_it() -> None
     record_at_delivery: list[tuple[int, int | None]] = []
 
     async def read_record(signal: Signal) -> None:
-        record_at_delivery.append((signal.seq, store.seq_records().get("alpha")))
+        record_at_delivery.append((signal.seq, store.seq_high_water().get("alpha")))
 
     bus.subscribe(Signal, read_record)
 

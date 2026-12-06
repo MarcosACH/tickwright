@@ -378,9 +378,9 @@ class Store(Protocol):
         """Rebuild the checkpointed saga for ``cloid``, or ``None`` if unknown."""
         ...
 
-    def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga — the recovery mass-read the ``Cache``
-        projection is rebuilt from (ADR-0009)."""
+    def open_orders(self) -> list[Order]:
+        """Rebuild every saga not yet in a terminal state. The ``Cache`` loads
+        these at boot and leaves the finished history here (issue #728)."""
         ...
 
     def save_strategy_snapshot(self, strategy_id: str, data: bytes, *, ts_ns: int) -> None:
@@ -419,9 +419,19 @@ class Store(Protocol):
         restart never reuses one, even for a signal the crash left unhandled."""
         ...
 
-    def seq_records(self) -> dict[str, int]:
-        """Every strategy's seq record. The seq high-water fold reads it at boot
-        (ADR-0016, ADR-0055)."""
+    def seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy consumed, so a restart reuses none
+        (ADR-0016).
+
+        It is the higher of the strategy's seq record and the seqs its orders
+        consumed, place or cancel, finished orders included. A cancel counts,
+        or a restart could reuse its id (ADR-0026). The record counts, for a
+        seq that left no order: a signal the crash left unhandled, or a cancel
+        all that marked nothing (ADR-0055). One counter covers all of a
+        strategy's symbols. A strategy with neither has no entry.
+
+        The strategies and the operator's emitter start their counters here. It
+        builds no ``Order``, because the history can be large (issue #728)."""
         ...
 
     def checkpoint_ledger(
@@ -457,10 +467,9 @@ class Store(Protocol):
     def has_orders(self) -> bool:
         """Whether any saga history exists at all (ADR-0043 §9).
 
-        A member of its own rather than a reuse of ``all_orders()``: the startup
-        refusal asks this **before** ``cache.rebuild()``, and answering an
-        existence question with the mass-read would deserialize every saga in
-        the store twice on every start, on the recovery path. The ``bool`` also
+        A member of its own rather than a reuse of ``open_orders()``: a store
+        whose orders have all finished still has a history, and ``open_orders()``
+        would read it as empty (issue #728). The ``bool`` also
         keeps the check honest about what it is entitled to know — nothing about
         the orders themselves, which belong to the ``Cache``'s recovery."""
         ...

@@ -29,7 +29,6 @@ from tickwright.domain import (
     reserved_id_refusal,
     wake_interval_refusal,
 )
-from tickwright.engine.cache import Cache
 from tickwright.observability import NamedEvent, named_event
 
 
@@ -57,18 +56,14 @@ class StrategyHost:
         bus: EventBus,
         clock: Clock,
         store: Store,
-        cache: Cache,
         tick_staleness_ns: int | None = None,
     ) -> None:
         self._bus = bus
         self._clock = clock
-        # The store is for the two snapshot verbs only. The saga history the
-        # seq high-water folds over comes from the cache, which the runner has
-        # already rebuilt from that same store (issue #233). Required rather
-        # than built here, so the host reads the one projection the startup
-        # reconciliation drove and never a private second copy.
+        # The store holds the snapshots and the seq high-water. The order
+        # cache cannot answer the high-water, because it holds only working
+        # orders (issue #728).
         self._store = store
-        self._cache = cache
         # The staleness gate (ADR-0025): a tick older than this against the
         # clock is a redelivered backlog — dropped, so a restart cannot trade
         # on pre-crash prices. ``None`` disables it; the live composition root
@@ -177,12 +172,11 @@ class StrategyHost:
 
         The seq high-water mark comes from the saga store, never the snapshot
         (ADR-0016): a stale snapshot restored a moment earlier can therefore
-        never re-emit a consumed ``signal_id``. It is read through the
-        ``Cache`` the runner rebuilt from that store, so the boot deserializes
-        the history once (issue #233).
+        never re-emit a consumed ``signal_id``. The store reads it without
+        building any saga (issues #233, #728).
         """
         self._phase = _Phase.RESTORING
-        high_water = self._cache.seq_high_water()
+        high_water = self._store.seq_high_water()
         for strategy in self._strategies.values():
             self._restore(strategy)
             # Probe once before any tick: a strategy the host cannot persist

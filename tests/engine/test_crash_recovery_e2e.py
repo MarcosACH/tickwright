@@ -481,7 +481,7 @@ def _kafka_life(
     store = backend.open()
     checks = checkpointer(store, clock=clock)
     checks.recover()
-    host = StrategyHost(bus=bus, clock=clock, store=store, cache=checks.cache)
+    host = StrategyHost(bus=bus, clock=clock, store=store)
     host.register(
         SingleShotLimitStrategy(
             emitter=SignalEmitter(

@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from store_backends import POSTGRES_DSN_ENV, resolve_backend
+from store_backends import POSTGRES_DSN_ENV, all_orders, resolve_backend
 
 from tickwright.adapters.feed import ReplayFeedConfig
 from tickwright.adapters.paper import PaperExchangeConfig
@@ -415,7 +415,7 @@ def test_a_refused_boot_leaves_the_strategy_snapshot_as_it_found_it(tmp_path: Pa
     assert position.fees == EXPECTED_FEE
     store = build_store(_config(tmp_path))
     try:
-        assert len(store.all_orders()) == 1
+        assert len(all_orders(store)) == 1
     finally:
         store.close()
 

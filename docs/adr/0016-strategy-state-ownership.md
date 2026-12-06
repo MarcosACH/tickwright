@@ -50,6 +50,18 @@ so no signal goes out without its record. The engine builds each strategy's emit
 the `Checkpointer`, the same path as the manager, so the `Cache` stays equal to the store. No
 strategy passes a `record_seq` of its own.**)**
 
+**(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the fold reads the store
+again, but builds no saga.** The `Cache` now holds only working orders, so it cannot answer for the
+finished ones. The whole fold is one store read, `Store.seq_high_water()`. It takes the highest seq
+per strategy over the `signal_id` and `cancel_signal_id` columns, then the higher of that and the
+seq record. No `Order` is built, so the second mass read that #233 removed does not come back. The
+`StrategyHost` and the exit job ask the store directly. The `Cache` holds no seqs, so the
+`Checkpointer` writes a seq record straight to the store. The #442 amendment above says the emitter
+writes through the `Checkpointer` so the `Cache` stays equal to the store. The path is the same,
+but there is no `Cache` copy left to keep equal. `Cache.all_orders()` and `Cache.seq_high_water()`
+are gone. `Store.seq_records()` and `Store.all_orders()` left the `Store` seam too, because the
+engine reads neither.**)**
+
 ## Cadence
 
 The engine snapshots strategy state on a configurable trigger (periodic + on `stop`, optionally

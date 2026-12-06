@@ -1493,18 +1493,31 @@ async def _record(sink: list, event: object) -> None:
     sink.append(event)
 
 
-def test_a_restart_rebuilt_cache_dedups_a_redelivered_place_signal() -> None:
-    # First life: a GTC LIMIT rests on the book — a durable non-terminal saga.
+@pytest.mark.parametrize(
+    ("signal", "state"),
+    [
+        # A GTC limit rests, so the restart loads it back into memory.
+        (_limit_signal("41000"), OrderState.LIVE),
+        # A market order fills, so the restart leaves it in the store. Only the
+        # store read finds it. Without that read, the venue gets a second real
+        # order under the same cloid (issue #728).
+        (_market_signal(), OrderState.FILLED),
+    ],
+    ids=["working", "finished"],
+)
+def test_a_restart_rebuilt_cache_dedups_a_redelivered_place_signal(
+    signal: PlaceSignal, state: OrderState
+) -> None:
     bus, _, store, _ = _harness()
     cloid = derive_cloid("trivial:BTC:1")
 
     async def first_life() -> None:
         await bus.publish(_tick("42000"))
-        await bus.publish(_limit_signal("41000"))
+        await bus.publish(signal)
 
     asyncio.run(first_life())
     record = store.get_order(cloid)
-    assert record is not None and record.state is OrderState.LIVE
+    assert record is not None and record.state is state
 
     # Crash: every in-memory component dies; only the store survives. The
     # second life rebuilds the projection from it (ADR-0009 recovery step 2).
@@ -1530,7 +1543,7 @@ def test_a_restart_rebuilt_cache_dedups_a_redelivered_place_signal() -> None:
 
     # At-least-once redelivery of the same signal across the restart: the
     # rebuilt projection recognizes the cloid — never a second placement.
-    asyncio.run(bus2.publish(_limit_signal("41000")))
+    asyncio.run(bus2.publish(signal))
 
     assert second_life_events == []
     assert store.history(cloid) == history_before

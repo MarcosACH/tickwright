@@ -42,6 +42,74 @@ def test_rebuilt_cache_serves_the_stores_checkpointed_saga() -> None:
     assert cache.get_order("0xmissing") is None
 
 
+def test_get_order_reads_the_store_for_an_order_memory_does_not_hold() -> None:
+    """Memory holds only working orders (issue #728). A late fill, a redelivered
+    signal, the stray pass and flatten all still need the finished ones, so the
+    lookup itself must fall back to the store."""
+    store = SQLiteStore(":memory:")
+    cache = Cache(store=store)
+    cache.rebuild()
+    filled = _order("0xdone")
+    filled.state = OrderState.FILLED
+    store.checkpoint(filled, ts_ns=1)
+
+    assert cache.get_order("0xdone") == filled
+    assert cache.get_order("0xmissing") is None
+
+
+class _ReadRecordingStore(SQLiteStore):
+    """The real store, noting each cloid ``get_order`` reads. A read that reaches
+    the store is the one sign that memory did not hold the order."""
+
+    def __init__(self) -> None:
+        super().__init__(":memory:")
+        self.reads: list[str] = []
+
+    def get_order(self, cloid: str) -> Order | None:
+        self.reads.append(cloid)
+        return super().get_order(cloid)
+
+
+def test_a_finished_order_leaves_memory() -> None:
+    """Memory holds only working orders, so it stays one size however long the
+    engine runs (issue #728). The store keeps the history."""
+    store = _ReadRecordingStore()
+    cache = Cache(store=store)
+    order = _order("0xdone")
+    order.state = OrderState.LIVE
+    cache.checkpoint(order, ts_ns=1)
+    assert cache.get_order("0xdone") is order
+    assert store.reads == []
+
+    filled = _order("0xdone")
+    filled.state = OrderState.FILLED
+    cache.checkpoint(filled, ts_ns=2)
+
+    assert cache.get_order("0xdone") == filled
+    assert store.reads == ["0xdone"]
+    assert cache.last_event_ts("0xdone") is None
+
+
+def test_a_rebuild_loads_only_working_orders() -> None:
+    """A restart must not reload the history, or memory grows with it again
+    (issue #728). The finished order is still found, through the store."""
+    store = _ReadRecordingStore()
+    working = _order("0xlive")
+    working.state = OrderState.LIVE
+    filled = _order("0xdone")
+    filled.state = OrderState.FILLED
+    store.checkpoint(working, ts_ns=1)
+    store.checkpoint(filled, ts_ns=2)
+    cache = Cache(store=store)
+
+    cache.rebuild()
+
+    assert cache.get_order("0xlive") == working
+    assert cache.get_order("0xdone") == filled
+    assert store.reads == ["0xdone"]
+    assert cache.open_orders() == [working]
+
+
 def test_checkpoint_writes_through_to_the_store_and_the_projection() -> None:
     store = SQLiteStore(":memory:")
     cache = Cache(store=store)
@@ -119,31 +187,6 @@ def test_open_orders_are_the_non_terminal_sagas_filtered_by_strategy_and_symbol(
     assert cache.open_orders(strategy_id="trivial", symbol="BTC") == [live]
 
 
-def test_all_orders_is_every_saga_the_projection_holds_as_a_fresh_list() -> None:
-    """The in-memory twin of ``Store.all_orders()`` (issue #233).
-
-    Terminal sagas are in it, unlike ``open_orders``. A rebuilt record and a
-    record checkpointed this session are both in it. The list is a copy, so a
-    caller that mutates it cannot reach the projection.
-    """
-    store = SQLiteStore(":memory:")
-    store.checkpoint(_order("0xrebuilt"), ts_ns=1)
-    filled = _order("0xdone")
-    filled.state = OrderState.FILLED
-    store.checkpoint(filled, ts_ns=2)
-    cache = Cache(store=store)
-    cache.rebuild()
-    this_session = _order("0xnew")
-    cache.checkpoint(this_session, ts_ns=3)
-
-    orders = cache.all_orders()
-
-    assert {order.cloid for order in orders} == {"0xrebuilt", "0xdone", "0xnew"}
-    assert {order.cloid for order in cache.open_orders()} == {"0xrebuilt", "0xnew"}
-    orders.clear()
-    assert len(cache.all_orders()) == 3
-
-
 @st.composite
 def _saga_population(draw: st.DrawFn) -> list[Order]:
     """Arbitrary checkpointed sagas: every state, marker, and dedup-set shape."""
@@ -194,4 +237,3 @@ def test_rebuilt_cache_equals_the_stores_projection_for_any_population(
     for order in orders:
         assert cache.get_order(order.cloid) == store.get_order(order.cloid) == order
     assert {o.cloid for o in cache.open_orders()} == {o.cloid for o in orders if not o.is_terminal}
-    assert {o.cloid for o in cache.all_orders()} == {o.cloid for o in orders}

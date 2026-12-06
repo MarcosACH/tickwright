@@ -22,6 +22,7 @@ from psycopg import sql
 
 from tickwright.adapters.store import SQLiteStore
 from tickwright.adapters.store.postgres import PostgresStore
+from tickwright.domain import Order, Store
 
 POSTGRES_DSN_ENV = "STORE_POSTGRES_DSN"
 
@@ -169,3 +170,12 @@ def resolve_backend(name: str, sqlite_path: Path) -> SQLiteBackend | PostgresBac
             return backend
         case unknown:
             raise ValueError(f"unknown store backend {unknown!r}")
+
+
+def all_orders(store: Store) -> list[Order]:
+    """Every saga ``store`` holds, finished ones included.
+
+    The engine never reads the whole history, so this is not a ``Store`` member
+    (issue #728). Both real backends still have it, for tests like these."""
+    assert isinstance(store, SQLiteStore | PostgresStore), type(store)
+    return store.all_orders()

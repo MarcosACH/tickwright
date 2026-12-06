@@ -156,6 +156,11 @@ those components.
    `domain` Protocol exposes open orders. So a stateful strategy tracks its own open orders from
    `on_order_event` and keeps them in its snapshot. After a restart, that set can be stale.
    `extending.md` says this to strategy authors.**)**
+
+   **(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): step 2 loads only
+   working orders.** Step 2 no longer reads the saga history, so this step cannot fold over the
+   `Cache`. It reads the seq columns from the store instead, without building any saga. See
+   ADR-0016's #728 amendment.**)**
 7. Start the `MarketFeed` **last** — the first tick is only possible after the barrier clears, so
    no order can be placed before reconciliation completes (ADR-0011 inv 5).
 

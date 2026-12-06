@@ -216,7 +216,6 @@ class Engine:
             bus=bus,
             clock=clock,
             store=store,
-            cache=self._checkpointer.cache,
             tick_staleness_ns=self._config.tick_staleness_ns,
         )
         self._state = ComponentState.READY
@@ -281,7 +280,7 @@ class Engine:
         """The emitter to hand ``strategy_id``'s constructor.
 
         Built here so every strategy gets the same seq write path as the
-        manager: the store, then the cache (ADR-0016). A strategy that built
+        manager: the ``Checkpointer``, which writes the store (ADR-0016). A strategy that built
         its own could pass a recorder that writes nothing, and #442 would come
         back without a type error. The composition root still does the
         injecting, as with ``portfolio_for``.
@@ -489,7 +488,7 @@ class Engine:
         # every seq a crashed life sent, because the emitter records each one
         # before its publish (ADR-0016).
         emitter = self.emitter_for(OPERATOR)
-        emitter.set_next_seq(self._checkpointer.cache.seq_high_water().get(OPERATOR, 0) + 1)
+        emitter.set_next_seq(self._store.seq_high_water().get(OPERATOR, 0) + 1)
         context = ExitContext(
             account=self._exchange,
             cancel=self._execution.cancel_for_operator,

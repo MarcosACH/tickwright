@@ -25,11 +25,13 @@ from types import TracebackType
 from typing import Any, ClassVar, Concatenate, Protocol, Self
 
 from tickwright.domain import (
+    TERMINAL_STATES,
     Account,
     KillSwitchState,
     Order,
     OrderState,
     Position,
+    SignalId,
 )
 
 from ._durability import durable
@@ -202,8 +204,25 @@ class SqlStore(ABC):
 
     @_member
     def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga — the recovery mass-read (ADR-0009)."""
+        """Rebuild every checkpointed saga, finished ones included.
+
+        Not a ``Store`` member. The engine never reads the whole history, so a
+        new backend does not owe it (issue #728). Tests and audits read it here."""
         rows = self._execute(f"SELECT {READ_COLUMN_LIST} FROM orders ORDER BY cloid").fetchall()
+        return [restore_order(row) for row in rows]
+
+    @_member
+    def open_orders(self) -> list[Order]:
+        """Rebuild every saga not yet in a terminal state — the boot's read.
+
+        It names the terminal states rather than the open ones, so a state added
+        later is loaded, not lost."""
+        terminal = sorted(state.value for state in TERMINAL_STATES)
+        marks = ", ".join(self._p for _ in terminal)
+        rows = self._execute(
+            f"SELECT {READ_COLUMN_LIST} FROM orders WHERE state NOT IN ({marks}) ORDER BY cloid",
+            terminal,
+        ).fetchall()
         return [restore_order(row) for row in rows]
 
     @_member
@@ -254,10 +273,22 @@ class SqlStore(ABC):
             )
 
     @_member
-    def seq_records(self) -> dict[str, int]:
-        """Every strategy's seq record. A strategy never written has no entry."""
+    def seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy consumed, from its seq record and its orders.
+
+        It starts from the seq records and raises them by each order's place and
+        cancel seqs. It reads three columns, so it builds no ``Order``."""
         rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
-        return {strategy_id: int(seq) for strategy_id, seq in rows}
+        high_water = {strategy_id: int(seq) for strategy_id, seq in rows}
+        rows = self._execute(
+            "SELECT strategy_id, signal_id, cancel_signal_id FROM orders"
+        ).fetchall()
+        for strategy_id, signal_id, cancel_signal_id in rows:
+            seq = SignalId.parse(signal_id).seq
+            if cancel_signal_id is not None:
+                seq = max(seq, SignalId.parse(cancel_signal_id).seq)
+            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
+        return high_water
 
     @_member
     def checkpoint_ledger(
@@ -306,9 +337,9 @@ class SqlStore(ABC):
     @_member
     def has_orders(self) -> bool:
         """Whether any saga history exists at all — the existence question the
-        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). Answering
-        it with ``all_orders()`` would deserialize every saga in the store twice
-        on every start, on the recovery path."""
+        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). A store
+        whose orders have all finished still has a history, so ``open_orders()``
+        cannot answer it (issue #728)."""
         return self._one("SELECT 1 FROM orders LIMIT 1") is not None
 
     @_member

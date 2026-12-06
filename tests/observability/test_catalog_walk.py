@@ -500,7 +500,7 @@ def _drive_kill_switch_restored() -> None:
 def _drive_strategy_error() -> None:
     bus = InMemoryBus()
     store = SQLiteStore(":memory:")
-    host = StrategyHost(bus=bus, clock=ManualClock(), store=store, cache=Cache(store=store))
+    host = StrategyHost(bus=bus, clock=ManualClock(), store=store)
     host.register(_Strategy(), symbols={"BTC"})
     host.start()
 
@@ -513,9 +513,7 @@ def _drive_strategy_error() -> None:
 def _drive_snapshot_incompatible() -> None:
     store = SQLiteStore(":memory:")
     store.save_strategy_snapshot("trivial", b"old-shape", ts_ns=1_000)
-    host = StrategyHost(
-        bus=InMemoryBus(), clock=ManualClock(), store=store, cache=Cache(store=store)
-    )
+    host = StrategyHost(bus=InMemoryBus(), clock=ManualClock(), store=store)
     host.register(_Strategy(), symbols={"BTC"})
     host.start()  # restore() raises → strategy.snapshot_incompatible
 

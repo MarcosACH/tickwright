@@ -286,6 +286,7 @@ _Avoid_: database, persistence layer (fine informally), repository.
 The in-memory read-model of current order/position state — a **write-through projection** of
 the durable order store, not the source of truth. Rebuilt from the store on restart. Answers
 "what is true now"; the store answers "how did we get here." See ADR-0009.
+It holds only working orders. A lookup for a finished order reads the store (#728).
 _Avoid_: source of truth, database (the durable store is the truth; the cache projects it).
 
 **Checkpointer**:

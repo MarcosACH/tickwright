@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from bus_backends import BUS_BACKENDS, make_bus
 from never_wakes import NeverWakes
-from store_backends import POSTGRES_DSN_ENV, STORE_BACKEND_PARAMS, resolve_backend
+from store_backends import POSTGRES_DSN_ENV, STORE_BACKEND_PARAMS, all_orders, resolve_backend
 
 from tickwright.adapters.feed import ReplayFeedConfig
 from tickwright.adapters.paper import PaperExchangeConfig
@@ -410,7 +410,7 @@ def test_after_a_crash_the_max_position_holds_against_the_recovered_position(
     assert _position(life.portfolio) == Decimal("1.2")
     store = build_store(_config(tmp_path, AFTER_RESTART, **store_fields))
     try:
-        orders = store.all_orders()
+        orders = all_orders(store)
     finally:
         store.close()
     signal_ids = [order.signal_id for order in orders]
