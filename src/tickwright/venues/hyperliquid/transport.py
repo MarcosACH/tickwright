@@ -22,7 +22,8 @@ type PostJson = Callable[[str, dict[str, Any]], Awaitable[object]]
 raising ``OSError`` (``TimeoutError`` included) on transport failure,
 ``IpRateLimited`` on an HTTP 429, and ``UnreadableBody`` on a JSON body that
 does not decode. A body that is not ``application/json`` is a transport
-failure, because the venue did not send it (#720). Defaults to the real client; tests inject fakes."""
+failure, because the venue did not send it (#720).
+Defaults to the real client; tests inject fakes."""
 
 
 HTTP_TIMEOUT_SECONDS = 30.0
