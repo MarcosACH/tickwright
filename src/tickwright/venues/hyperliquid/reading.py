@@ -82,10 +82,10 @@ async def read[T](
       arrived, so there is nothing to parse: ``SEND_FAILED``;
     - the **body** arrived and could not be read (``UNREADABLE``) — a shape
       outside the venue's contract, a missing field, a figure that is not one:
-      ``UNREADABLE_BODY``. A JSON-typed body that does not decode fails inside
-      the send, so it arrives as ``UnreadableBody`` and gets the same verdict.
-      A body that is not JSON-typed, such as a proxy's HTML page, is not the
-      venue's. It arrives as an ``OSError``, so it is ``SEND_FAILED`` (#720);
+      ``UNREADABLE_BODY``. An ``application/json`` body that does not decode
+      fails inside the send, so it arrives as ``UnreadableBody`` and gets the
+      same verdict. A body of any other type, such as a proxy's HTML page, is
+      not the venue's. It arrives as an ``OSError``, so it is ``SEND_FAILED`` (#720);
     - the venue answered HTTP 429 (``IpRateLimited``), a send failure with a
       known cause: ``RATE_LIMITED_IP`` (ADR-0056).
 
