@@ -276,9 +276,13 @@ class SqlStore(ABC):
         return {strategy_id: int(seq) for strategy_id, seq in rows}
 
     @_member
-    def order_seq_high_water(self) -> dict[str, int]:
-        """The highest seq each strategy's orders consumed, place or cancel."""
-        high_water: dict[str, int] = {}
+    def seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy consumed, from its seq record and its orders.
+
+        It starts from the seq records and raises them by each order's place and
+        cancel seqs. It reads three columns, so it builds no ``Order``."""
+        rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
+        high_water = {strategy_id: int(seq) for strategy_id, seq in rows}
         rows = self._execute(
             "SELECT strategy_id, signal_id, cancel_signal_id FROM orders"
         ).fetchall()

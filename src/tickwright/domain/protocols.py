@@ -425,15 +425,18 @@ class Store(Protocol):
         ...
 
     def seq_records(self) -> dict[str, int]:
-        """Every strategy's seq record. The seq high-water fold reads it at boot
-        (ADR-0016, ADR-0055)."""
+        """Every strategy's seq record, as ``raise_seq`` left it (ADR-0055).
+        ``seq_high_water`` already counts it."""
         ...
 
-    def order_seq_high_water(self) -> dict[str, int]:
-        """The highest seq each strategy's orders consumed, place or cancel
-        (ADR-0016). The other half of the boot's seq fold, next to
-        ``seq_records``. It reads no whole order, because memory holds only
-        working orders (issue #728)."""
+    def seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy consumed, so a restart reuses none
+        (ADR-0016).
+
+        It is the higher of the strategy's seq record and the seqs its orders
+        consumed, place or cancel, finished orders included. A strategy with
+        neither has no entry. It builds no ``Order``, because the history can be
+        large (issue #728)."""
         ...
 
     def checkpoint_ledger(

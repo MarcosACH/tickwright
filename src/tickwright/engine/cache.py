@@ -111,10 +111,7 @@ class Cache:
         It reads the store, because memory no longer holds finished orders
         (issue #728). Callers ask once, when a strategy or emitter starts.
         """
-        high_water = self._store.seq_records()
-        for strategy_id, seq in self._store.order_seq_high_water().items():
-            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
-        return high_water
+        return self._store.seq_high_water()
 
     def last_event_ts(self, cloid: str) -> int | None:
         """The ``ts_ns`` of ``cloid``'s most recent checkpoint *this session*, or
