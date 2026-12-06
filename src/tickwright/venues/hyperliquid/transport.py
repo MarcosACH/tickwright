@@ -21,7 +21,8 @@ type PostJson = Callable[[str, dict[str, Any]], Awaitable[object]]
 """POSTs ``payload`` as JSON to ``url`` and returns the decoded response,
 raising ``OSError`` (``TimeoutError`` included) on transport failure,
 ``IpRateLimited`` on an HTTP 429, and ``UnreadableBody`` on a JSON body that
-does not decode. Defaults to the real client; tests inject fakes."""
+does not decode. A body that is not ``application/json`` is a transport
+failure, because the venue did not send it (#720). Defaults to the real client; tests inject fakes."""
 
 
 HTTP_TIMEOUT_SECONDS = 30.0
@@ -66,14 +67,23 @@ async def post_json(url: str, payload: dict[str, Any]) -> object:
                 if response.status == 429:
                     raise IpRateLimited(f"hyperliquid request to {url} hit the IP rate limit")
                 response.raise_for_status()
+                if response.content_type != "application/json":
+                    # The venue sends no other type, so this body is not its answer.
+                    # A proxy page is the usual case. The venue was not reached, so
+                    # this is a failed send, not an unreadable body (ADR-0048 §1).
+                    raise ConnectionError(
+                        f"hyperliquid request to {url} failed: the answer is "
+                        f"{response.content_type}, not application/json"
+                    )
                 try:
-                    return await response.json()
+                    # The type is checked above, so aiohttp's own check is off.
+                    return await response.json(content_type=None)
                 except ValueError as exc:
                     # Only the decode is guarded. The body is already read, so
                     # text() sends nothing, and "replace" means it cannot raise.
                     raise UnreadableBody(url, await response.text(errors="replace")) from exc
     except aiohttp.ClientError as exc:
-        # Non-OSError client failures (an HTTP error status, a broken payload)
+        # Non-OSError client failures (an HTTP error status, a body cut short)
         # join the one failure vocabulary the connectivity guard keys on.
         raise ConnectionError(f"hyperliquid request to {url} failed: {exc}") from exc
     except TimeoutError as exc:

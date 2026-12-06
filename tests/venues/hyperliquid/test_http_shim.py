@@ -41,12 +41,26 @@ def test_an_html_page_is_a_failed_send_carrying_the_url() -> None:
             status=200, text="<html>upstream proxy</html>", content_type="text/html"
         )
 
-    # A page that is not JSON-typed is not the venue's answer. Something in between,
+    # A page that is not application/json is not the venue's answer. Something in between,
     # such as a proxy, sent it, so the venue was not reached. That is a failed send,
     # not an unreadable body (#720). An unreadable body would arm the grace span and
     # could fault the engine during a proxy outage (ADR-0049 §4).
     with pytest.raises(ConnectionError, match="/info") as raised:
         asyncio.run(_post_to(html_error_page, {"type": "meta"}))
+    assert not isinstance(raised.value, transport.UnreadableBody)
+
+
+def test_a_body_under_any_type_but_application_json_is_a_failed_send_naming_the_type() -> None:
+    async def problem_json(request: web.Request) -> web.Response:
+        return web.Response(
+            status=200, text='{"answered": true}', content_type="application/problem+json"
+        )
+
+    # The venue sends application/json and nothing else (checked live on mainnet and
+    # testnet). So the type decides whose body it is, even when the body would decode.
+    # The message names the type, so the log says what arrived instead.
+    with pytest.raises(ConnectionError, match="application/problem\\+json") as raised:
+        asyncio.run(_post_to(problem_json, {"type": "meta"}))
     assert not isinstance(raised.value, transport.UnreadableBody)
 
 
