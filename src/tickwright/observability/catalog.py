@@ -336,7 +336,7 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.VENUE_SOCKET_DROPPED: frozenset(
         {"subscription", "closed_by", "close_code", "close_reason"}
     ),
-    NamedEvent.VENUE_RECONNECT_FAILED: frozenset({"subscription", "error"}),
+    NamedEvent.VENUE_RECONNECT_FAILED: frozenset({"subscription", "error", "down_seconds"}),
     NamedEvent.ENGINE_BARRIER_CLEARED: frozenset(),
     NamedEvent.ENGINE_FEED_STARTED: frozenset(),
     NamedEvent.ENGINE_FAULTED: frozenset({"error"}),

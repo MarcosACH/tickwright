@@ -137,6 +137,11 @@ class WsSession:
             initial=self._config.reconnect_initial_backoff_seconds,
             maximum=self._config.reconnect_max_backoff_seconds,
         )
+        # When the last subscribed socket dropped, so a refused reconnect can
+        # say how long the subscription has been down (#726). The value set
+        # here is never read. The first socket is the boot's, so every connect
+        # in this loop comes after a drop.
+        dropped_ns = self._clock.timestamp_ns()
         while not self._stopping:
             # A socket ``start()`` already opened and subscribed is consumed as
             # it stands; every later turn of this loop opens its own. Taken
@@ -155,6 +160,7 @@ class WsSession:
                         NamedEvent.VENUE_RECONNECT_FAILED,
                         subscription=self._name,
                         error=repr(exc),
+                        down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
                     )
                     await backoff.sleep_on(self._clock)
                     continue
@@ -175,6 +181,7 @@ class WsSession:
             # venue hanging up, so back off once and go resubscribe.
             if self._stopping:
                 return
+            dropped_ns = self._clock.timestamp_ns()
             self._log_drop(connection)
             await backoff.sleep_on(self._clock)
 

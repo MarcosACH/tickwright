@@ -731,3 +731,25 @@ def test_a_refused_reconnect_logs_a_warning_that_names_the_subscription_and_erro
     assert failure["subscription"] == "test"
     assert failure["error"] == "ConnectionRefusedError('down')"
     assert failure["log_level"] == "warning"
+
+
+def test_each_refused_reconnect_says_how_long_the_socket_has_been_down() -> None:
+    """An operator has to see how long an outage has lasted, not only that it
+    is happening (#726).
+
+    The socket drops at 0 s. The backoff then sleeps 1 s, 2 s and 4 s. So the
+    two refusals land at 1 s and 3 s after the drop, and the third try lands."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                first,
+                ConnectionRefusedError("down"),
+                ConnectionRefusedError("still down"),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert [f["down_seconds"] for f in _reconnect_failures(logs)] == [1, 3]
