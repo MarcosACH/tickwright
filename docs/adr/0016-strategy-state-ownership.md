@@ -38,6 +38,13 @@ all sent but not handled before a crash is not covered, the same as a place. A s
 marks nothing still leaves no trace, and a restart can reuse its seq. That is safe, because it
 names one fixed target. Decided in [#415](https://github.com/MarcosACH/tickwright/issues/415).**)**
 
+**(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the fold reads the store
+again, but builds no saga.** The `Cache` now holds only working orders, so it cannot answer for the
+finished ones. `Cache.seq_high_water()` asks the store for `order_seq_high_water()`. That is the
+highest seq per strategy over the `signal_id` and `cancel_signal_id` columns. It merges the result
+with the seq records. No `Order` is built, so the second mass read that #233 removed does not come
+back. `Cache.all_orders()` is gone.**)**
+
 **(Amended by [#442](https://github.com/MarcosACH/tickwright/issues/442): the seq is recorded
 when it is sent, not when it is handled.** On Kafka, a signal can sit in the topic at a crash with
 no saga behind it. The restart then handed its seq out again, and the manager dropped the new

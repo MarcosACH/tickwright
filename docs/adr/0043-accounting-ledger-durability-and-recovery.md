@@ -261,6 +261,11 @@ order. Decided in
 
 **`has_orders()` is the other half of that refusal, and it is a fourth member rather than a reuse of `all_orders()`.** §10 runs the check before `cache.rebuild()`, and `all_orders()` is precisely the mass-read that rebuild performs — answering an existence question with it would deserialize every saga in the store twice on every start, on the recovery path where the engine is least able to afford it. The condition asks whether *any* order history exists, which is `SELECT 1 … LIMIT 1` on both backends. A `bool` also keeps the check honest about what it is entitled to know: nothing about the orders themselves, which belong to the `Cache`'s recovery, not the ledger's.
 
+**(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the rebuild no longer
+reads `all_orders()`.** It reads `open_orders()`, the working orders only. `has_orders()` is still
+the right question here. A store whose orders have all finished still has a history, and
+`open_orders()` would read it as empty.**)**
+
 `all_positions()` returns the unattributed partition **unfiltered**. ADR-0034's Σ-invariant — Σ per-strategy signed size = account net = venue `szi` — holds by construction only if the partition is restored with everything else, so filtering belongs at the `Portfolio` seam (ADR-0041 §5 keeps it off the strategy API) and never in the store. That also keeps the partition visible on `PortfolioProjection`'s concrete surface, which ADR-0041 §8 reserves for telemetry and CLI.
 
 ## 10. The check: where it runs, what it reads, what it raises
