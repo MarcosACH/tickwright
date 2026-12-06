@@ -13,7 +13,7 @@ assert.
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 
 import pytest
 import structlog.testing
@@ -710,3 +710,24 @@ def test_a_venue_hangup_logs_a_warning_that_names_the_subscription() -> None:
             "log_level": "warning",
         }
     ]
+
+
+def _reconnect_failures(logs: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return [log for log in logs if log["event"] == "venue.reconnect_failed"]
+
+
+def test_a_refused_reconnect_logs_a_warning_that_names_the_subscription_and_error() -> None:
+    """The funding socket hears from the venue only on the hour. So a quiet
+    socket is normal, and only the log can show that it cannot come back (#726)."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [first, ConnectionRefusedError("down"), FakeWsConnection(["frame-2"])],
+            until_frames=2,
+        )
+
+    [failure] = _reconnect_failures(logs)
+    assert failure["subscription"] == "test"
+    assert failure["error"] == "ConnectionRefusedError('down')"
+    assert failure["log_level"] == "warning"

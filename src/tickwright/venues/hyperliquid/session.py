@@ -147,10 +147,15 @@ class WsSession:
             if connection is None:
                 try:
                     connection = await self._connect(self._config.ws_url)
-                except OSError:
+                except OSError as exc:
                     # Connect refused/unreachable: pace the retry on the injected
                     # clock, doubling up to the cap (virtual under ManualClock), so
                     # an outage can never turn into a reconnect storm.
+                    named_event(
+                        NamedEvent.VENUE_RECONNECT_FAILED,
+                        subscription=self._name,
+                        error=repr(exc),
+                    )
                     await backoff.sleep_on(self._clock)
                     continue
                 try:
