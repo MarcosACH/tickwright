@@ -378,11 +378,6 @@ class Store(Protocol):
         """Rebuild the checkpointed saga for ``cloid``, or ``None`` if unknown."""
         ...
 
-    def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga, finished ones included. The boot no
-        longer reads this, because it grows with history (issue #728)."""
-        ...
-
     def open_orders(self) -> list[Order]:
         """Rebuild every saga not yet in a terminal state. The ``Cache`` loads
         these at boot and leaves the finished history here (issue #728)."""
@@ -422,11 +417,6 @@ class Store(Protocol):
         It keeps the higher of the stored seq and ``seq``, so it never goes
         down. ``SignalEmitter`` writes every seq here before it publishes, so a
         restart never reuses one, even for a signal the crash left unhandled."""
-        ...
-
-    def seq_records(self) -> dict[str, int]:
-        """Every strategy's seq record, as ``raise_seq`` left it (ADR-0055).
-        ``seq_high_water`` already counts it."""
         ...
 
     def seq_high_water(self) -> dict[str, int]:
@@ -477,10 +467,9 @@ class Store(Protocol):
     def has_orders(self) -> bool:
         """Whether any saga history exists at all (ADR-0043 §9).
 
-        A member of its own rather than a reuse of ``all_orders()``: the startup
-        refusal asks this **before** ``cache.rebuild()``, and answering an
-        existence question with the mass-read would deserialize every saga in
-        the store twice on every start, on the recovery path. The ``bool`` also
+        A member of its own rather than a reuse of ``open_orders()``: a store
+        whose orders have all finished still has a history, and ``open_orders()``
+        would read it as empty (issue #728). The ``bool`` also
         keeps the check honest about what it is entitled to know — nothing about
         the orders themselves, which belong to the ``Cache``'s recovery."""
         ...

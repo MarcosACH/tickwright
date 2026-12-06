@@ -264,7 +264,8 @@ order. Decided in
 **(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the rebuild no longer
 reads `all_orders()`.** It reads `open_orders()`, the working orders only. `has_orders()` is still
 the right question here. A store whose orders have all finished still has a history, and
-`open_orders()` would read it as empty.**)**
+`open_orders()` would read it as empty. `all_orders()` is no longer a `Store` member, because the
+engine never reads the whole history.**)**
 
 `all_positions()` returns the unattributed partition **unfiltered**. ADR-0034's Σ-invariant — Σ per-strategy signed size = account net = venue `szi` — holds by construction only if the partition is restored with everything else, so filtering belongs at the `Portfolio` seam (ADR-0041 §5 keeps it off the strategy API) and never in the store. That also keeps the partition visible on `PortfolioProjection`'s concrete surface, which ADR-0041 §8 reserves for telemetry and CLI.
 

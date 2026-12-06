@@ -3070,7 +3070,7 @@ def test_the_engine_hands_out_an_emitter_that_records_each_seq_before_the_bus(
     record_at_delivery: list[tuple[str, int | None]] = []
 
     async def read_record(signal: Signal) -> None:
-        record_at_delivery.append((signal.signal_id, store.seq_records().get("alpha")))
+        record_at_delivery.append((signal.signal_id, store.seq_high_water().get("alpha")))
 
     bus.subscribe(Signal, read_record)
 

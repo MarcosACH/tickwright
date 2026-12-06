@@ -204,7 +204,10 @@ class SqlStore(ABC):
 
     @_member
     def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga, finished ones included."""
+        """Rebuild every checkpointed saga, finished ones included.
+
+        Not a ``Store`` member. The engine never reads the whole history, so a
+        new backend does not owe it (issue #728). Tests and audits read it here."""
         rows = self._execute(f"SELECT {READ_COLUMN_LIST} FROM orders ORDER BY cloid").fetchall()
         return [restore_order(row) for row in rows]
 
@@ -268,12 +271,6 @@ class SqlStore(ABC):
                 "WHERE EXCLUDED.seq > seq_records.seq",
                 (strategy_id, seq),
             )
-
-    @_member
-    def seq_records(self) -> dict[str, int]:
-        """Every strategy's seq record. A strategy never written has no entry."""
-        rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
-        return {strategy_id: int(seq) for strategy_id, seq in rows}
 
     @_member
     def seq_high_water(self) -> dict[str, int]:
@@ -340,9 +337,9 @@ class SqlStore(ABC):
     @_member
     def has_orders(self) -> bool:
         """Whether any saga history exists at all — the existence question the
-        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). Answering
-        it with ``all_orders()`` would deserialize every saga in the store twice
-        on every start, on the recovery path."""
+        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). A store
+        whose orders have all finished still has a history, so ``open_orders()``
+        cannot answer it (issue #728)."""
         return self._one("SELECT 1 FROM orders LIMIT 1") is not None
 
     @_member

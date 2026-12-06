@@ -114,7 +114,6 @@ def _account(*, genesis: str = "10000", ts_ns: int = 1_000) -> Account:
 _SEAM_CALLS: Mapping[str, Callable[[Store], object]] = {
     "checkpoint": lambda store: store.checkpoint(_order(), ts_ns=1_000),
     "get_order": lambda store: store.get_order("0xabc"),
-    "all_orders": lambda store: store.all_orders(),
     "open_orders": lambda store: store.open_orders(),
     "has_orders": lambda store: store.has_orders(),
     "history": lambda store: store.history("0xabc"),
@@ -127,7 +126,6 @@ _SEAM_CALLS: Mapping[str, Callable[[Store], object]] = {
     ),
     "load_kill_switch": lambda store: store.load_kill_switch(),
     "raise_seq": lambda store: store.raise_seq("trivial", 1),
-    "seq_records": lambda store: store.seq_records(),
     "seq_high_water": lambda store: store.seq_high_water(),
     "checkpoint_ledger": lambda store: store.checkpoint_ledger(account=_account(), ts_ns=1_000),
     "all_positions": lambda store: store.all_positions(),
@@ -815,18 +813,18 @@ def test_the_seq_record_only_goes_up_and_survives_a_reopen(store_backend: Backen
     arrive after a newer one on another. A lower seq must never replace a higher
     one, or a restart could reuse the higher seq."""
     with store_backend.open() as store:
-        assert store.seq_records() == {}
+        assert store.seq_high_water() == {}
 
         store.raise_seq("trivial", 5)
         store.raise_seq("trivial", 3)
         store.raise_seq("other", 2)
 
     with store_backend.open() as reopened:
-        assert reopened.seq_records() == {"trivial": 5, "other": 2}
+        assert reopened.seq_high_water() == {"trivial": 5, "other": 2}
 
         reopened.raise_seq("trivial", 7)
 
-        assert reopened.seq_records() == {"trivial": 7, "other": 2}
+        assert reopened.seq_high_water() == {"trivial": 7, "other": 2}
 
 
 def test_open_orders_are_every_saga_not_yet_finished(store_backend: Backend) -> None:
@@ -950,12 +948,10 @@ def test_the_funding_mark_is_absent_until_written_and_then_advances(
 
 
 def test_has_orders_reports_whether_any_saga_history_exists(store_backend: Backend) -> None:
-    """A ``bool``, and a member of its own rather than a reuse of ``all_orders()``
-    (ADR-0043 §9): the startup check runs *before* ``cache.rebuild()``, and
-    answering an existence question with the mass-read would deserialize every
-    saga in the store twice on every start — on the recovery path, where the
-    engine is least able to afford it. The ``bool`` also keeps the check honest
-    about what it is entitled to know: nothing about the orders themselves."""
+    """A ``bool``, and a member of its own (ADR-0043 §9). A store whose orders
+    have all finished still has a history, so ``open_orders()`` cannot answer it
+    (issue #728). The ``bool`` also keeps the check honest about what it is
+    entitled to know: nothing about the orders themselves."""
     with store_backend.open() as store:
         assert store.has_orders() is False
 
