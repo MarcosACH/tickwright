@@ -233,7 +233,7 @@ def _resting_orders(store: Store) -> list[Order]:
     """
     return [
         order
-        for order in store.all_orders()
+        for order in store.open_orders()
         if order.state in WORKING_STATES
         and order.order_type is OrderType.LIMIT
         and order.price is not None

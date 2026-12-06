@@ -11,6 +11,7 @@ from decimal import Decimal
 import pytest
 from kafka_fakes import FakeKafkaBroker
 from ledgers import GENESIS, checkpointer
+from recovery_stores import RecoveryOrderStore
 
 from tickwright.adapters.bus import InMemoryBus
 from tickwright.adapters.bus.kafka import KafkaBus
@@ -97,6 +98,22 @@ def test_a_restarted_paper_venue_lists_the_orders_an_earlier_run_left_resting() 
         return await exchange.fetch_open_orders()
 
     assert asyncio.run(scenario()) == [VenueOpenOrder(symbol="BTC", cloid="0xa")]
+
+
+def test_a_restarted_paper_venue_never_reads_the_whole_order_history() -> None:
+    """Its rebuild cost must not grow with every order ever made (issue #728)."""
+    timeline: list[str] = []
+    store = RecoveryOrderStore(timeline)
+    store.checkpoint(_resting("0xa"), ts_ns=1_000)
+    store.checkpoint(_resting("0xdone", state=OrderState.FILLED), ts_ns=1_000)
+    exchange = _paper(store)
+
+    async def scenario() -> object:
+        await exchange.start()
+        return await exchange.fetch_open_orders()
+
+    assert asyncio.run(scenario()) == [VenueOpenOrder(symbol="BTC", cloid="0xa")]
+    assert "store.all_orders" not in timeline
 
 
 def test_a_rebuilt_order_fills_only_the_size_an_earlier_run_left_open() -> None:

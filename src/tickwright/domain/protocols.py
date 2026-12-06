@@ -379,8 +379,8 @@ class Store(Protocol):
         ...
 
     def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga — the recovery mass-read the ``Cache``
-        projection is rebuilt from (ADR-0009)."""
+        """Rebuild every checkpointed saga, finished ones included. The boot no
+        longer reads this, because it grows with history (issue #728)."""
         ...
 
     def open_orders(self) -> list[Order]:

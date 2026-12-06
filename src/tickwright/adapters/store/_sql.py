@@ -204,7 +204,7 @@ class SqlStore(ABC):
 
     @_member
     def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga — the recovery mass-read (ADR-0009)."""
+        """Rebuild every checkpointed saga, finished ones included."""
         rows = self._execute(f"SELECT {READ_COLUMN_LIST} FROM orders ORDER BY cloid").fetchall()
         return [restore_order(row) for row in rows]
 
