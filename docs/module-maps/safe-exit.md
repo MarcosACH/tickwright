@@ -198,6 +198,9 @@ context. Starts the feed through the `FeedHandle`.
 - **(Changed by #476:** `Flatten` no longer builds or seeds the emitter. The `Engine` builds it
   with `emitter_for`, as it does for a strategy, seeds it, and hands it over as
   `ExitContext.emitter`.**)**
+- **(Changed by #728:** the fold moved again, to `Store.seq_high_water()`. The `Cache` holds only
+  working orders, so it cannot answer for finished ones. The `Engine` seeds the operator's emitter
+  from the store.**)**
 
 **The per-symbol loop (private):**
 

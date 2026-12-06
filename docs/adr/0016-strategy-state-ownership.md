@@ -40,10 +40,14 @@ names one fixed target. Decided in [#415](https://github.com/MarcosACH/tickwrigh
 
 **(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the fold reads the store
 again, but builds no saga.** The `Cache` now holds only working orders, so it cannot answer for the
-finished ones. `Cache.seq_high_water()` asks the store for `order_seq_high_water()`. That is the
-highest seq per strategy over the `signal_id` and `cancel_signal_id` columns. It merges the result
-with the seq records. No `Order` is built, so the second mass read that #233 removed does not come
-back. `Cache.all_orders()` is gone.**)**
+finished ones. The whole fold is one store read, `Store.seq_high_water()`. It takes the highest seq
+per strategy over the `signal_id` and `cancel_signal_id` columns, then the higher of that and the
+seq record. No `Order` is built, so the second mass read that #233 removed does not come back. The
+`StrategyHost` and the exit job ask the store directly. The `Cache` holds no seqs, so the
+`Checkpointer` writes a seq record straight to the store. The #442 amendment below says the emitter
+writes through the `Checkpointer` so the `Cache` stays equal to the store. The path is the same,
+but there is no `Cache` copy left to keep equal. `Cache.all_orders()` and `Cache.seq_high_water()`
+are gone.**)**
 
 **(Amended by [#442](https://github.com/MarcosACH/tickwright/issues/442): the seq is recorded
 when it is sent, not when it is handled.** On Kafka, a signal can sit in the topic at a crash with
