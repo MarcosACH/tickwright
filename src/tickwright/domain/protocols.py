@@ -434,9 +434,14 @@ class Store(Protocol):
         (ADR-0016).
 
         It is the higher of the strategy's seq record and the seqs its orders
-        consumed, place or cancel, finished orders included. A strategy with
-        neither has no entry. It builds no ``Order``, because the history can be
-        large (issue #728)."""
+        consumed, place or cancel, finished orders included. A cancel counts,
+        or a restart could reuse its id (ADR-0026). The record counts, for a
+        seq that left no order: a signal the crash left unhandled, or a cancel
+        all that marked nothing (ADR-0055). One counter covers all of a
+        strategy's symbols. A strategy with neither has no entry.
+
+        The strategies and the operator's emitter start their counters here. It
+        builds no ``Order``, because the history can be large (issue #728)."""
         ...
 
     def checkpoint_ledger(

@@ -75,7 +75,7 @@ def _life(
     checks.cache.rebuild()
     projection = checks.portfolio
     manager = ExecutionManager(bus=bus, exchange=venue, checkpointer=checks)
-    host = StrategyHost(bus=bus, clock=clock, store=store, cache=checks.cache)
+    host = StrategyHost(bus=bus, clock=clock, store=store)
     btc_strat = SingleShotMarketStrategy(
         emitter=SignalEmitter(
             strategy_id="btc-shot", bus=bus, clock=clock, record_seq=checks.raise_seq

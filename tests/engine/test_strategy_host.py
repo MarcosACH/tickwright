@@ -42,7 +42,6 @@ from tickwright.domain import (
     derive_cloid,
     wake_interval_refusal,
 )
-from tickwright.engine.cache import Cache
 from tickwright.engine.strategy_host import StrategyHost
 from tickwright.strategies import SingleShotLimitStrategy
 
@@ -54,20 +53,15 @@ def _host(
     store: Store | None = None,
     tick_staleness_ns: int | None = None,
 ) -> StrategyHost:
-    """A host over a cache rebuilt from ``store``, the way the runner wires it.
+    """A host over ``store``, the way the runner wires it.
 
-    The rebuild is the one saga read the boot makes (issue #233). A test that
-    seeds sagas into the store before calling this sees them in the host's
-    seq high-water, as a restart would.
+    A test that seeds sagas into the store before calling this sees them in the
+    host's seq high-water, as a restart would.
     """
-    store = store if store is not None else SQLiteStore(":memory:")
-    cache = Cache(store=store)
-    cache.rebuild()
     return StrategyHost(
         bus=bus if bus is not None else InMemoryBus(),
         clock=clock if clock is not None else ManualClock(),
-        store=store,
-        cache=cache,
+        store=store if store is not None else SQLiteStore(":memory:"),
         tick_staleness_ns=tick_staleness_ns,
     )
 

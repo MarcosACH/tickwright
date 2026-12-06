@@ -7,7 +7,6 @@ checkpoint path. These tests pin the projection contract: what the store
 persisted is exactly what the rebuilt cache serves.
 """
 
-from dataclasses import replace
 from decimal import Decimal
 
 from hypothesis import given
@@ -109,32 +108,6 @@ def test_a_rebuild_loads_only_working_orders() -> None:
     assert cache.get_order("0xdone") == filled
     assert store.reads == ["0xdone"]
     assert cache.open_orders() == [working]
-
-
-def test_the_seq_high_water_still_counts_an_order_that_left_memory() -> None:
-    """No ``signal_id`` may be reused after a restart (ADR-0016). A finished
-    order's seq, and its cancel's, still count once memory dropped it."""
-    store = SQLiteStore(":memory:")
-    cache = Cache(store=store)
-    done = Order(
-        cloid="0xdone",
-        strategy_id="alpha",
-        signal_id="alpha:BTC:7",
-        symbol="BTC",
-        side=Side.BUY,
-        quantity=Decimal("1"),
-        order_type=OrderType.MARKET,
-    )
-    done.state = OrderState.CANCELLED
-    done.cancel_signal_id = "alpha:BTC:9"
-    working = replace(done, cloid="0xlive", signal_id="beta:ETH:4", strategy_id="beta")
-    working.state = OrderState.LIVE
-    working.cancel_signal_id = None
-    cache.checkpoint(done, ts_ns=1)
-    cache.checkpoint(working, ts_ns=2)
-    cache.raise_seq("gamma", 3)
-
-    assert cache.seq_high_water() == {"alpha": 9, "beta": 4, "gamma": 3}
 
 
 def test_checkpoint_writes_through_to_the_store_and_the_projection() -> None:

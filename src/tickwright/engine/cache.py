@@ -36,10 +36,6 @@ class Cache:
         # restart has no open sends, so ``rebuild`` keeps nothing here.
         self._sending: set[str] = set()
 
-    def raise_seq(self, strategy_id: str, seq: int) -> None:
-        """Durably raise ``strategy_id``'s seq record. It only goes up (ADR-0055)."""
-        self._store.raise_seq(strategy_id, seq)
-
     def checkpoint(self, order: Order, *, ts_ns: int) -> None:
         """Write through: durably checkpoint ``order``, then project it.
 
@@ -93,25 +89,6 @@ class Cache:
         if order is None:
             return self._store.get_order(cloid)
         return order
-
-    def seq_high_water(self) -> dict[str, int]:
-        """Max consumed seq per strategy across every saga (ADR-0016).
-
-        Every place consumed its ``signal_id``'s seq, and every requested
-        cancel consumed its own (ADR-0026 — omitting cancels would let a
-        restart reuse a consumed id). One per-strategy counter across all
-        symbols, so this is a single max over the strategy's records. The
-        strategies and the operator's emitter both start their counters here,
-        so neither can reuse an id after a restart.
-
-        A signal sent but unhandled at a crash, or a cancel all that marked no
-        saga, leaves its seq only in the seq records. The fold starts from them
-        (ADR-0016, ADR-0055).
-
-        It reads the store, because memory no longer holds finished orders
-        (issue #728). Callers ask once, when a strategy or emitter starts.
-        """
-        return self._store.seq_high_water()
 
     def last_event_ts(self, cloid: str) -> int | None:
         """The ``ts_ns`` of ``cloid``'s most recent checkpoint *this session*, or
