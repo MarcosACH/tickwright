@@ -364,8 +364,9 @@ _Avoid_: empty result, no orders (the whole point is that these differ from a fa
 The three-member vocabulary the [[Connectivity guard]] answers with, and the whole of what a
 caller needs to decide **how much** one order's failure costs. `SEND_FAILED`: no body arrived,
 so the venue may be unreachable — the pass stops, since every order behind this one would pay a
-30s request timeout to learn the same thing. `UNREADABLE_BODY`: a body arrived and could not be
-read, from a venue that is up and answering at full speed — that order alone is skipped, its
+30s request timeout to learn the same thing. A body the venue did not send counts as no body.
+An HTML page from a proxy is one, at any status. It means the venue was not reached (#720).
+`UNREADABLE_BODY`: a body arrived and could not be read, from a venue that is up and answering at full speed — that order alone is skipped, its
 per-cloid span runs, and the pass carries on. `RATE_LIMITED_IP`: the venue answered HTTP 429
 because this IP is over its rate limit. Every other read would be refused too, so the pass stops,
 as on `SEND_FAILED` (ADR-0056). All are still "not venue truth"; none is ever a view. The span is what makes the durable case escape the transient verdict: staying unreadable

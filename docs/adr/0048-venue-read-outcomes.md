@@ -26,6 +26,8 @@ The rest of the row's reasoning then carries unchanged: there is no state a retr
 
 `VenueReadUnresolvable` is the neighbour this is **not**: that one infers permanence from a budget spent, because nothing about a single unreadable body established it. Here the transport establishes it outright, so there is no budget to spend.**)**
 
+**(Clarified by [#720](https://github.com/MarcosACH/tickwright/issues/720): the body in row 2 is the venue's own.** A body the venue did not send counts as no body, so it is a transport failure. The `Content-Type` header draws the line. A JSON-typed body is the venue's answer, and if it does not decode it is unreadable (#719). Any other type, such as an HTML page from a proxy, means the venue was not reached. A 5xx page was already read this way, and a 200 page now reads the same. The reason is the cost. An unreadable body arms the ADR-0049 §4 grace span, so a proxy outage of 90 s would fault the engine while it holds positions.**)**
+
 ## 2. Why the third outcome exists: the transient verdict is a poison pill for a permanent condition
 
 ADR-0036 §4 guards a fill fee settled in any token but USDC, because money in this engine is a bare `Decimal` with USDC left implicit (ADR-0029) and a foreign-token fee has nowhere to go. As shipped, that guard raised a `ValueError` — a member of `UNREADABLE` — so the fills read answered it exactly as it answers a missing field: a named `EXCHANGE_REQUEST_FAILED` and `None`, on which the reconcile cycle freezes.

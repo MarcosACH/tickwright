@@ -34,7 +34,8 @@ class VenueReadFailure(Enum):
 
     - ``SEND_FAILED`` — no body arrived. The venue may be unreachable, so every
       other order in the pass would pay a full request timeout to learn the
-      same thing. The pass stops here.
+      same thing. The pass stops here. A body the venue did not send, such as a
+      proxy's HTML page, counts as no body (#720).
     - ``UNREADABLE_BODY`` — a body arrived and could not be read. The venue is
       up and answering at full speed; the next order's read is one ordinary
       round-trip away, and the unreadable one says nothing about it. Only that
