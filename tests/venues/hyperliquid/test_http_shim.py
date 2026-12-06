@@ -35,14 +35,19 @@ def test_a_json_answer_is_posted_as_json_and_comes_back_decoded() -> None:
     assert asyncio.run(_post_to(echo_the_query, {"type": "meta"})) == {"answered": {"type": "meta"}}
 
 
-def test_a_body_that_is_not_json_is_a_connection_error_carrying_the_url() -> None:
+def test_an_html_page_is_a_failed_send_carrying_the_url() -> None:
     async def html_error_page(request: web.Request) -> web.Response:
-        return web.Response(status=200, text="<html>upstream proxy</html>")
+        return web.Response(
+            status=200, text="<html>upstream proxy</html>", content_type="text/html"
+        )
 
-    # A 200 with a non-JSON body is the "broken payload" the translation names:
-    # aiohttp raises ContentTypeError, and the guards must still see an OSError.
-    with pytest.raises(ConnectionError, match="/info"):
+    # A page that is not JSON-typed is not the venue's answer. Something in between,
+    # such as a proxy, sent it, so the venue was not reached. That is a failed send,
+    # not an unreadable body (#720). An unreadable body would arm the grace span and
+    # could fault the engine during a proxy outage (ADR-0049 §4).
+    with pytest.raises(ConnectionError, match="/info") as raised:
         asyncio.run(_post_to(html_error_page, {"type": "meta"}))
+    assert not isinstance(raised.value, transport.UnreadableBody)
 
 
 def test_a_json_body_that_does_not_decode_is_an_unreadable_body_carrying_the_text() -> None:
