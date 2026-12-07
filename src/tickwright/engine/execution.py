@@ -408,7 +408,7 @@ class ExecutionManager:
         cloid = derive_cloid(signal.target_signal_id)
         order = self._checkpointer.cache.get_order(cloid)
         if order is None:
-            return  # A cancel for an order we do not own: benign no-op (ADR-0026).
+            return  # A cancel for an order the engine does not know: benign no-op (ADR-0026).
         if order.strategy_id != signal.strategy_id:
             # A signal_id is deterministic, so a strategy can build another
             # strategy's id by hand. One strategy must not touch another's

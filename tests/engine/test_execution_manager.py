@@ -1236,7 +1236,7 @@ def test_a_strategy_cannot_cancel_another_strategys_order() -> None:
 
 @pytest.mark.parametrize("filled", [False, True], ids=["live_target", "filled_target"])
 def test_a_foreign_cancel_is_reported_as_a_strategy_bug(filled: bool) -> None:
-    bus, _, _, _ = _harness()
+    bus, _, store, _ = _harness()
     cloid = derive_cloid("trivial:BTC:1")
 
     async def scenario() -> None:
@@ -1250,6 +1250,11 @@ def test_a_foreign_cancel_is_reported_as_a_strategy_bug(filled: bool) -> None:
     with capture_events() as events:
         asyncio.run(scenario())
 
+    # Without this, a fill that never applied would leave the order LIVE and
+    # the filled case would prove nothing new.
+    record = store.get_order(cloid)
+    assert record is not None
+    assert record.state is (OrderState.FILLED if filled else OrderState.LIVE)
     lines = [e for e in events if e["event"] == "strategy.foreign_cancel"]
     assert len(lines) == 1
     assert lines[0]["log_level"] == "warning"
