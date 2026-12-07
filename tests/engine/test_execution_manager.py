@@ -1234,6 +1234,31 @@ def test_a_strategy_cannot_cancel_another_strategys_order() -> None:
     assert store.seq_high_water() == {"trivial": 1}
 
 
+@pytest.mark.parametrize("filled", [False, True], ids=["live_target", "filled_target"])
+def test_a_foreign_cancel_is_reported_as_a_strategy_bug(filled: bool) -> None:
+    bus, _, _, _ = _harness()
+    cloid = derive_cloid("trivial:BTC:1")
+
+    async def scenario() -> None:
+        await bus.publish(_tick("42000"))
+        await bus.publish(_limit_signal("41000"))  # rests LIVE
+        if filled:
+            # The bug is the same whether or not the order is still open.
+            await bus.publish(_fill_report(cloid, trade_id="v1", quantity="0.5"))
+        await bus.publish(_foreign_cancel_signal("trivial:BTC:1"))
+
+    with capture_events() as events:
+        asyncio.run(scenario())
+
+    lines = [e for e in events if e["event"] == "strategy.foreign_cancel"]
+    assert len(lines) == 1
+    assert lines[0]["log_level"] == "warning"
+    assert lines[0]["strategy_id"] == "other"
+    assert lines[0]["target_signal_id"] == "trivial:BTC:1"
+    assert lines[0]["owner_strategy_id"] == "trivial"
+    assert lines[0]["cloid"] == cloid
+
+
 def _cancel_all_signal(*, seq: int) -> CancelAllSignal:
     return CancelAllSignal(
         ts_event=1_000, ts_init=1_000, strategy_id="trivial", symbol="BTC", seq=seq

@@ -27,7 +27,8 @@ the order row a second time, in a transaction of its own (ADR-0043 §4).
 A ``CancelSignal`` re-derives the target ``cloid`` from ``target_signal_id``,
 durably checkpoints the ``cancel_requested`` marker **before** calling
 ``Exchange.cancel``, and leaves the saga ``LIVE`` — the marker is metadata, not a
-state, so the order can still fill (ADR-0026).
+state, so the order can still fill (ADR-0026). A cancel for another strategy's
+order changes nothing and logs ``strategy.foreign_cancel`` (#740).
 
 The operator's cancel all sends no signal, so it calls ``cancel_for_operator``.
 That path marks each saga durably before the send too (ADR-0052).
@@ -411,7 +412,15 @@ class ExecutionManager:
         if order.strategy_id != signal.strategy_id:
             # A signal_id is deterministic, so a strategy can build another
             # strategy's id by hand. One strategy must not touch another's
-            # orders (#740).
+            # orders. The check runs before request_cancel, so a finished
+            # order is reported too (#740).
+            named_event(
+                NamedEvent.STRATEGY_FOREIGN_CANCEL,
+                strategy_id=signal.strategy_id,
+                target_signal_id=signal.target_signal_id,
+                owner_strategy_id=order.strategy_id,
+                cloid=cloid,
+            )
             return
 
         if not order.request_cancel(signal_id=signal.signal_id, ts_ns=self._clock.timestamp_ns()):

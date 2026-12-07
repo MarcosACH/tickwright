@@ -111,6 +111,10 @@ class NamedEvent(StrEnum):
     # Strategy containment (``StrategyHost``).
     STRATEGY_ERROR = "strategy.error"
     STRATEGY_SNAPSHOT_INCOMPATIBLE = "strategy.snapshot_incompatible"
+    # A strategy sent a cancel for another strategy's order. The
+    # ``ExecutionManager`` ignores it, and this line is the only sign of the
+    # strategy's bug (#740).
+    STRATEGY_FOREIGN_CANCEL = "strategy.foreign_cancel"
 
     # Reconciliation verdicts (``Reconciler``).
     INFLIGHT_RECONCILED = "inflight.reconciled"
@@ -363,6 +367,9 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.GUARD_KILL_SWITCH_RESTORED: frozenset({"reason", "tripped_at"}),
     NamedEvent.STRATEGY_ERROR: frozenset({"strategy_id", "event_id", "error"}),
     NamedEvent.STRATEGY_SNAPSHOT_INCOMPATIBLE: frozenset({"strategy_id", "error"}),
+    NamedEvent.STRATEGY_FOREIGN_CANCEL: frozenset(
+        {"strategy_id", "target_signal_id", "owner_strategy_id", "cloid"}
+    ),
     NamedEvent.INFLIGHT_RECONCILED: frozenset({"resolution"}),
     NamedEvent.RECONCILE_RECENCY_SKIPPED: frozenset(),
     NamedEvent.GHOST_RECONCILED: frozenset({"resolution"}),
@@ -433,11 +440,15 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
 #
 # ``venue.reconnected`` stays ``info``. The socket came back by itself, so the
 # operator has nothing to do (#737).
+#
+# ``strategy.foreign_cancel`` is a warning. Nothing moved, but the strategy has
+# a bug its author must fix (#740).
 WARNINGS: frozenset[NamedEvent] = frozenset(
     {
         NamedEvent.FEED_MARK_STALE,
         NamedEvent.GUARD_KILL_SWITCH_RESTORED,
         NamedEvent.RECONCILE_EXTERNAL_ORDER,
+        NamedEvent.STRATEGY_FOREIGN_CANCEL,
         NamedEvent.VENUE_RECONNECT_FAILED,
         NamedEvent.VENUE_SOCKET_DROPPED,
     }

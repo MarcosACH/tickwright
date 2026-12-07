@@ -696,6 +696,7 @@ ALARM_EVENTS = (
     "engine.stop_hook_failed",
     "strategy.error",
     "strategy.snapshot_incompatible",
+    "strategy.foreign_cancel",
     "order.rejected",
     "order.denied",
     "order.failed",
