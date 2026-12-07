@@ -182,6 +182,12 @@ class WsSession:
                 return None
             connection = await self._try_reconnect(dropped_ns)
             if connection is not None:
+                if self._stopping:
+                    # A stop during the connect closed only the dead socket it
+                    # knew. Nothing else would close this one, and a shutdown
+                    # is not the end of an outage, so it logs nothing.
+                    await connection.close()
+                    return None
                 # A drop that heals on its first try already logged
                 # ``venue.socket_dropped``, so only a longer outage logs its end.
                 if had_a_failed_try:

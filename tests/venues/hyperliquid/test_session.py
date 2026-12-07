@@ -975,3 +975,48 @@ def test_a_stop_during_the_backoff_after_a_drop_opens_no_new_socket() -> None:
     asyncio.run(main())
 
     assert len(connector.asked) == 1  # only the boot's socket
+
+
+def test_a_reconnect_that_lands_after_a_stop_is_closed_and_logs_no_reconnected() -> None:
+    """A stop can land while a connect is still open. ``stop()`` closes only
+    the dead socket it knows. The new socket must be closed here, or nothing
+    closes it. A shutdown is not the end of an outage, so it logs nothing
+    (#737)."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+    late = FakeWsConnection([])
+    outcomes: list[FakeWsConnection | Exception] = [first, ConnectionRefusedError("down")]
+
+    async def connect(url: str) -> WsConnection:
+        if outcomes:
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        await session.stop()
+        return late
+
+    async def subscribe(connection: WsConnection) -> None:
+        pass
+
+    async def consume(connection: WsConnection) -> None:
+        async for _ in connection:
+            pass
+
+    session = WsSession(
+        config=CONFIG,
+        name="test",
+        clock=RecordingClock(),
+        connect=connect,
+        subscribe=subscribe,
+        consume=consume,
+    )
+
+    async def main() -> None:
+        await session.start()
+        await asyncio.wait_for(session.run(), timeout=2)
+
+    with structlog.testing.capture_logs() as logs:
+        asyncio.run(main())
+
+    assert late.closed
+    assert _reconnects(logs) == []
