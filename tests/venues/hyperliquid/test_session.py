@@ -753,3 +753,25 @@ def test_each_refused_reconnect_says_how_long_the_socket_has_been_down() -> None
         )
 
     assert [f["down_seconds"] for f in _reconnect_failures(logs)] == [1, 3]
+
+
+def test_a_later_outage_counts_its_down_time_from_its_own_drop() -> None:
+    """Counting from an older drop would make a fresh outage look long, and
+    an operator would chase the wrong one (#726).
+
+    The first socket drops at 0 s. A refusal comes at 1 s, and the second
+    socket lands at 3 s and drops at once. The next refusal comes 1 s after
+    that second drop, so it says 1 s, not 4 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                ConnectionRefusedError("down"),
+                FakeWsConnection(["frame-2"], drop_when_drained=True),
+                ConnectionRefusedError("down again"),
+                FakeWsConnection(["frame-3"]),
+            ],
+            until_frames=3,
+        )
+
+    assert [f["down_seconds"] for f in _reconnect_failures(logs)] == [1, 1]
