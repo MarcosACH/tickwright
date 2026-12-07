@@ -56,6 +56,7 @@ from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import (
     AccountModeVerdict,
     AggressorSide,
+    CancelSignal,
     Exchange,
     ExecutionReport,
     ExternalOrderRef,
@@ -516,6 +517,26 @@ def _drive_snapshot_incompatible() -> None:
     host = StrategyHost(bus=InMemoryBus(), clock=ManualClock(), store=store)
     host.register(_Strategy(), symbols={"BTC"})
     host.start()  # restore() raises → strategy.snapshot_incompatible
+
+
+def _drive_foreign_cancel() -> None:
+    bus = InMemoryBus()
+    _manager(bus, ManualClock(start_ns=1_000), _SilentExchange())
+
+    async def go() -> None:
+        await bus.publish(_market_signal())  # trivial's order rests SUBMITTED
+        await bus.publish(
+            CancelSignal(
+                ts_event=2_000,
+                ts_init=2_000,
+                strategy_id="other",
+                symbol="BTC",
+                seq=1,
+                target_signal_id="trivial:BTC:1",
+            )
+        )
+
+    asyncio.run(go())
 
 
 def _drive_inflight_reconciled() -> None:
@@ -1442,6 +1463,7 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.GUARD_KILL_SWITCH_RESTORED: _drive_kill_switch_restored,
     NamedEvent.STRATEGY_ERROR: _drive_strategy_error,
     NamedEvent.STRATEGY_SNAPSHOT_INCOMPATIBLE: _drive_snapshot_incompatible,
+    NamedEvent.STRATEGY_FOREIGN_CANCEL: _drive_foreign_cancel,
     NamedEvent.INFLIGHT_RECONCILED: _drive_inflight_reconciled,
     NamedEvent.RECONCILE_RECENCY_SKIPPED: _drive_recency_skipped,
     NamedEvent.GHOST_RECONCILED: _drive_ghost_reconciled,

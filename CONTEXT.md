@@ -225,7 +225,9 @@ An [[Event]] a [[Strategy]] emits expressing an order intent. Typed variants: **
 [[signal_id]] plus a `target_signal_id` naming the order to cancel — the strategy references the
 `signal_id` it emitted, and the engine re-derives the [[Client order id|cloid]]). A
 **`CancelAllSignal`** has its own seq'd [[signal_id]] and a symbol, and no target. It cancels the
-strategy's earlier orders on that symbol (ADR-0055). Each carries a
+strategy's earlier orders on that symbol (ADR-0055). A strategy can cancel only its own orders. A
+`CancelSignal` whose target another strategy placed changes nothing, and the engine reports it as a
+strategy bug (#740). Each carries a
 deterministic [[signal_id]] so replays converge; the [[ExecutionManager]] consumes signals and
 turns each into an order saga. See ADR-0026.
 _Avoid_: order request, command (the bus has no command pattern — a signal is just an event).

@@ -97,6 +97,10 @@ socket is subscribed after at least one failed try. `down_seconds` runs from the
 subscribe, so the operator can read how long the outage lasted. A reconnect that works on its
 first try logs nothing new. Testnet drops every socket after about 11 minutes (#686), and that
 drop already logs `venue.socket_dropped`.**)**
+**(Extended by [#740](https://github.com/MarcosACH/tickwright/issues/740):**
+`strategy.foreign_cancel` is the sixth event in `WARNINGS`. A strategy sent a cancel for another
+strategy's order. The `ExecutionManager` ignores it, so nothing moves. But the strategy has a bug,
+and this line is the only sign of it. It logs for a finished order too.**)**
 
 ## Coverage requirement
 
