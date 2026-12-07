@@ -420,6 +420,25 @@ def test_an_order_consumed_the_higher_of_its_place_and_cancel_seqs(
     assert order.consumed_seq == consumed
 
 
+@pytest.mark.parametrize(
+    ("signal_id", "cancel_signal_id"),
+    [
+        ("sig-1", None),
+        ("trivial:BTC:one", None),
+        ("trivial:BTC:1", "cxl-1"),
+    ],
+)
+def test_an_order_with_a_malformed_id_is_refused_where_it_is_built(
+    signal_id: str, cancel_signal_id: str | None
+) -> None:
+    """Every order write reads the seq from these ids (#734). A malformed one
+    is an engine bug, so it fails here and faults the engine (ADR-0014). As a
+    bare ``ValueError`` from the store, a strategy's containment net would log
+    it as a strategy bug and run on (ADR-0024)."""
+    with pytest.raises(InvariantViolation, match="malformed signal_id"):
+        replace(_order(), signal_id=signal_id, cancel_signal_id=cancel_signal_id)
+
+
 def test_a_fill_after_cancel_requested_still_transitions_to_filled() -> None:
     order = _order()
     order.apply(_submitted())

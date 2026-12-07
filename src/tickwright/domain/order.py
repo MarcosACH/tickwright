@@ -156,6 +156,12 @@ class Order:
     reduce_only: bool = False
     _applied_event_ids: set[str] = field(default_factory=set, init=False, repr=False)
 
+    def __post_init__(self) -> None:
+        # Every order write reads the seq from these ids (#734). So a malformed
+        # one fails here, where the saga is built or restored, and never
+        # halfway through a store write.
+        consumed_seq(self.signal_id, self.cancel_signal_id)
+
     @property
     def applied_event_ids(self) -> frozenset[str]:
         """The reflected ``event_id``s — the dedup set a ``Store`` round-trips.
