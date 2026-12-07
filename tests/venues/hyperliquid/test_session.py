@@ -804,9 +804,12 @@ def test_a_drop_during_the_reconnect_subscribe_says_how_long_the_socket_has_been
     assert failures[0]["log_level"] == "warning"
 
 
-def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff() -> None:
+def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_warning() -> None:
     """A stop is final, so the run returns at once. It does not wait a backoff
-    first, as it does not after a stop during the subscribe (#674)."""
+    first, as it does not after a stop during the subscribe (#674).
+
+    A shutdown is not an outage. A warning here would send an operator after a
+    socket that was meant to close (#726)."""
     first = FakeWsConnection(["frame-1"], drop_when_drained=True)
     clock = RecordingClock()
     boot_done = False
@@ -839,7 +842,9 @@ def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff() -> N
         await session.start()
         await asyncio.wait_for(session.run(), timeout=2)
 
-    asyncio.run(main())
+    with structlog.testing.capture_logs() as logs:
+        asyncio.run(main())
 
     # Only the backoff after the first socket's hangup.
     assert clock.sleeps == [1.0]
+    assert _reconnect_failures(logs) == []

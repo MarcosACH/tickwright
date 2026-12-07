@@ -183,12 +183,14 @@ class WsSession:
         fails in two ways: the connect is refused, or the venue closes the new
         socket before the subscribe goes out (#674). To an operator both are
         the same outage, so both log ``venue.reconnect_failed`` with the time
-        since ``dropped_ns`` (#726). A stop also closes the socket during the
-        subscribe. That is not a failure, so it logs nothing.
+        since ``dropped_ns`` (#726). A try that fails after a stop is a
+        shutdown, not an outage, so it logs nothing.
         """
         try:
             connection = await self._connect(self._config.ws_url)
         except OSError as exc:
+            if self._stopping:
+                return None
             self._log_reconnect_failed(exc, dropped_ns)
             return None
         try:
