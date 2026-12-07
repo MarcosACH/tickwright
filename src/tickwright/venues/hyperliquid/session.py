@@ -180,6 +180,7 @@ class WsSession:
             if self._stopping:
                 return
             dropped_ns = self._clock.timestamp_ns()
+            outage_had_a_failure = False
             self._log_drop(connection)
             await backoff.sleep_on(self._clock)
 

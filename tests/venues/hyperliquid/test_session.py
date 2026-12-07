@@ -870,6 +870,30 @@ def test_a_socket_closed_before_the_subscribe_counts_as_a_failed_try() -> None:
     assert [r["down_seconds"] for r in _reconnects(logs)] == [3]
 
 
+def test_each_outage_logs_its_own_reconnected_from_its_own_drop() -> None:
+    """A failed try belongs to one outage. If it carried over, a later drop
+    that heals at once would log as an outage, and down times would mix
+    (#737).
+
+    Outage 1: drop at 0 s, refusal at 1 s, subscribed at 3 s. Then a drop at
+    3 s that heals on its first try at 4 s, so no record. Outage 3: drop at
+    4 s, refusal at 5 s, subscribed at 7 s. Each logged outage lasted 3 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                ConnectionRefusedError("down"),
+                FakeWsConnection(["frame-2"], drop_when_drained=True),
+                FakeWsConnection(["frame-3"], drop_when_drained=True),
+                ConnectionRefusedError("down again"),
+                FakeWsConnection(["frame-4"]),
+            ],
+            until_frames=4,
+        )
+
+    assert [r["down_seconds"] for r in _reconnects(logs)] == [3, 3]
+
+
 def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_warning() -> None:
     """A stop is final, so the run returns at once. It does not wait a backoff
     first, as it does not after a stop during the subscribe (#674).
