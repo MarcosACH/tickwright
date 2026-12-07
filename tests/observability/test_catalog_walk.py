@@ -1205,10 +1205,10 @@ def _drive_venue_socket_dropped() -> None:
     asyncio.run(go())
 
 
-def _drive_venue_reconnect_failed() -> None:
+def _drive_venue_outage() -> None:
     """The venue hangs up the feed's socket and refuses the first reconnect.
-    The refusal is named (``venue.reconnect_failed``, #726), and the next try
-    lands."""
+    The refusal is named (``venue.reconnect_failed``, #726). The next try
+    lands, and that is named too (``venue.reconnected``, #737)."""
 
     async def go() -> None:
         dropped = FakeWsConnection([], drop_when_drained=True)
@@ -1420,7 +1420,8 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.FEED_MARK_STALE: _drive_mark_outage,
     NamedEvent.FEED_MARK_RESUMED: _drive_mark_outage,
     NamedEvent.VENUE_SOCKET_DROPPED: _drive_venue_socket_dropped,
-    NamedEvent.VENUE_RECONNECT_FAILED: _drive_venue_reconnect_failed,
+    NamedEvent.VENUE_RECONNECT_FAILED: _drive_venue_outage,
+    NamedEvent.VENUE_RECONNECTED: _drive_venue_outage,
     NamedEvent.ENGINE_BARRIER_CLEARED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FEED_STARTED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FAULTED: _drive_engine_faulted,

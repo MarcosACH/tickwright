@@ -804,6 +804,96 @@ def test_a_drop_during_the_reconnect_subscribe_says_how_long_the_socket_has_been
     assert failures[0]["log_level"] == "warning"
 
 
+def _reconnects(logs: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return [log for log in logs if log["event"] == "venue.reconnected"]
+
+
+def test_a_good_reconnect_after_a_refusal_says_how_long_the_socket_was_down() -> None:
+    """The last ``venue.reconnect_failed`` gives only a lower bound on an
+    outage. The operator needs the end too, to know how long it lasted (#737).
+
+    The socket drops at 0 s. A refusal comes at 1 s. The backoff sleeps 2 s,
+    so the new socket is subscribed at 3 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                ConnectionRefusedError("down"),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert _reconnects(logs) == [
+        {
+            "event": "venue.reconnected",
+            "subscription": "test",
+            "down_seconds": 3,
+            "log_level": "info",
+        }
+    ]
+
+
+def test_a_reconnect_that_lands_on_its_first_try_logs_no_reconnected() -> None:
+    """Testnet expires every socket after about 11 minutes (#686). That drop
+    already logs ``venue.socket_dropped``, so a second record for it is noise
+    (#737)."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert _reconnects(logs) == []
+
+
+def test_a_socket_closed_before_the_subscribe_counts_as_a_failed_try() -> None:
+    """The venue can accept a new socket and close it before the subscribe
+    goes out (#674). Nothing was subscribed, so the outage went on. The next
+    good reconnect has to say how long it lasted (#737).
+
+    The socket drops at 0 s. The closed socket lands at 1 s. The backoff
+    sleeps 2 s, so the new socket is subscribed at 3 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                _hung_up_before_subscribe(),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert [r["down_seconds"] for r in _reconnects(logs)] == [3]
+
+
+def test_each_outage_logs_its_own_reconnected_from_its_own_drop() -> None:
+    """A failed try belongs to one outage. If it carried over, a later drop
+    that heals at once would log as an outage, and down times would mix
+    (#737).
+
+    Outage 1: drop at 0 s, refusal at 1 s, subscribed at 3 s. Then a drop at
+    3 s that heals on its first try at 4 s, so no record. Outage 3: drop at
+    4 s, refusal at 5 s, subscribed at 7 s. Each logged outage lasted 3 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                ConnectionRefusedError("down"),
+                FakeWsConnection(["frame-2"], drop_when_drained=True),
+                FakeWsConnection(["frame-3"], drop_when_drained=True),
+                ConnectionRefusedError("down again"),
+                FakeWsConnection(["frame-4"]),
+            ],
+            until_frames=4,
+        )
+
+    assert [r["down_seconds"] for r in _reconnects(logs)] == [3, 3]
+
+
 def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_warning() -> None:
     """A stop is final, so the run returns at once. It does not wait a backoff
     first, as it does not after a stop during the subscribe (#674).
@@ -848,3 +938,85 @@ def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_war
     # Only the backoff after the first socket's hangup.
     assert clock.sleeps == [1.0]
     assert _reconnect_failures(logs) == []
+
+
+def test_a_stop_during_the_backoff_after_a_drop_opens_no_new_socket() -> None:
+    """A stop can land while the session waits to reconnect. ``stop()`` closes
+    only the socket it knows, which is the dead one. A socket opened after the
+    stop would have no one to close it, and the run would never return."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+    connector = FakeConnector([first])
+
+    class StopOnSleep(RecordingClock):
+        async def sleep(self, seconds: float) -> None:
+            await session.stop()
+            await super().sleep(seconds)
+
+    async def subscribe(connection: WsConnection) -> None:
+        pass
+
+    async def consume(connection: WsConnection) -> None:
+        async for _ in connection:
+            pass
+
+    session = WsSession(
+        config=CONFIG,
+        name="test",
+        clock=StopOnSleep(),
+        connect=connector,
+        subscribe=subscribe,
+        consume=consume,
+    )
+
+    async def main() -> None:
+        await session.start()
+        await asyncio.wait_for(session.run(), timeout=2)
+
+    asyncio.run(main())
+
+    assert len(connector.asked) == 1  # only the boot's socket
+
+
+def test_a_reconnect_that_lands_after_a_stop_is_closed_and_logs_no_reconnected() -> None:
+    """A stop can land while a connect is still open. ``stop()`` closes only
+    the dead socket it knows. The new socket must be closed here, or nothing
+    closes it. A shutdown is not the end of an outage, so it logs nothing
+    (#737)."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+    late = FakeWsConnection([])
+    outcomes: list[FakeWsConnection | Exception] = [first, ConnectionRefusedError("down")]
+
+    async def connect(url: str) -> WsConnection:
+        if outcomes:
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        await session.stop()
+        return late
+
+    async def subscribe(connection: WsConnection) -> None:
+        pass
+
+    async def consume(connection: WsConnection) -> None:
+        async for _ in connection:
+            pass
+
+    session = WsSession(
+        config=CONFIG,
+        name="test",
+        clock=RecordingClock(),
+        connect=connect,
+        subscribe=subscribe,
+        consume=consume,
+    )
+
+    async def main() -> None:
+        await session.start()
+        await asyncio.wait_for(session.run(), timeout=2)
+
+    with structlog.testing.capture_logs() as logs:
+        asyncio.run(main())
+
+    assert late.closed
+    assert _reconnects(logs) == []
