@@ -68,6 +68,10 @@ class NamedEvent(StrEnum):
     # A venue socket ended without a stop, and the session will reconnect
     # (``WsSession``, #672). ``subscription`` says which socket it was.
     VENUE_SOCKET_DROPPED = "venue.socket_dropped"
+    # The session could not open and subscribe a new socket after a drop, and
+    # will try again after its backoff (``WsSession``, #726). One record per
+    # failed try.
+    VENUE_RECONNECT_FAILED = "venue.reconnect_failed"
 
     # Engine lifecycle (``Engine`` runner, ADR-0024).
     ENGINE_BARRIER_CLEARED = "engine.barrier_cleared"
@@ -333,6 +337,7 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.VENUE_SOCKET_DROPPED: frozenset(
         {"subscription", "closed_by", "close_code", "close_reason"}
     ),
+    NamedEvent.VENUE_RECONNECT_FAILED: frozenset({"subscription", "error", "down_seconds"}),
     NamedEvent.ENGINE_BARRIER_CLEARED: frozenset(),
     NamedEvent.ENGINE_FEED_STARTED: frozenset(),
     NamedEvent.ENGINE_FAULTED: frozenset({"error"}),
@@ -415,12 +420,17 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
 # can only see that pattern if each drop is visible (#672, ADR-0020).
 #
 # ``feed.mark_stale`` is a warning because the log is the only place a quiet
-# feed shows. A socket that cannot reconnect logs nothing of its own (#717).
+# feed shows (#717).
+#
+# ``venue.reconnect_failed`` is a warning for the same reason. The funding
+# socket is quiet between hourly payments, so it has no stale mark to show an
+# outage. Only this record says it cannot come back (#726).
 WARNINGS: frozenset[NamedEvent] = frozenset(
     {
         NamedEvent.FEED_MARK_STALE,
         NamedEvent.GUARD_KILL_SWITCH_RESTORED,
         NamedEvent.RECONCILE_EXTERNAL_ORDER,
+        NamedEvent.VENUE_RECONNECT_FAILED,
         NamedEvent.VENUE_SOCKET_DROPPED,
     }
 )

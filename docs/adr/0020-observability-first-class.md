@@ -83,6 +83,13 @@ open.**)**
 `feed.mark_stale` is the fourth event in `WARNINGS`. The engine keeps running on old marks, but an
 operator must find out why the feed went quiet. Its pair `feed.mark_resumed` is `info`, because
 the feed came back by itself (ADR-0039).**)**
+**(Extended by [#726](https://github.com/MarcosACH/tickwright/issues/726):**
+`venue.reconnect_failed` is the fifth event in `WARNINGS`. It logs once per failed reconnect, with
+`down_seconds` since the drop. A reconnect fails when the connect is refused, or when the venue
+closes the new socket before the subscribe goes out (#674). A try that fails after a stop logs
+nothing, because a shutdown is not an outage. The funding socket is quiet between hourly payments,
+so it has no stale mark to show an outage. This record is the only sign that it cannot come
+back.**)**
 
 ## Coverage requirement
 

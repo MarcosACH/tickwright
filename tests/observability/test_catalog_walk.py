@@ -1205,6 +1205,29 @@ def _drive_venue_socket_dropped() -> None:
     asyncio.run(go())
 
 
+def _drive_venue_reconnect_failed() -> None:
+    """The venue hangs up the feed's socket and refuses the first reconnect.
+    The refusal is named (``venue.reconnect_failed``, #726), and the next try
+    lands."""
+
+    async def go() -> None:
+        dropped = FakeWsConnection([], drop_when_drained=True)
+        spare = FakeWsConnection([])
+        feed = HyperliquidFeed(
+            config=HyperliquidConfig(symbols=["BTC"]),
+            bus=InMemoryBus(),
+            clock=ManualClock(),
+            connect=FakeConnector([dropped, ConnectionRefusedError("down"), spare]),
+        )
+        await feed.start()
+        run = asyncio.create_task(feed.run())
+        await spare.drained.wait()  # the second reconnect landed
+        await feed.stop()
+        await run
+
+    asyncio.run(go())
+
+
 def _drive_mark_outage() -> None:
     """A replay with two minutes between two marks, then one more row. The
     engine names the outage (``feed.mark_stale``) and its end
@@ -1397,6 +1420,7 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.FEED_MARK_STALE: _drive_mark_outage,
     NamedEvent.FEED_MARK_RESUMED: _drive_mark_outage,
     NamedEvent.VENUE_SOCKET_DROPPED: _drive_venue_socket_dropped,
+    NamedEvent.VENUE_RECONNECT_FAILED: _drive_venue_reconnect_failed,
     NamedEvent.ENGINE_BARRIER_CLEARED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FEED_STARTED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FAULTED: _drive_engine_faulted,
