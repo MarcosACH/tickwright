@@ -70,7 +70,10 @@ whatever path wrote it. That keeps the safety net the scan gave, at write time i
 A store written before v0.5.0 can hold orders above its records (#442). The SQL stores backfill
 those once, on first use, and mark it done in `store_upgrades` (ADR-0043 §8). The `Store` contract
 does not change: the high-water is still the higher of the record and every order's seqs. A new
-backend may meet it the same way.**)**
+backend may meet it the same way. `Order.consumed_seq` holds the rule for which seqs an order
+consumed. The store write and the backfill both use it. A malformed id now fails where the `Order`
+is built, with `InvariantViolation`. Before, it failed inside the store write as a bare `ValueError`,
+which a strategy's containment net would log as a strategy bug (ADR-0014, ADR-0024).**)**
 
 ## Cadence
 
