@@ -223,15 +223,20 @@ class WsSession:
             NamedEvent.VENUE_RECONNECT_FAILED,
             subscription=self._name,
             error=repr(error),
-            down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
+            down_seconds=self._down_seconds(dropped_ns),
         )
 
     def _log_reconnected(self, dropped_ns: int) -> None:
         named_event(
             NamedEvent.VENUE_RECONNECTED,
             subscription=self._name,
-            down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
+            down_seconds=self._down_seconds(dropped_ns),
         )
+
+    def _down_seconds(self, dropped_ns: int) -> int:
+        # One measure for both events, so a failure and the recovery after
+        # it always agree on how long the outage was.
+        return (self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND
 
     def _log_drop(self, connection: WsConnection) -> None:
         """Name the drop, with who closed the socket and why (#686).
