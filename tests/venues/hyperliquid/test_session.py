@@ -502,8 +502,10 @@ def test_a_stop_during_a_reconnect_subscribe_ends_the_run_without_a_drop() -> No
         asyncio.run(main())
 
     assert second.closed
-    # Only the first socket's hangup. The stop adds no drop and no backoff.
+    # Only the first socket's hangup. The stop adds no drop, no failed
+    # reconnect and no backoff.
     assert [log["event"] for log in logs].count("venue.socket_dropped") == 1
+    assert _reconnect_failures(logs) == []
     assert clock.sleeps == [1.0]
 
 
@@ -775,3 +777,28 @@ def test_a_later_outage_counts_its_down_time_from_its_own_drop() -> None:
         )
 
     assert [f["down_seconds"] for f in _reconnect_failures(logs)] == [1, 1]
+
+
+def test_a_drop_during_the_reconnect_subscribe_says_how_long_the_socket_has_been_down() -> None:
+    """The venue can accept each new socket and close it before the subscribe
+    goes out (#674). That reconnect failed too, so the operator needs the same
+    down time as for a refused connect (#726).
+
+    The socket drops at 0 s. The backoff then sleeps 1 s, 2 s and 4 s. So the
+    two closed sockets land at 1 s and 3 s after the drop, and the third lands.
+    The count does not restart at a closed socket, because none was subscribed."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                _hung_up_before_subscribe(),
+                _hung_up_before_subscribe(),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    failures = _reconnect_failures(logs)
+    assert [f["down_seconds"] for f in failures] == [1, 3]
+    assert failures[0]["error"] == "ConnectionError('hyperliquid websocket closed')"
+    assert failures[0]["log_level"] == "warning"

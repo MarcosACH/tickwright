@@ -21,9 +21,11 @@ market data for ``MARKET_DATA_SILENCE_SECONDS`` (#729). The session treats that
 close like any other drop: it logs it, backs off, and reconnects. The funding
 socket has no such limit, because it is quiet between hourly payments (#672).
 
-Each refused reconnect logs ``venue.reconnect_failed`` with how long the socket
-has been down. The funding socket has no stale mark to show an outage, so this
-record is the only sign that it cannot come back (#726).
+Each failed reconnect logs ``venue.reconnect_failed`` with how long the socket
+has been down. A reconnect fails when the connect is refused, or when the venue
+closes the new socket before the subscribe goes out (#674). The funding socket
+has no stale mark to show an outage, so this record is the only sign that it
+cannot come back (#726).
 
 **Only a dead socket is answered here.** That is a failed connect, or a
 ``ConnectionError`` from a reconnect's ``subscribe`` (#674). Anything else raised by
@@ -170,13 +172,19 @@ class WsSession:
                     continue
                 try:
                     await self._subscribe_or_close(connection)
-                except ConnectionError:
+                except ConnectionError as exc:
                     # The venue closed the socket before the subscribe went out
                     # (#674). That is a hangup, so it is paced like one. The
                     # pacing is not reset, because no socket was subscribed.
                     if self._stopping:
                         return
                     self._log_drop(connection)
+                    named_event(
+                        NamedEvent.VENUE_RECONNECT_FAILED,
+                        subscription=self._name,
+                        error=repr(exc),
+                        down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
+                    )
                     await backoff.sleep_on(self._clock)
                     continue
             backoff.reset()
