@@ -143,7 +143,7 @@ class WsSession:
             initial=self._config.reconnect_initial_backoff_seconds,
             maximum=self._config.reconnect_max_backoff_seconds,
         )
-        # When the last subscribed socket dropped, so a refused reconnect can
+        # When the last subscribed socket dropped, so a failed reconnect can
         # say how long the subscription has been down (#726). The value set
         # here is never read. The first socket is the boot's, so every connect
         # in this loop comes after a drop.
@@ -156,37 +156,14 @@ class WsSession:
             connection = self._opened
             self._opened = None
             if connection is None:
-                try:
-                    connection = await self._connect(self._config.ws_url)
-                except OSError as exc:
-                    # Connect refused/unreachable: pace the retry on the injected
-                    # clock, doubling up to the cap (virtual under ManualClock), so
-                    # an outage can never turn into a reconnect storm.
-                    named_event(
-                        NamedEvent.VENUE_RECONNECT_FAILED,
-                        subscription=self._name,
-                        error=repr(exc),
-                        down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
-                    )
+                connection = await self._reconnect(dropped_ns)
+                if connection is None:
                     if self._stopping:
                         return
-                    await backoff.sleep_on(self._clock)
-                    continue
-                try:
-                    await self._subscribe_or_close(connection)
-                except ConnectionError as exc:
-                    # The venue closed the socket before the subscribe went out
-                    # (#674). That is a hangup, so it is paced like one. The
-                    # pacing is not reset, because no socket was subscribed.
-                    if self._stopping:
-                        return
-                    self._log_drop(connection)
-                    named_event(
-                        NamedEvent.VENUE_RECONNECT_FAILED,
-                        subscription=self._name,
-                        error=repr(exc),
-                        down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
-                    )
+                    # Pace the retry on the injected clock, doubling up to the
+                    # cap (virtual under ManualClock), so an outage can never
+                    # turn into a reconnect storm. The pacing is not reset,
+                    # because no socket was subscribed.
                     await backoff.sleep_on(self._clock)
                     continue
             backoff.reset()
@@ -198,6 +175,41 @@ class WsSession:
             dropped_ns = self._clock.timestamp_ns()
             self._log_drop(connection)
             await backoff.sleep_on(self._clock)
+
+    async def _reconnect(self, dropped_ns: int) -> WsConnection | None:
+        """Open and subscribe a new socket after a drop, or log why not.
+
+        Returns ``None`` when the try failed, and the caller backs off. A try
+        fails in two ways: the connect is refused, or the venue closes the new
+        socket before the subscribe goes out (#674). To an operator both are
+        the same outage, so both log ``venue.reconnect_failed`` with the time
+        since ``dropped_ns`` (#726). A stop also closes the socket during the
+        subscribe. That is not a failure, so it logs nothing.
+        """
+        try:
+            connection = await self._connect(self._config.ws_url)
+        except OSError as exc:
+            self._log_reconnect_failed(exc, dropped_ns)
+            return None
+        try:
+            await self._subscribe_or_close(connection)
+        except ConnectionError as exc:
+            if self._stopping:
+                return None
+            # A socket the venue closed is a drop too, so it keeps its own
+            # record of who closed it and why (#686).
+            self._log_drop(connection)
+            self._log_reconnect_failed(exc, dropped_ns)
+            return None
+        return connection
+
+    def _log_reconnect_failed(self, error: OSError, dropped_ns: int) -> None:
+        named_event(
+            NamedEvent.VENUE_RECONNECT_FAILED,
+            subscription=self._name,
+            error=repr(error),
+            down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
+        )
 
     def _log_drop(self, connection: WsConnection) -> None:
         """Name the drop, with who closed the socket and why (#686).
