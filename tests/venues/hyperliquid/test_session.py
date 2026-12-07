@@ -804,6 +804,36 @@ def test_a_drop_during_the_reconnect_subscribe_says_how_long_the_socket_has_been
     assert failures[0]["log_level"] == "warning"
 
 
+def _reconnects(logs: Iterable[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return [log for log in logs if log["event"] == "venue.reconnected"]
+
+
+def test_a_good_reconnect_after_a_refusal_says_how_long_the_socket_was_down() -> None:
+    """The last ``venue.reconnect_failed`` gives only a lower bound on an
+    outage. The operator needs the end too, to know how long it lasted (#737).
+
+    The socket drops at 0 s. A refusal comes at 1 s. The backoff sleeps 2 s,
+    so the new socket is subscribed at 3 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                ConnectionRefusedError("down"),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert _reconnects(logs) == [
+        {
+            "event": "venue.reconnected",
+            "subscription": "test",
+            "down_seconds": 3,
+            "log_level": "info",
+        }
+    ]
+
+
 def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_warning() -> None:
     """A stop is final, so the run returns at once. It does not wait a backoff
     first, as it does not after a stop during the subscribe (#674).

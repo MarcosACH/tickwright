@@ -166,6 +166,7 @@ class WsSession:
                     # because no socket was subscribed.
                     await backoff.sleep_on(self._clock)
                     continue
+                self._log_reconnected(dropped_ns)
             backoff.reset()
             await self._hold(connection)
             # The consumer is done: a stop() is final; anything else was the
@@ -210,6 +211,13 @@ class WsSession:
             NamedEvent.VENUE_RECONNECT_FAILED,
             subscription=self._name,
             error=repr(error),
+            down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
+        )
+
+    def _log_reconnected(self, dropped_ns: int) -> None:
+        named_event(
+            NamedEvent.VENUE_RECONNECTED,
+            subscription=self._name,
             down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
         )
 

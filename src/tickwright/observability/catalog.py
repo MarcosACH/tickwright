@@ -72,6 +72,10 @@ class NamedEvent(StrEnum):
     # will try again after its backoff (``WsSession``, #726). One record per
     # failed try.
     VENUE_RECONNECT_FAILED = "venue.reconnect_failed"
+    # A new socket is subscribed after at least one failed try (#737).
+    # ``down_seconds`` runs from the drop to the subscribe. A reconnect that
+    # works on its first try logs nothing here, since every drop already logs.
+    VENUE_RECONNECTED = "venue.reconnected"
 
     # Engine lifecycle (``Engine`` runner, ADR-0024).
     ENGINE_BARRIER_CLEARED = "engine.barrier_cleared"
@@ -338,6 +342,7 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
         {"subscription", "closed_by", "close_code", "close_reason"}
     ),
     NamedEvent.VENUE_RECONNECT_FAILED: frozenset({"subscription", "error", "down_seconds"}),
+    NamedEvent.VENUE_RECONNECTED: frozenset({"subscription", "down_seconds"}),
     NamedEvent.ENGINE_BARRIER_CLEARED: frozenset(),
     NamedEvent.ENGINE_FEED_STARTED: frozenset(),
     NamedEvent.ENGINE_FAULTED: frozenset({"error"}),
@@ -425,6 +430,9 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
 # ``venue.reconnect_failed`` is a warning for the same reason. The funding
 # socket is quiet between hourly payments, so it has no stale mark to show an
 # outage. Only this record says it cannot come back (#726).
+#
+# ``venue.reconnected`` stays ``info``. The socket came back by itself, so the
+# operator has nothing to do (#737).
 WARNINGS: frozenset[NamedEvent] = frozenset(
     {
         NamedEvent.FEED_MARK_STALE,
