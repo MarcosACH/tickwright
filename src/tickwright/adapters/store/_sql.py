@@ -31,7 +31,7 @@ from tickwright.domain import (
     Order,
     OrderState,
     Position,
-    SignalId,
+    consumed_seq,
 )
 
 from ._durability import durable
@@ -56,16 +56,6 @@ from ._records import (
 # per store and not on every boot (#734, ADR-0043 §8).
 SEQ_BACKFILL = "seq_backfill"
 SEQ_BACKFILL_DONE = f"SELECT 1 FROM store_upgrades WHERE name = '{SEQ_BACKFILL}'"
-
-
-def _consumed_seq(signal_id: str, cancel_signal_id: str | None) -> int:
-    """The highest seq one order consumed: its place seq, or its cancel's if higher.
-
-    A cancel consumes a seq too, so a restart must not reuse it (ADR-0026)."""
-    seq = SignalId.parse(signal_id).seq
-    if cancel_signal_id is not None:
-        seq = max(seq, SignalId.parse(cancel_signal_id).seq)
-    return seq
 
 
 class _Rows(Protocol):
@@ -182,7 +172,7 @@ class SqlStore(ABC):
         rows = self._execute("SELECT strategy_id, signal_id, cancel_signal_id FROM orders")
         high_water: dict[str, int] = {}
         for strategy_id, signal_id, cancel_signal_id in rows.fetchall():
-            seq = _consumed_seq(signal_id, cancel_signal_id)
+            seq = consumed_seq(signal_id, cancel_signal_id)
             high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
         for strategy_id, seq in high_water.items():
             self._raise_seq(strategy_id, seq)
@@ -229,7 +219,7 @@ class SqlStore(ABC):
         self._execute(self._upserts.order, record_values(order, history=history))
         # The record must cover every stored order, whatever path wrote it. So
         # the high-water reads the records alone and never scans the orders (#734).
-        self._raise_seq(order.strategy_id, _consumed_seq(order.signal_id, order.cancel_signal_id))
+        self._raise_seq(order.strategy_id, order.consumed_seq)
 
     @_member
     def get_order(self, cloid: str) -> Order | None:

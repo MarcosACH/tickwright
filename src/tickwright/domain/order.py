@@ -72,6 +72,18 @@ TERMINAL_STATES: frozenset[OrderState] = frozenset(
 WORKING_STATES: frozenset[OrderState] = frozenset({OrderState.LIVE, OrderState.PARTIALLY_FILLED})
 
 
+def consumed_seq(signal_id: str, cancel_signal_id: str | None) -> int:
+    """The highest seq one order consumed: its place seq, or its cancel's if higher.
+
+    A cancel consumes a seq too, so a restart must not reuse it (ADR-0026). It
+    takes the two ids, not an ``Order``, so a store can read them from a row
+    without building the saga (#734)."""
+    seq = SignalId.parse(signal_id).seq
+    if cancel_signal_id is not None:
+        seq = max(seq, SignalId.parse(cancel_signal_id).seq)
+    return seq
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OpenOrderView:
     """A frozen copy of one open order, as ``Portfolio.open_orders()`` returns it (ADR-0041 §3).
@@ -164,6 +176,14 @@ class Order:
         """Whether the saga has reached a terminal state (no transition leaves it)."""
         return self.state in TERMINAL_STATES
 
+    @property
+    def consumed_seq(self) -> int:
+        """The highest seq this order consumed, place or cancel (ADR-0026).
+
+        The store raises the seq record to it on every write (#734), and a
+        cancel all reaches only an order below it (ADR-0055)."""
+        return consumed_seq(self.signal_id, self.cancel_signal_id)
+
     def request_cancel(self, *, signal_id: str, ts_ns: int) -> bool:
         """Record cancel intent as a durable marker, **not** an FSM state (ADR-0026).
 
@@ -201,10 +221,7 @@ class Order:
         """
         if self.is_terminal:
             return False
-        seq = SignalId.parse(signal_id).seq
-        if SignalId.parse(self.signal_id).seq >= seq:
-            return False
-        if self.cancel_signal_id is not None and SignalId.parse(self.cancel_signal_id).seq >= seq:
+        if SignalId.parse(signal_id).seq <= self.consumed_seq:
             return False
         self.cancel_requested = True
         if self.cancel_requested_ts is None:

@@ -403,6 +403,23 @@ def test_a_newer_cancel_all_takes_the_marker_and_keeps_the_first_time() -> None:
     assert order.cancel_requested_ts == 5
 
 
+@pytest.mark.parametrize(
+    ("signal_id", "cancel_signal_id", "consumed"),
+    [
+        ("trivial:BTC:4", None, 4),
+        ("trivial:BTC:4", "trivial:BTC:9", 9),
+        ("trivial:BTC:9", "trivial:BTC:4", 9),
+    ],
+)
+def test_an_order_consumed_the_higher_of_its_place_and_cancel_seqs(
+    signal_id: str, cancel_signal_id: str | None, consumed: int
+) -> None:
+    """A cancel consumes a seq too, so a restart must not reuse it (ADR-0026).
+    The store raises the seq record to this on every order write (#734)."""
+    order = replace(_order(), signal_id=signal_id, cancel_signal_id=cancel_signal_id)
+    assert order.consumed_seq == consumed
+
+
 def test_a_fill_after_cancel_requested_still_transitions_to_filled() -> None:
     order = _order()
     order.apply(_submitted())
