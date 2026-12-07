@@ -139,6 +139,11 @@ _SCHEMA: tuple[str, ...] = (
         seq         INTEGER NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS store_upgrades (
+        name TEXT PRIMARY KEY
+    )
+    """,
 )
 
 # This dialect's type for each column in ``_records.ADDED_ORDER_COLUMNS``. The

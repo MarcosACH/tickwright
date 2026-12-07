@@ -6,6 +6,7 @@ paper the way ``app/build.py`` does, through ``paper_store_reads``.
 """
 
 import asyncio
+import zlib
 from decimal import Decimal
 
 import pytest
@@ -70,7 +71,8 @@ def _resting(
     return Order.restore(
         cloid=cloid,
         strategy_id="trivial",
-        signal_id=f"trivial:BTC:{cloid}",
+        # The store reads the seq from the id, so it must be a number (#734).
+        signal_id=f"trivial:BTC:{zlib.crc32(cloid.encode())}",
         symbol="BTC",
         side=Side.BUY,
         quantity=Decimal("2"),

@@ -65,7 +65,7 @@ def _saga(cloid: str, state: OrderState) -> Order:
     order = Order(
         cloid=cloid,
         strategy_id="live",
-        signal_id=f"live:BTC:{cloid[-2:]}",
+        signal_id=f"live:BTC:{int(cloid[-2:], 16)}",
         symbol="BTC",
         side=Side.BUY,
         quantity=Decimal("0.5"),

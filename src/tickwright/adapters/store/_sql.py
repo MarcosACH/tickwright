@@ -52,6 +52,21 @@ from ._records import (
     upserts_for,
 )
 
+# A row in ``store_upgrades`` marks one data upgrade as done, so it runs once
+# per store and not on every boot (#734, ADR-0043 §8).
+SEQ_BACKFILL = "seq_backfill"
+SEQ_BACKFILL_DONE = f"SELECT 1 FROM store_upgrades WHERE name = '{SEQ_BACKFILL}'"
+
+
+def _consumed_seq(signal_id: str, cancel_signal_id: str | None) -> int:
+    """The highest seq one order consumed: its place seq, or its cancel's if higher.
+
+    A cancel consumes a seq too, so a restart must not reuse it (ADR-0026)."""
+    seq = SignalId.parse(signal_id).seq
+    if cancel_signal_id is not None:
+        seq = max(seq, SignalId.parse(cancel_signal_id).seq)
+    return seq
+
 
 class _Rows(Protocol):
     """What a driver hands back from one statement: the rows, when it has any."""
@@ -131,6 +146,11 @@ class SqlStore(ABC):
                 self._execute(f"ALTER TABLE orders ADD COLUMN {column} {declaration}")
             if missing:
                 self._backfill(missing)
+            if self._one(SEQ_BACKFILL_DONE) is None:
+                self._backfill_seq_records()
+                self._execute(
+                    f"INSERT INTO store_upgrades (name) VALUES ({self._p})", (SEQ_BACKFILL,)
+                )
         self._schema_ready = True
 
     def _backfill(self, columns: Sequence[str]) -> None:
@@ -152,6 +172,20 @@ class SqlStore(ABC):
                 self._executemany(
                     f"UPDATE orders SET {column} = {self._p} WHERE cloid = {self._p}", updates
                 )
+
+    def _backfill_seq_records(self) -> None:
+        """Raise each strategy's seq record to the seqs its stored orders consumed.
+
+        Runs once per store. Before v0.5.0 an order could consume a seq that no
+        record holds (#442). Since #734 every order write raises the record, so
+        after this the high-water reads the records alone."""
+        rows = self._execute("SELECT strategy_id, signal_id, cancel_signal_id FROM orders")
+        high_water: dict[str, int] = {}
+        for strategy_id, signal_id, cancel_signal_id in rows.fetchall():
+            seq = _consumed_seq(signal_id, cancel_signal_id)
+            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
+        for strategy_id, seq in high_water.items():
+            self._raise_seq(strategy_id, seq)
 
     @abstractmethod
     def _has_column(self, table: str, column: str) -> bool:
@@ -193,6 +227,9 @@ class SqlStore(ABC):
         row = self._one(f"SELECT history FROM orders WHERE cloid = {self._p}", (order.cloid,))
         history = next_history(row[0] if row else None, order.state, ts_ns)
         self._execute(self._upserts.order, record_values(order, history=history))
+        # The record must cover every stored order, whatever path wrote it. So
+        # the high-water reads the records alone and never scans the orders (#734).
+        self._raise_seq(order.strategy_id, _consumed_seq(order.signal_id, order.cancel_signal_id))
 
     @_member
     def get_order(self, cloid: str) -> Order | None:
@@ -265,30 +302,26 @@ class SqlStore(ABC):
         The ``WHERE`` makes a lower seq a no-op. Both backends read this one
         statement, so neither can let the record go down."""
         with self._transaction():
-            self._execute(
-                f"INSERT INTO seq_records (strategy_id, seq) VALUES ({self._p}, {self._p}) "
-                "ON CONFLICT (strategy_id) DO UPDATE SET seq = EXCLUDED.seq "
-                "WHERE EXCLUDED.seq > seq_records.seq",
-                (strategy_id, seq),
-            )
+            self._raise_seq(strategy_id, seq)
+
+    def _raise_seq(self, strategy_id: str, seq: int) -> None:
+        """``raise_seq``'s one statement, inside the caller's transaction."""
+        self._execute(
+            f"INSERT INTO seq_records (strategy_id, seq) VALUES ({self._p}, {self._p}) "
+            "ON CONFLICT (strategy_id) DO UPDATE SET seq = EXCLUDED.seq "
+            "WHERE EXCLUDED.seq > seq_records.seq",
+            (strategy_id, seq),
+        )
 
     @_member
     def seq_high_water(self) -> dict[str, int]:
-        """The highest seq each strategy consumed, from its seq record and its orders.
+        """The highest seq each strategy consumed: its seq record.
 
-        It starts from the seq records and raises them by each order's place and
-        cancel seqs. It reads three columns, so it builds no ``Order``."""
+        Every order write raises the record, and ``_ready`` backfills a store
+        older than that once. So one row per strategy answers, and the read
+        does not grow with the order history (#734)."""
         rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
-        high_water = {strategy_id: int(seq) for strategy_id, seq in rows}
-        rows = self._execute(
-            "SELECT strategy_id, signal_id, cancel_signal_id FROM orders"
-        ).fetchall()
-        for strategy_id, signal_id, cancel_signal_id in rows:
-            seq = SignalId.parse(signal_id).seq
-            if cancel_signal_id is not None:
-                seq = max(seq, SignalId.parse(cancel_signal_id).seq)
-            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
-        return high_water
+        return {strategy_id: int(seq) for strategy_id, seq in rows}
 
     @_member
     def checkpoint_ledger(
