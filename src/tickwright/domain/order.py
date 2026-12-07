@@ -78,10 +78,22 @@ def consumed_seq(signal_id: str, cancel_signal_id: str | None) -> int:
     A cancel consumes a seq too, so a restart must not reuse it (ADR-0026). It
     takes the two ids, not an ``Order``, so a store can read them from a row
     without building the saga (#734)."""
-    seq = SignalId.parse(signal_id).seq
+    seq = _seq_of(signal_id)
     if cancel_signal_id is not None:
-        seq = max(seq, SignalId.parse(cancel_signal_id).seq)
+        seq = max(seq, _seq_of(cancel_signal_id))
     return seq
+
+
+def _seq_of(signal_id: str) -> int:
+    """The seq in an order's ``signal_id``.
+
+    Only ``SignalId.render`` makes these ids, so a malformed one is an engine
+    bug. It must fault the engine (ADR-0014). A bare ``ValueError`` inside a
+    strategy's cascade would be logged as a strategy bug (ADR-0024)."""
+    try:
+        return SignalId.parse(signal_id).seq
+    except ValueError as exc:
+        raise InvariantViolation(f"malformed signal_id {signal_id!r}") from exc
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

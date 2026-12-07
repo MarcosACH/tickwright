@@ -923,6 +923,26 @@ def test_an_older_store_keeps_the_seqs_its_orders_consumed(store_backend: Backen
         assert again.seq_high_water() == {"trivial": 12, "other": 3, "records-only": 5}
 
 
+def test_an_older_store_with_a_malformed_id_raises_invariant_violation(
+    store_backend: Backend,
+) -> None:
+    """The one-time backfill reads each stored order's ids as raw text (#734).
+    No version wrote a malformed one, so meeting one is an engine bug. It must
+    cross the seam as ``InvariantViolation`` (ADR-0014), like any store failure.
+    The failed backfill must not be marked done, or the next boot skips it."""
+    with store_backend.open() as store:
+        store.checkpoint(_order(), ts_ns=1)
+    store_backend.run("UPDATE orders SET signal_id = 'sig-1'")
+    store_backend.run("DROP TABLE IF EXISTS store_upgrades")
+
+    with store_backend.open() as reopened, pytest.raises(InvariantViolation, match="sig-1"):
+        reopened.seq_high_water()
+
+    store_backend.run("UPDATE orders SET signal_id = 'trivial:BTC:7'")
+    with store_backend.open() as repaired:
+        assert repaired.seq_high_water() == {"trivial": 7}
+
+
 def test_a_store_that_cannot_reach_its_backend_raises_invariant_violation(
     store_backend: Backend,
 ) -> None:

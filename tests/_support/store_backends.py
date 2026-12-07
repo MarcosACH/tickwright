@@ -142,9 +142,18 @@ class PostgresBackend:
         it is the cheaper side: a too-narrow list corrupts test results silently,
         while a too-wide one can only destroy data the suite was already told to
         treat as disposable.
+
+        It truncates before the store opens too. A first use backfills from the
+        rows a failed test left behind, and a malformed one would refuse the open
+        and break every later test on this server (#734).
         """
+        self._truncate()
         with PostgresStore(self._dsn) as store:
             store.has_orders()
+        self._truncate()
+
+    def _truncate(self) -> None:
+        """Empty every table this database holds, read from its catalog."""
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             tables = [
                 name
