@@ -168,6 +168,8 @@ class WsSession:
                         error=repr(exc),
                         down_seconds=(self._clock.timestamp_ns() - dropped_ns) // _NS_PER_SECOND,
                     )
+                    if self._stopping:
+                        return
                     await backoff.sleep_on(self._clock)
                     continue
                 try:

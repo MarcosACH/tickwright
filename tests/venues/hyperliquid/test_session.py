@@ -802,3 +802,44 @@ def test_a_drop_during_the_reconnect_subscribe_says_how_long_the_socket_has_been
     assert [f["down_seconds"] for f in failures] == [1, 3]
     assert failures[0]["error"] == "ConnectionError('hyperliquid websocket closed')"
     assert failures[0]["log_level"] == "warning"
+
+
+def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff() -> None:
+    """A stop is final, so the run returns at once. It does not wait a backoff
+    first, as it does not after a stop during the subscribe (#674)."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+    clock = RecordingClock()
+    boot_done = False
+
+    async def connect(url: str) -> WsConnection:
+        nonlocal boot_done
+        if not boot_done:
+            boot_done = True
+            return first
+        await session.stop()
+        raise ConnectionRefusedError("down")
+
+    async def subscribe(connection: WsConnection) -> None:
+        pass
+
+    async def consume(connection: WsConnection) -> None:
+        async for _ in connection:
+            pass
+
+    session = WsSession(
+        config=CONFIG,
+        name="test",
+        clock=clock,
+        connect=connect,
+        subscribe=subscribe,
+        consume=consume,
+    )
+
+    async def main() -> None:
+        await session.start()
+        await asyncio.wait_for(session.run(), timeout=2)
+
+    asyncio.run(main())
+
+    # Only the backoff after the first socket's hangup.
+    assert clock.sleeps == [1.0]
