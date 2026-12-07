@@ -7,6 +7,7 @@ checkpoint path. These tests pin the projection contract: what the store
 persisted is exactly what the rebuilt cache serves.
 """
 
+import zlib
 from decimal import Decimal
 
 from hypothesis import given
@@ -21,7 +22,8 @@ def _order(cloid: str, *, strategy_id: str = "trivial", symbol: str = "BTC") -> 
     return Order(
         cloid=cloid,
         strategy_id=strategy_id,
-        signal_id=f"{strategy_id}:{symbol}:{cloid}",
+        # The store reads the seq from the id, so it must be a number (#734).
+        signal_id=f"{strategy_id}:{symbol}:{zlib.crc32(cloid.encode())}",
         symbol=symbol,
         side=Side.BUY,
         quantity=Decimal("2"),
@@ -194,12 +196,14 @@ def _saga_population(draw: st.DrawFn) -> list[Order]:
     orders = []
     for index in range(count):
         cancel_requested = draw(st.booleans())
+        strategy_id = draw(st.sampled_from(["alpha", "beta"]))
+        symbol = draw(st.sampled_from(["BTC", "ETH"]))
         orders.append(
             Order.restore(
                 cloid=f"0x{index:03d}",
-                strategy_id=draw(st.sampled_from(["alpha", "beta"])),
-                signal_id=f"sig-{index}",
-                symbol=draw(st.sampled_from(["BTC", "ETH"])),
+                strategy_id=strategy_id,
+                signal_id=f"{strategy_id}:{symbol}:{index}",
+                symbol=symbol,
                 side=draw(st.sampled_from(list(Side))),
                 quantity=Decimal(draw(st.integers(min_value=1, max_value=1000))) / 100,
                 order_type=draw(st.sampled_from(list(OrderType))),
@@ -214,7 +218,9 @@ def _saga_population(draw: st.DrawFn) -> list[Order]:
                     if cancel_requested
                     else None
                 ),
-                cancel_signal_id=f"cxl-{index}" if cancel_requested else None,
+                cancel_signal_id=(
+                    f"{strategy_id}:{symbol}:{100 + index}" if cancel_requested else None
+                ),
                 applied_event_ids=draw(st.lists(st.text(min_size=1, max_size=12), unique=True)),
             )
         )

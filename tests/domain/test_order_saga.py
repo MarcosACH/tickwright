@@ -6,6 +6,7 @@ raises ``InvariantViolation`` on an illegal transition (fail-fast, ADR-0014). Th
 tracer exercises the happy-path subset ``PENDING → SUBMITTED → FILLED``.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal
 
@@ -325,6 +326,22 @@ def test_request_cancel_is_idempotent_and_keeps_the_first_request() -> None:
     assert order.cancel_signal_id == "trivial:BTC:2"
 
 
+@pytest.mark.parametrize("cancel", [Order.request_cancel, Order.request_cancel_all])
+def test_a_cancel_with_a_malformed_id_raises_and_marks_nothing(
+    cancel: Callable[..., bool],
+) -> None:
+    """The cancel's id becomes the order's ``cancel_signal_id``, which every
+    later write reads a seq from (#734). So a malformed one is refused before
+    the marker is set, as at build (ADR-0014)."""
+    order = _order()
+    order.apply(_submitted())
+    order.apply(_live())
+    with pytest.raises(InvariantViolation, match="malformed signal_id"):
+        cancel(order, signal_id="cxl-1", ts_ns=5)
+    assert order.cancel_requested is False
+    assert order.cancel_signal_id is None
+
+
 def test_request_cancel_on_a_terminal_order_is_a_no_op() -> None:
     order = _order()
     order.apply(_submitted())
@@ -401,6 +418,42 @@ def test_a_newer_cancel_all_takes_the_marker_and_keeps_the_first_time() -> None:
     assert order.request_cancel_all(signal_id="trivial:BTC:3", ts_ns=9) is True
     assert order.cancel_signal_id == "trivial:BTC:3"
     assert order.cancel_requested_ts == 5
+
+
+@pytest.mark.parametrize(
+    ("signal_id", "cancel_signal_id", "consumed"),
+    [
+        ("trivial:BTC:4", None, 4),
+        ("trivial:BTC:4", "trivial:BTC:9", 9),
+        ("trivial:BTC:9", "trivial:BTC:4", 9),
+    ],
+)
+def test_an_order_consumed_the_higher_of_its_place_and_cancel_seqs(
+    signal_id: str, cancel_signal_id: str | None, consumed: int
+) -> None:
+    """A cancel consumes a seq too, so a restart must not reuse it (ADR-0026).
+    The store raises the seq record to this on every order write (#734)."""
+    order = replace(_order(), signal_id=signal_id, cancel_signal_id=cancel_signal_id)
+    assert order.consumed_seq == consumed
+
+
+@pytest.mark.parametrize(
+    ("signal_id", "cancel_signal_id"),
+    [
+        ("sig-1", None),
+        ("trivial:BTC:one", None),
+        ("trivial:BTC:1", "cxl-1"),
+    ],
+)
+def test_an_order_with_a_malformed_id_is_refused_where_it_is_built(
+    signal_id: str, cancel_signal_id: str | None
+) -> None:
+    """Every order write reads the seq from these ids (#734). A malformed one
+    is an engine bug, so it fails here and faults the engine (ADR-0014). As a
+    bare ``ValueError`` from the store, a strategy's containment net would log
+    it as a strategy bug and run on (ADR-0024)."""
+    with pytest.raises(InvariantViolation, match="malformed signal_id"):
+        replace(_order(), signal_id=signal_id, cancel_signal_id=cancel_signal_id)
 
 
 def test_a_fill_after_cancel_requested_still_transitions_to_filled() -> None:

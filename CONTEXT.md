@@ -238,9 +238,12 @@ pure function of strategy state — never random.** The `SignalId` value object 
 is the single owner of this format: `Signal.signal_id` composes it (`render`) and seq
 high-water recovery reads it back (`parse`), so the wire form and the recovery read can never
 drift. See ADR-0006. The store also keeps a per-strategy seq record that only goes up. The
-[[SignalEmitter]] writes each seq there before it publishes the signal, and the high-water reads
-that record too. So a restart never reuses a sent seq, even one the crash left unhandled
-(ADR-0016, ADR-0055).
+[[SignalEmitter]] writes each seq there before it publishes the signal. Each order write also
+raises it to the order's place and cancel seqs. So the record is never below any stored order,
+and the high-water is the record alone (#734). A restart never reuses a sent seq, even one the
+crash left unhandled (ADR-0016, ADR-0055). `Order.consumed_seq` is the higher of the order's place
+and cancel seqs. An `Order` refuses a malformed id with `InvariantViolation` when it is built or
+gets a cancel, because each write reads the seq from it (#734).
 _Avoid_: signal uuid, request id.
 
 **SignalEmitter**:

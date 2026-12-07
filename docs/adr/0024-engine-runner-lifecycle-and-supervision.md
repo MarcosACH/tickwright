@@ -161,6 +161,10 @@ those components.
    working orders.** Step 2 no longer reads the saga history, so this step cannot fold over the
    `Cache`. It reads the seq columns from the store instead, without building any saga. See
    ADR-0016's #728 amendment.**)**
+
+   **(Amended by [#734](https://github.com/MarcosACH/tickwright/issues/734): it reads only the seq
+   records.** Each order write raises them, so the read no longer grows with the order history.
+   See ADR-0016's #734 amendment.**)**
 7. Start the `MarketFeed` **last** — the first tick is only possible after the barrier clears, so
    no order can be placed before reconciliation completes (ADR-0011 inv 5).
 

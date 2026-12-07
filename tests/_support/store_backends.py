@@ -55,6 +55,12 @@ class SQLiteBackend:
         with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
+    def run(self, statement: str) -> None:
+        """Age the backing file by one raw statement, for a past state that no
+        drop of a column can reach. Write it in SQL both backends accept."""
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute(statement)
+
     def has_column(self, table: str, column: str) -> bool:
         """Whether the backing file's ``table`` carries ``column``, read past the store."""
         with closing(sqlite3.connect(self._path)) as conn:
@@ -84,6 +90,12 @@ class PostgresBackend:
                     sql.Identifier(table), sql.Identifier(column)
                 )
             )
+
+    def run(self, statement: str) -> None:
+        """Age the database by one raw statement, for a past state that no drop
+        of a column can reach. Write it in SQL both backends accept."""
+        with psycopg.connect(self._dsn, autocommit=True) as conn:
+            conn.execute(statement.encode())
 
     def has_column(self, table: str, column: str) -> bool:
         """Whether the database's ``table`` carries ``column``, read past the store."""
@@ -130,9 +142,18 @@ class PostgresBackend:
         it is the cheaper side: a too-narrow list corrupts test results silently,
         while a too-wide one can only destroy data the suite was already told to
         treat as disposable.
+
+        It truncates before the store opens too. A first use backfills from the
+        rows a failed test left behind, and a malformed one would refuse the open
+        and break every later test on this server (#734).
         """
+        self._truncate()
         with PostgresStore(self._dsn) as store:
             store.has_orders()
+        self._truncate()
+
+    def _truncate(self) -> None:
+        """Empty every table this database holds, read from its catalog."""
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             tables = [
                 name

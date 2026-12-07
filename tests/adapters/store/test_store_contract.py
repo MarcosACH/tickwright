@@ -877,6 +877,84 @@ def test_seq_high_water_is_the_highest_seq_each_strategy_consumed(
         assert store.seq_high_water() == {"trivial": 12, "other": 9, "records-only": 5}
 
 
+def test_an_order_written_with_the_ledger_counts_toward_the_high_water(
+    store_backend: Backend,
+) -> None:
+    """A fill writes its order through the ledger, not ``checkpoint`` (ADR-0043
+    §4). Its seqs count the same, or a restart could reuse them (ADR-0016)."""
+    order = replace(_order(), signal_id="trivial:BTC:6", cancel_signal_id="trivial:BTC:8")
+    order.apply(_submitted())
+    order.apply(_filled())
+
+    with store_backend.open() as store:
+        store.checkpoint_ledger(order=order, account=_account(), ts_ns=2_000)
+
+    with store_backend.open() as reopened:
+        assert reopened.seq_high_water() == {"trivial": 8}
+
+
+def test_an_older_store_keeps_the_seqs_its_orders_consumed(store_backend: Backend) -> None:
+    """A store written before v0.5.0 holds orders whose seqs no seq record
+    covers (#442, #734). Opened by this version, it must still report them, or a
+    restart reuses a seq. A reused seq gives the same cloid, and the venue rests
+    both orders."""
+    cancelled = replace(
+        _order(),
+        cloid="0xdef",
+        signal_id="trivial:ETH:4",
+        cancel_signal_id="trivial:ETH:12",
+        state=OrderState.CANCELLED,
+    )
+    other = replace(_order(), cloid="0x123", strategy_id="other", signal_id="other:BTC:3")
+    with store_backend.open() as store:
+        for ts_ns, order in enumerate((_order(), cancelled, other)):
+            store.checkpoint(order, ts_ns=ts_ns)
+    # The records as an older version left them: below the orders, or absent.
+    store_backend.run("DELETE FROM seq_records")
+    store_backend.run(
+        "INSERT INTO seq_records (strategy_id, seq) VALUES ('trivial', 2), ('records-only', 5)"
+    )
+    store_backend.run("DROP TABLE IF EXISTS store_upgrades")
+
+    with store_backend.open() as reopened:
+        assert reopened.seq_high_water() == {"trivial": 12, "other": 3, "records-only": 5}
+
+    with store_backend.open() as again:
+        assert again.seq_high_water() == {"trivial": 12, "other": 3, "records-only": 5}
+
+
+def test_an_older_store_with_a_malformed_id_raises_invariant_violation(
+    store_backend: Backend,
+) -> None:
+    """The one-time backfill reads each stored order's ids as raw text (#734).
+    No version wrote a malformed one, so meeting one is an engine bug. It must
+    cross the seam as ``InvariantViolation`` (ADR-0014), like any store failure.
+    The failed backfill must not be marked done, or the next boot skips it."""
+    with store_backend.open() as store:
+        store.checkpoint(_order(), ts_ns=1)
+    store_backend.run("UPDATE orders SET signal_id = 'sig-1'")
+    store_backend.run("DROP TABLE IF EXISTS store_upgrades")
+
+    with store_backend.open() as reopened, pytest.raises(InvariantViolation, match="sig-1"):
+        reopened.seq_high_water()
+
+    store_backend.run("UPDATE orders SET signal_id = 'trivial:BTC:7'")
+    with store_backend.open() as repaired:
+        assert repaired.seq_high_water() == {"trivial": 7}
+
+
+def test_a_store_marked_backfilled_never_reads_its_orders_again(store_backend: Backend) -> None:
+    """The backfill runs once per store (#734). If it ran on every boot, boot
+    time would grow with the order history again. A malformed id would refuse a
+    re-read, so this open passing proves the orders were not read."""
+    with store_backend.open() as store:
+        store.checkpoint(_order(), ts_ns=1)
+    store_backend.run("UPDATE orders SET signal_id = 'sig-1'")
+
+    with store_backend.open() as reopened:
+        assert reopened.seq_high_water() == {"trivial": 1}
+
+
 def test_a_store_that_cannot_reach_its_backend_raises_invariant_violation(
     store_backend: Backend,
 ) -> None:
