@@ -850,6 +850,26 @@ def test_a_reconnect_that_lands_on_its_first_try_logs_no_reconnected() -> None:
     assert _reconnects(logs) == []
 
 
+def test_a_socket_closed_before_the_subscribe_counts_as_a_failed_try() -> None:
+    """The venue can accept a new socket and close it before the subscribe
+    goes out (#674). Nothing was subscribed, so the outage went on. The next
+    good reconnect has to say how long it lasted (#737).
+
+    The socket drops at 0 s. The closed socket lands at 1 s. The backoff
+    sleeps 2 s, so the new socket is subscribed at 3 s."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                _hung_up_before_subscribe(),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert [r["down_seconds"] for r in _reconnects(logs)] == [3]
+
+
 def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_warning() -> None:
     """A stop is final, so the run returns at once. It does not wait a backoff
     first, as it does not after a stop during the subscribe (#674).
