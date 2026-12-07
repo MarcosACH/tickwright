@@ -408,6 +408,11 @@ class ExecutionManager:
         order = self._checkpointer.cache.get_order(cloid)
         if order is None:
             return  # A cancel for an order we do not own: benign no-op (ADR-0026).
+        if order.strategy_id != signal.strategy_id:
+            # A signal_id is deterministic, so a strategy can build another
+            # strategy's id by hand. One strategy must not touch another's
+            # orders (#740).
+            return
 
         if not order.request_cancel(signal_id=signal.signal_id, ts_ns=self._clock.timestamp_ns()):
             # Already terminal, or already requested: an idempotent no-op. A

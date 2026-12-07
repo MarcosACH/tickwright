@@ -1201,6 +1201,39 @@ def test_cancel_signal_for_an_unknown_order_is_a_benign_no_op() -> None:
     assert order_events == []
 
 
+def _foreign_cancel_signal(target_signal_id: str) -> CancelSignal:
+    """A cancel from strategy ``other`` for an order it did not place (#740)."""
+    return CancelSignal(
+        ts_event=1_000,
+        ts_init=1_000,
+        strategy_id="other",
+        symbol="BTC",
+        seq=5,
+        target_signal_id=target_signal_id,
+    )
+
+
+def test_a_strategy_cannot_cancel_another_strategys_order() -> None:
+    bus, _, store, order_events = _harness()
+
+    async def scenario() -> None:
+        await bus.publish(_tick("42000"))
+        await bus.publish(_limit_signal("41000"))  # trivial's order rests LIVE
+        # A signal_id is deterministic, so "other" can build trivial's by hand.
+        await bus.publish(_foreign_cancel_signal("trivial:BTC:1"))
+
+    asyncio.run(scenario())
+
+    assert not any(isinstance(event, OrderCancelled) for event in order_events)
+    record = store.get_order(derive_cloid("trivial:BTC:1"))
+    assert record is not None
+    assert record.state is OrderState.LIVE
+    assert record.cancel_requested is False
+    assert record.cancel_signal_id is None
+    # The foreign seq is never written onto the owner's record.
+    assert store.seq_high_water() == {"trivial": 1}
+
+
 def _cancel_all_signal(*, seq: int) -> CancelAllSignal:
     return CancelAllSignal(
         ts_event=1_000, ts_init=1_000, strategy_id="trivial", symbol="BTC", seq=seq
