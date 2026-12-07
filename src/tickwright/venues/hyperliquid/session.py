@@ -27,6 +27,11 @@ closes the new socket before the subscribe goes out (#674). The funding socket
 has no stale mark to show an outage, so this record is the only sign that it
 cannot come back (#726).
 
+When a reconnect works after at least one failed try, it logs
+``venue.reconnected`` once, with how long the socket was down. That gives the
+outage a known end (#737). A reconnect that works on its first try logs
+nothing new, because the drop already logged ``venue.socket_dropped``.
+
 **Only a dead socket is answered here.** That is a failed connect, or a
 ``ConnectionError`` from a reconnect's ``subscribe`` (#674). Anything else raised by
 ``subscribe`` or ``consume`` leaves the session untouched, because both adapters are supervised

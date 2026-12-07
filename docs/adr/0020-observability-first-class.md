@@ -90,6 +90,13 @@ closes the new socket before the subscribe goes out (#674). A try that fails aft
 nothing, because a shutdown is not an outage. The funding socket is quiet between hourly payments,
 so it has no stale mark to show an outage. This record is the only sign that it cannot come
 back.**)**
+**(Extended by [#737](https://github.com/MarcosACH/tickwright/issues/737):**
+`venue.reconnected` pairs with `venue.reconnect_failed`, as `feed.mark_resumed` pairs with
+`feed.mark_stale`. It is `info`, because the socket came back by itself. It logs once, when a new
+socket is subscribed after at least one failed try. `down_seconds` runs from the drop to that
+subscribe, so the operator can read how long the outage lasted. A reconnect that works on its
+first try logs nothing new. Testnet drops every socket after about 11 minutes (#686), and that
+drop already logs `venue.socket_dropped`.**)**
 
 ## Coverage requirement
 
