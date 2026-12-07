@@ -834,6 +834,22 @@ def test_a_good_reconnect_after_a_refusal_says_how_long_the_socket_was_down() ->
     ]
 
 
+def test_a_reconnect_that_lands_on_its_first_try_logs_no_reconnected() -> None:
+    """Testnet expires every socket after about 11 minutes (#686). That drop
+    already logs ``venue.socket_dropped``, so a second record for it is noise
+    (#737)."""
+    with structlog.testing.capture_logs() as logs:
+        _drive(
+            [
+                FakeWsConnection(["frame-1"], drop_when_drained=True),
+                FakeWsConnection(["frame-2"]),
+            ],
+            until_frames=2,
+        )
+
+    assert _reconnects(logs) == []
+
+
 def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_warning() -> None:
     """A stop is final, so the run returns at once. It does not wait a backoff
     first, as it does not after a stop during the subscribe (#674).

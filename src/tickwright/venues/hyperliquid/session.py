@@ -148,6 +148,10 @@ class WsSession:
         # here is never read. The first socket is the boot's, so every connect
         # in this loop comes after a drop.
         dropped_ns = self._clock.timestamp_ns()
+        # Whether this outage has had a failed try. Only then does a good
+        # reconnect log, because a drop that heals at once already logged
+        # ``venue.socket_dropped`` (#737).
+        outage_had_a_failure = False
         while not self._stopping:
             # A socket ``start()`` already opened and subscribed is consumed as
             # it stands; every later turn of this loop opens its own. Taken
@@ -160,13 +164,15 @@ class WsSession:
                 if connection is None:
                     if self._stopping:
                         return
+                    outage_had_a_failure = True
                     # Pace the retry on the injected clock, doubling up to the
                     # cap (virtual under ManualClock), so an outage can never
                     # turn into a reconnect storm. The pacing is not reset,
                     # because no socket was subscribed.
                     await backoff.sleep_on(self._clock)
                     continue
-                self._log_reconnected(dropped_ns)
+                if outage_had_a_failure:
+                    self._log_reconnected(dropped_ns)
             backoff.reset()
             await self._hold(connection)
             # The consumer is done: a stop() is final; anything else was the
