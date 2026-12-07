@@ -55,6 +55,12 @@ class SQLiteBackend:
         with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
+    def run(self, statement: str) -> None:
+        """Age the backing file by one raw statement, for a past state that no
+        drop of a column can reach. Write it in SQL both backends accept."""
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute(statement)
+
     def has_column(self, table: str, column: str) -> bool:
         """Whether the backing file's ``table`` carries ``column``, read past the store."""
         with closing(sqlite3.connect(self._path)) as conn:
@@ -84,6 +90,12 @@ class PostgresBackend:
                     sql.Identifier(table), sql.Identifier(column)
                 )
             )
+
+    def run(self, statement: str) -> None:
+        """Age the database by one raw statement, for a past state that no drop
+        of a column can reach. Write it in SQL both backends accept."""
+        with psycopg.connect(self._dsn, autocommit=True) as conn:
+            conn.execute(statement.encode())
 
     def has_column(self, table: str, column: str) -> bool:
         """Whether the database's ``table`` carries ``column``, read past the store."""
