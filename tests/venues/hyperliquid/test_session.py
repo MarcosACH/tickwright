@@ -938,3 +938,40 @@ def test_a_stop_during_a_refused_reconnect_ends_the_run_without_a_backoff_or_war
     # Only the backoff after the first socket's hangup.
     assert clock.sleeps == [1.0]
     assert _reconnect_failures(logs) == []
+
+
+def test_a_stop_during_the_backoff_after_a_drop_opens_no_new_socket() -> None:
+    """A stop can land while the session waits to reconnect. ``stop()`` closes
+    only the socket it knows, which is the dead one. A socket opened after the
+    stop would have no one to close it, and the run would never return."""
+    first = FakeWsConnection(["frame-1"], drop_when_drained=True)
+    connector = FakeConnector([first])
+
+    class StopOnSleep(RecordingClock):
+        async def sleep(self, seconds: float) -> None:
+            await session.stop()
+            await super().sleep(seconds)
+
+    async def subscribe(connection: WsConnection) -> None:
+        pass
+
+    async def consume(connection: WsConnection) -> None:
+        async for _ in connection:
+            pass
+
+    session = WsSession(
+        config=CONFIG,
+        name="test",
+        clock=StopOnSleep(),
+        connect=connector,
+        subscribe=subscribe,
+        consume=consume,
+    )
+
+    async def main() -> None:
+        await session.start()
+        await asyncio.wait_for(session.run(), timeout=2)
+
+    asyncio.run(main())
+
+    assert len(connector.asked) == 1  # only the boot's socket
