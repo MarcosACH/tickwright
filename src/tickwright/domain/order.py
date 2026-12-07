@@ -216,6 +216,8 @@ class Order:
         (ADR-0026, ADR-0016) — the ``PlaceSignal`` id lives in ``signal_id``, but
         cancels have no other durable home.
         """
+        # Checked before any skip. It may become ``cancel_signal_id`` (#734).
+        _seq_of(signal_id)
         if self.is_terminal or self.cancel_requested:
             return False
         self.cancel_requested = True
@@ -237,9 +239,8 @@ class Order:
         higher one is skipped, so a redelivered cancel all sends nothing twice.
         Returns ``True`` if the caller should send the cancel.
         """
-        if self.is_terminal:
-            return False
-        if SignalId.parse(signal_id).seq <= self.consumed_seq:
+        seq = _seq_of(signal_id)
+        if self.is_terminal or seq <= self.consumed_seq:
             return False
         self.cancel_requested = True
         if self.cancel_requested_ts is None:
