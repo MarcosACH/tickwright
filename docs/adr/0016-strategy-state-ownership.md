@@ -62,6 +62,16 @@ but there is no `Cache` copy left to keep equal. `Cache.all_orders()` and `Cache
 are gone. `Store.seq_records()` and `Store.all_orders()` left the `Store` seam too, because the
 engine reads neither.**)**
 
+**(Amended by [#734](https://github.com/MarcosACH/tickwright/issues/734): the high-water reads
+the seq records alone.** The #728 read still scanned every stored order on each boot. At 200,000
+orders it took 422 ms and peaked at 35 MB. Now each order write raises the seq record in the same
+transaction, to the order's place and cancel seqs. So the record is never below any stored order,
+whatever path wrote it. That keeps the safety net the scan gave, at write time instead of at boot.
+A store written before v0.5.0 can hold orders above its records (#442). The SQL stores backfill
+those once, on first use, and mark it done in `store_upgrades` (ADR-0043 §8). The `Store` contract
+does not change: the high-water is still the higher of the record and every order's seqs. A new
+backend may meet it the same way.**)**
+
 ## Cadence
 
 The engine snapshots strategy state on a configurable trigger (periodic + on `stop`, optionally

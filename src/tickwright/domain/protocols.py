@@ -430,8 +430,10 @@ class Store(Protocol):
         all that marked nothing (ADR-0055). One counter covers all of a
         strategy's symbols. A strategy with neither has no entry.
 
-        The strategies and the operator's emitter start their counters here. It
-        builds no ``Order``, because the history can be large (issue #728)."""
+        The strategies and the operator's emitter start their counters here. Its
+        cost must not grow with the order history, which can be large (#728).
+        The SQL stores meet that by raising the record on every order write, so
+        the read is one row per strategy (#734)."""
         ...
 
     def checkpoint_ledger(

@@ -210,6 +210,13 @@ The cost is losing native SQL aggregation on the production-parity backend — n
 
 A version table was **rejected as speculative machinery** for a change that does not need it. The cost is named rather than hidden: the first *non-additive* change will need per-backend handling, because Postgres has `ALTER TABLE … ADD COLUMN IF NOT EXISTS` and SQLite does not.
 
+**(Amended by [#734](https://github.com/MarcosACH/tickwright/issues/734): one data upgrade has a
+done marker.** The seq record backfill must run once per store, not on every boot. No missing
+column can signal it, because every store opened by v0.5.0 or later already has `seq_records`.
+So both SQL stores have a `store_upgrades` table with one row per data upgrade that has run. It is
+not a version table. It has no version numbers and no ordering, and it records one backfill. The
+rejection of a migration framework above still stands. See ADR-0016's #734 amendment.**)**
+
 **The data hazard is paper-only, and it is refused.** An existing paper store carries an `orders` table full of filled orders. After the upgrade it would gain an empty ledger, seed genesis from config, and report a flat account with full cash — silently ignoring every fill it ever recorded. That ledger **cannot** be backfilled: replaying `orders` to rebuild positions is event-sourced recovery through the back door (§1, ADR-0009), and it would not even work, because the per-fill fee only exists on the event as of ADR-0036 and funding did not exist at all — the fee and funding lines would be permanently zero and wrong.
 
 So an `orders` table with rows and **no `account` row** is a startup **refusal** on the paper path, reported by §10's check — `has_orders() and load_account() is None` (§9), gated on the path predicate §10 names — with the same remedy. It converts a silently wrong ledger into a loud failure. On live the same state is legitimate and self-correcting — ADR-0042 §6 creates the row, now at §6's barrier step, and positions heal from venue truth — so the refusal is paper-only, for the same reason atomicity was in §4: no venue to heal from. **The gate is not optional**: applied unconditionally, this condition would fail-fast a live store that predates the ledger, which is a state this ADR calls legitimate one sentence up.
