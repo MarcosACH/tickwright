@@ -943,6 +943,18 @@ def test_an_older_store_with_a_malformed_id_raises_invariant_violation(
         assert repaired.seq_high_water() == {"trivial": 7}
 
 
+def test_a_store_marked_backfilled_never_reads_its_orders_again(store_backend: Backend) -> None:
+    """The backfill runs once per store (#734). If it ran on every boot, boot
+    time would grow with the order history again. A malformed id would refuse a
+    re-read, so this open passing proves the orders were not read."""
+    with store_backend.open() as store:
+        store.checkpoint(_order(), ts_ns=1)
+    store_backend.run("UPDATE orders SET signal_id = 'sig-1'")
+
+    with store_backend.open() as reopened:
+        assert reopened.seq_high_water() == {"trivial": 1}
+
+
 def test_a_store_that_cannot_reach_its_backend_raises_invariant_violation(
     store_backend: Backend,
 ) -> None:
