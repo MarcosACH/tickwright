@@ -107,7 +107,7 @@ def _rest(symbol: str) -> Step:
 
 def _cancel(symbol: str, target_signal_id: str) -> Step:
     async def step(strategy: _ScriptedStrategy) -> None:
-        await strategy.emitter.cancel(symbol=symbol, target_signal_id=target_signal_id)
+        await strategy.emitter.cancel(target_signal_id=target_signal_id)
 
     return symbol, _ABOVE, step
 

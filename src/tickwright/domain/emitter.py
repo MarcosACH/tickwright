@@ -18,6 +18,7 @@ from decimal import Decimal
 
 from .enums import OrderType, Side, TimeInForce
 from .events import CancelAllSignal, CancelSignal, PlaceSignal
+from .ids import SignalId
 from .protocols import Clock, EventBus
 
 
@@ -103,11 +104,15 @@ class SignalEmitter:
         await self._publish(signal)
         return signal.signal_id
 
-    async def cancel(self, *, symbol: str, target_signal_id: str) -> str:
+    async def cancel(self, *, target_signal_id: str) -> str:
         """Publish a ``CancelSignal`` targeting ``target_signal_id``; return its id.
 
         A cancel is a fresh, replayable intent carrying its own seq'd ``signal_id``
-        plus the ``signal_id`` of the order to cancel (ADR-0026)."""
+        plus the ``signal_id`` of the order to cancel (ADR-0026).
+
+        The cancel takes its symbol from the target. The bus orders events per
+        symbol only, so this keeps the cancel behind the place it targets (#741)."""
+        symbol = SignalId.parse(target_signal_id).symbol
         seq, now = self._next()
         signal = CancelSignal(
             ts_event=now,
