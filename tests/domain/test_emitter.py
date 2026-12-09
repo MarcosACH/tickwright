@@ -129,7 +129,7 @@ def test_seq_is_monotonic_across_places_and_cancels() -> None:
 
     async def scenario() -> None:
         await _place(emitter)  # seq 1
-        await emitter.cancel(symbol="BTC", target_signal_id="alpha:BTC:1")  # seq 2
+        await emitter.cancel(target_signal_id="alpha:BTC:1")  # seq 2
         await _place(emitter)  # seq 3
 
     asyncio.run(scenario())
@@ -137,6 +137,35 @@ def test_seq_is_monotonic_across_places_and_cancels() -> None:
     assert [s.signal_id for s in signals] == ["alpha:BTC:1", "alpha:BTC:2", "alpha:BTC:3"]
     assert isinstance(signals[1], CancelSignal)
     assert signals[1].target_signal_id == "alpha:BTC:1"
+
+
+def test_a_cancel_shares_the_ordering_key_of_the_place_it_targets() -> None:
+    # The bus orders events per key only. A cancel on another key could
+    # overtake its place on Kafka and find no order to cancel (#741).
+    _, _, emitter, signals = _harness()
+
+    async def scenario() -> None:
+        placed = await _place(emitter)
+        await emitter.cancel(target_signal_id=placed)
+
+    asyncio.run(scenario())
+
+    place, cancel = signals
+    assert cancel.symbol == "BTC"
+    assert cancel.partition_key == place.partition_key
+
+
+@pytest.mark.parametrize("target", ["abc", "alpha:BTC:x"], ids=["too-few-fields", "bad-seq"])
+def test_a_cancel_with_a_malformed_target_raises_and_uses_no_seq(target: str) -> None:
+    # A malformed target is a strategy bug. It names no symbol to order the
+    # cancel by, so it must never reach the bus (#741).
+    _, _, emitter, signals = _harness()
+
+    with pytest.raises(ValueError, match=f"cancel target '{target}' is not a signal_id"):
+        asyncio.run(emitter.cancel(target_signal_id=target))
+
+    assert signals == []
+    assert asyncio.run(_place(emitter)) == "alpha:BTC:1"
 
 
 def test_set_next_seq_resumes_the_recovered_counter() -> None:
@@ -166,7 +195,7 @@ def test_every_signal_kind_is_in_the_seq_record_before_the_bus_sees_it() -> None
 
     async def scenario() -> None:
         await _place(emitter)
-        await emitter.cancel(symbol="BTC", target_signal_id="alpha:BTC:1")
+        await emitter.cancel(target_signal_id="alpha:BTC:1")
         await emitter.cancel_all(symbol="BTC")
 
     asyncio.run(scenario())
@@ -178,7 +207,7 @@ def test_every_signal_kind_is_in_the_seq_record_before_the_bus_sees_it() -> None
     "send",
     [
         _place,
-        lambda emitter: emitter.cancel(symbol="BTC", target_signal_id="alpha:BTC:1"),
+        lambda emitter: emitter.cancel(target_signal_id="alpha:BTC:1"),
         lambda emitter: emitter.cancel_all(symbol="BTC"),
     ],
     ids=["place", "cancel", "cancel_all"],

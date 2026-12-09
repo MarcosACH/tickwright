@@ -128,6 +128,13 @@ A strategy consumes ticks and lifecycle events and emits `PlaceSignal`/`CancelSi
       reduce_only=True,
   )
   ```
+- [ ] Cancel one of your orders with `await self._emitter.cancel(target_signal_id=placed)`, where
+  `placed` is the id `place` returned. The cancel takes its symbol from that id, so it stays in
+  order behind its place on the bus (ADR-0026). A malformed id raises `ValueError`.
+
+  > **Breaking change for a strategy written before #741.** `cancel` no longer takes `symbol`. An
+  > old call raises `TypeError` inside your handler, so the cancel is never sent. Remove the
+  > argument.
 - [ ] Cancel all your open orders on a symbol with `await self._emitter.cancel_all(symbol="BTC")`.
   It cancels only the orders you sent before it. To clear every symbol, send one per symbol. There
   is no "all done" event. Each order gives you one `OrderCancelled`, or a fill if the fill wins the
