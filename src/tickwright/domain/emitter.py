@@ -114,7 +114,11 @@ class SignalEmitter:
         symbol only, so this keeps the cancel behind the place it targets (#741).
         A malformed target raises ``ValueError`` and uses no seq."""
         # Parse before the seq is taken, so a malformed target uses no seq.
-        symbol = SignalId.parse(target_signal_id).symbol
+        try:
+            symbol = SignalId.parse(target_signal_id).symbol
+        except ValueError as e:
+            # The raw parse error names neither the cancel nor the id.
+            raise ValueError(f"cancel target {target_signal_id!r} is not a signal_id") from e
         seq, now = self._next()
         signal = CancelSignal(
             ts_event=now,

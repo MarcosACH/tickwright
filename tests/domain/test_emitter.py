@@ -161,7 +161,7 @@ def test_a_cancel_with_a_malformed_target_raises_and_uses_no_seq(target: str) ->
     # cancel by, so it must never reach the bus (#741).
     _, _, emitter, signals = _harness()
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=f"cancel target '{target}' is not a signal_id"):
         asyncio.run(emitter.cancel(target_signal_id=target))
 
     assert signals == []
