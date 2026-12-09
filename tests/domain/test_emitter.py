@@ -155,6 +155,19 @@ def test_a_cancel_shares_the_ordering_key_of_the_place_it_targets() -> None:
     assert cancel.partition_key == place.partition_key
 
 
+@pytest.mark.parametrize("target", ["abc", "alpha:BTC:x"], ids=["too-few-fields", "bad-seq"])
+def test_a_cancel_with_a_malformed_target_raises_and_uses_no_seq(target: str) -> None:
+    # A malformed target is a strategy bug. It names no symbol to order the
+    # cancel by, so it must never reach the bus (#741).
+    _, _, emitter, signals = _harness()
+
+    with pytest.raises(ValueError):
+        asyncio.run(emitter.cancel(target_signal_id=target))
+
+    assert signals == []
+    assert asyncio.run(_place(emitter)) == "alpha:BTC:1"
+
+
 def test_set_next_seq_resumes_the_recovered_counter() -> None:
     _, _, emitter, signals = _harness()
     emitter.set_next_seq(7)

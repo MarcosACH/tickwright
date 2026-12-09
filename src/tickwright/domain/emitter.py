@@ -111,7 +111,9 @@ class SignalEmitter:
         plus the ``signal_id`` of the order to cancel (ADR-0026).
 
         The cancel takes its symbol from the target. The bus orders events per
-        symbol only, so this keeps the cancel behind the place it targets (#741)."""
+        symbol only, so this keeps the cancel behind the place it targets (#741).
+        A malformed target raises ``ValueError`` and uses no seq."""
+        # Parse before the seq is taken, so a malformed target uses no seq.
         symbol = SignalId.parse(target_signal_id).symbol
         seq, now = self._next()
         signal = CancelSignal(
