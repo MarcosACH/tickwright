@@ -208,3 +208,23 @@ gh issue close <PRD#> --comment "Delivered in vX.Y.Z: <release-url>. All sub-iss
   longer hides a real valuation alert either (#698). The recheck clears alerts only at the venue's
   own mark (#695). A heal that opens an isolated position posts its margin on the same pass (#703).
   Runtime bump: pydantic 2.14.4. Bump PR backed by #712.
+- **v0.9.0** (2026-12-20). Fixes from the testnet soak. MINOR, because two seams and the config
+  contract changed. No CLI command changed. `SignalEmitter.cancel` no longer takes `symbol`. It
+  reads the symbol from the target, so a strategy that passes it must drop it (#741). The `Store`
+  seam loses `all_orders` and `seq_records`. It gains `open_orders` and `seq_high_water` (#728,
+  #734). The new `TICKWRIGHT_ENGINE__MARK_STALE_AFTER_SECONDS` (default 60) logs
+  `feed.mark_stale` and `feed.mark_resumed` (#717). The default of
+  `TICKWRIGHT_ENGINE__BAND__MARK_MAX_AGE_SECONDS` drops from 60 to 10 (#730).
+  **Warning:** never run v0.8.x on a store v0.9.0 has opened. The first v0.9.0 boot backfills the
+  seq record once. v0.8.x does not raise that record when it writes an order. So a later v0.9.0
+  boot can reuse a seq, and the engine then drops the new order as already seen (#734).
+  Fixes: the guard judges an order by the newest mark, even while a slow call holds the bus
+  (#714). Memory holds only working orders, so it stays flat (#728). Boot no longer reads every
+  stored order to find the next seq (#734). A strategy can no longer cancel another strategy's
+  order (#740). A cancel can no longer overtake its order on the bus (#741). The Hyperliquid feed
+  reconnects after 10 s with no market data, not 50 s (#729). A Hyperliquid timeout names itself,
+  and a JSON body that does not decode no longer faults the run (#715). A proxy's HTML page reads
+  as a failed send (#720). A socket that cannot reconnect logs `venue.reconnect_failed`, and its
+  return logs `venue.reconnected` (#726, #737). Replay sleeps now wake timers, so paper funding is
+  charged for the right hours (#729). Runtime bumps: hyperliquid-python-sdk 0.24.1, msgspec
+  0.23.0, and pydantic-settings 2.16.4. Bump PR backed by #751.
