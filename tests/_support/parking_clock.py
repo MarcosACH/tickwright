@@ -8,8 +8,8 @@ from tickwright.adapters.clock import ManualClock
 class ParkingClock(ManualClock):
     """A clock whose ``sleep`` waits like a real one.
 
-    ``ManualClock.sleep`` returns at once, as if the time had passed with
-    nothing in it. That is the right answer for "no mark arrived in time". A
+    ``ManualClock.sleep`` returns at once. Only timers due inside it get a turn.
+    That is the right answer for "no mark arrived in time". A
     case that delivers a mark *during* the wait needs the wait to stay open
     until the case decides what happens in it. ``advance_to`` ends the wait.
 

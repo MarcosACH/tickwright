@@ -154,6 +154,24 @@ def test_the_documented_limits_line_loads_through_the_env_skin(
     assert limits.rate_cap == RateCap(max_orders=10, window_seconds=1)
 
 
+def test_the_mark_stale_threshold_loads_through_the_env_skin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An operator sets it with an env var. build_engine hands config.engine to
+    # the engine whole, so reaching it here reaches the watch (#717).
+    for name in [k for k in os.environ if k.startswith("TICKWRIGHT_")]:
+        monkeypatch.delenv(name)
+    (tmp_path / "ticks.jsonl").touch()
+    (tmp_path / ".env").write_text(
+        "TICKWRIGHT_REPLAY__PATH=ticks.jsonl\nTICKWRIGHT_PAPER__GENESIS_COLLATERAL=100000\n"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert AppSettings().engine.mark_stale_after_seconds == 60.0
+    monkeypatch.setenv("TICKWRIGHT_ENGINE__MARK_STALE_AFTER_SECONDS", "30")
+    assert AppSettings().engine.mark_stale_after_seconds == 30.0
+
+
 def test_a_paper_run_without_a_genesis_collateral_is_rejected_at_load(tmp_path: Path) -> None:
     """The engine supplies no collateral of its own: a paper run reads the
     number an operator stated, or it does not start (ADR-0042 §1)."""
@@ -295,14 +313,20 @@ def test_a_band_mark_max_age_that_is_not_a_positive_number_is_refused_at_load(
 
 
 @pytest.mark.parametrize(
-    "name", ["startup_reconciliation_timeout_seconds", "shutdown_timeout_seconds"]
+    "name",
+    [
+        "startup_reconciliation_timeout_seconds",
+        "shutdown_timeout_seconds",
+        "mark_stale_after_seconds",
+    ],
 )
 @pytest.mark.parametrize("seconds", ["0", "-1", "nan", "inf", "1e300", "1e-10"])
 def test_an_engine_timeout_that_is_not_a_positive_number_is_refused_at_load(
     tmp_path: Path, name: str, seconds: str
 ) -> None:
     # A timeout of zero or less runs out at once, so boot or shutdown gives up
-    # before it tries. These had no check at all.
+    # before it tries. These had no check at all. A stale threshold of zero
+    # would call every mark stale on the first check (#717).
     (tmp_path / "ticks.jsonl").touch()
     with pytest.raises(ValidationError, match=f"{name} must be a positive number"):
         AppConfig.model_validate(
@@ -322,8 +346,9 @@ def test_an_engine_timeout_that_is_not_a_positive_number_is_refused_at_load(
         {"engine": {"startup_reconciliation_timeout_seconds": "1e-9"}},
         {"engine": {"shutdown_timeout_seconds": "1e-9"}},
         {"engine": {"reconcile": {"unreadable_grace_seconds": "1e-9"}}},
+        {"engine": {"mark_stale_after_seconds": "1e-9"}},
     ],
-    ids=["guard mark max age", "band mark max age", "startup", "shutdown", "reconcile"],
+    ids=["guard mark max age", "band mark max age", "startup", "shutdown", "reconcile", "stale"],
 )
 def test_a_seconds_setting_of_one_nanosecond_loads(tmp_path: Path, setting: dict[str, Any]) -> None:
     # .env.example promises that 1e-9 is the smallest value each of these takes.
@@ -663,7 +688,7 @@ def test_the_alert_band_is_operator_settable_and_defaults_to_the_documented_term
 
     The defaults are asserted as literals rather than read off the class, which
     is the point of pinning them here: they are a *shipped promise* — 1 cent of
-    rounding floor, 0.1% of notional, and a 60-second horizon past which a
+    rounding floor, 0.1% of notional, and a 10-second horizon past which a
     figure is not banded wider but dropped from the alert entirely — and a
     silent change to any of the three changes which cycles wake an operator.
 
@@ -677,7 +702,7 @@ def test_the_alert_band_is_operator_settable_and_defaults_to_the_documented_term
     paper = PaperExchangeConfig(genesis_collateral=Decimal("100000"))
 
     assert AppConfig(replay=replay, paper=paper).engine.band == ValuationBand(
-        atol=Decimal("0.01"), rtol=Decimal("0.001"), mark_max_age_seconds=60.0
+        atol=Decimal("0.01"), rtol=Decimal("0.001"), mark_max_age_seconds=10.0
     )
 
     tuned = AppConfig(

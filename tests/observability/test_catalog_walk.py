@@ -37,6 +37,7 @@ from hyperliquid_fakes import (
 )
 from hyperliquid_flatten import CLOSE_OID, AnswersFirst, HeldShort, priced_frames, run_flatten
 from ledgers import GENESIS, book_fill, checkpointer
+from mark_outages import replay_rows, run_replay
 from never_wakes import NeverWakes
 from pydantic import SecretStr
 from venue_doubles import (
@@ -55,6 +56,7 @@ from tickwright.adapters.store import SQLiteStore
 from tickwright.domain import (
     AccountModeVerdict,
     AggressorSide,
+    CancelSignal,
     Exchange,
     ExecutionReport,
     ExternalOrderRef,
@@ -499,7 +501,7 @@ def _drive_kill_switch_restored() -> None:
 def _drive_strategy_error() -> None:
     bus = InMemoryBus()
     store = SQLiteStore(":memory:")
-    host = StrategyHost(bus=bus, clock=ManualClock(), store=store, cache=Cache(store=store))
+    host = StrategyHost(bus=bus, clock=ManualClock(), store=store)
     host.register(_Strategy(), symbols={"BTC"})
     host.start()
 
@@ -512,11 +514,29 @@ def _drive_strategy_error() -> None:
 def _drive_snapshot_incompatible() -> None:
     store = SQLiteStore(":memory:")
     store.save_strategy_snapshot("trivial", b"old-shape", ts_ns=1_000)
-    host = StrategyHost(
-        bus=InMemoryBus(), clock=ManualClock(), store=store, cache=Cache(store=store)
-    )
+    host = StrategyHost(bus=InMemoryBus(), clock=ManualClock(), store=store)
     host.register(_Strategy(), symbols={"BTC"})
     host.start()  # restore() raises → strategy.snapshot_incompatible
+
+
+def _drive_foreign_cancel() -> None:
+    bus = InMemoryBus()
+    _manager(bus, ManualClock(start_ns=1_000), _SilentExchange())
+
+    async def go() -> None:
+        await bus.publish(_market_signal())  # trivial's order rests SUBMITTED
+        await bus.publish(
+            CancelSignal(
+                ts_event=2_000,
+                ts_init=2_000,
+                strategy_id="other",
+                symbol="BTC",
+                seq=1,
+                target_signal_id="trivial:BTC:1",
+            )
+        )
+
+    asyncio.run(go())
 
 
 def _drive_inflight_reconciled() -> None:
@@ -1206,6 +1226,38 @@ def _drive_venue_socket_dropped() -> None:
     asyncio.run(go())
 
 
+def _drive_venue_outage() -> None:
+    """The venue hangs up the feed's socket and refuses the first reconnect.
+    The refusal is named (``venue.reconnect_failed``, #726). The next try
+    lands, and that is named too (``venue.reconnected``, #737)."""
+
+    async def go() -> None:
+        dropped = FakeWsConnection([], drop_when_drained=True)
+        spare = FakeWsConnection([])
+        feed = HyperliquidFeed(
+            config=HyperliquidConfig(symbols=["BTC"]),
+            bus=InMemoryBus(),
+            clock=ManualClock(),
+            connect=FakeConnector([dropped, ConnectionRefusedError("down"), spare]),
+        )
+        await feed.start()
+        run = asyncio.create_task(feed.run())
+        await spare.drained.wait()  # the second reconnect landed
+        await feed.stop()
+        await run
+
+    asyncio.run(go())
+
+
+def _drive_mark_outage() -> None:
+    """A replay with two minutes between two marks, then one more row. The
+    engine names the outage (``feed.mark_stale``) and its end
+    (``feed.mark_resumed``, #717)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = replay_rows(Path(tmp), [("BTC", 0), ("BTC", 120), ("BTC", 130)])
+        run_replay(path, traded={"BTC"}, last_offset=130)
+
+
 def _drive_account_reconciled() -> None:
     """One account-grain cycle against a venue snapshot: the ledger is
     cross-checked, the pass is named (``account.reconciled``, ADR-0034), and the
@@ -1386,7 +1438,11 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.ACCOUNT_MATERIALISED: _drive_account_materialised,
     NamedEvent.FEED_LAGGED: _drive_feed_lagged,
     NamedEvent.FEED_FRAME_DROPPED: _drive_feed_frame_dropped,
+    NamedEvent.FEED_MARK_STALE: _drive_mark_outage,
+    NamedEvent.FEED_MARK_RESUMED: _drive_mark_outage,
     NamedEvent.VENUE_SOCKET_DROPPED: _drive_venue_socket_dropped,
+    NamedEvent.VENUE_RECONNECT_FAILED: _drive_venue_outage,
+    NamedEvent.VENUE_RECONNECTED: _drive_venue_outage,
     NamedEvent.ENGINE_BARRIER_CLEARED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FEED_STARTED: _drive_engine_lifecycle,
     NamedEvent.ENGINE_FAULTED: _drive_engine_faulted,
@@ -1407,6 +1463,7 @@ SCENARIOS: dict[NamedEvent, Callable[[], None]] = {
     NamedEvent.GUARD_KILL_SWITCH_RESTORED: _drive_kill_switch_restored,
     NamedEvent.STRATEGY_ERROR: _drive_strategy_error,
     NamedEvent.STRATEGY_SNAPSHOT_INCOMPATIBLE: _drive_snapshot_incompatible,
+    NamedEvent.STRATEGY_FOREIGN_CANCEL: _drive_foreign_cancel,
     NamedEvent.INFLIGHT_RECONCILED: _drive_inflight_reconciled,
     NamedEvent.RECONCILE_RECENCY_SKIPPED: _drive_recency_skipped,
     NamedEvent.GHOST_RECONCILED: _drive_ghost_reconciled,

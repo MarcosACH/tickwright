@@ -50,6 +50,31 @@ so no signal goes out without its record. The engine builds each strategy's emit
 the `Checkpointer`, the same path as the manager, so the `Cache` stays equal to the store. No
 strategy passes a `record_seq` of its own.**)**
 
+**(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the fold reads the store
+again, but builds no saga.** The `Cache` now holds only working orders, so it cannot answer for the
+finished ones. The whole fold is one store read, `Store.seq_high_water()`. It takes the highest seq
+per strategy over the `signal_id` and `cancel_signal_id` columns, then the higher of that and the
+seq record. No `Order` is built, so the second mass read that #233 removed does not come back. The
+`StrategyHost` and the exit job ask the store directly. The `Cache` holds no seqs, so the
+`Checkpointer` writes a seq record straight to the store. The #442 amendment above says the emitter
+writes through the `Checkpointer` so the `Cache` stays equal to the store. The path is the same,
+but there is no `Cache` copy left to keep equal. `Cache.all_orders()` and `Cache.seq_high_water()`
+are gone. `Store.seq_records()` and `Store.all_orders()` left the `Store` seam too, because the
+engine reads neither.**)**
+
+**(Amended by [#734](https://github.com/MarcosACH/tickwright/issues/734): the high-water reads
+the seq records alone.** The #728 read still scanned every stored order on each boot. At 200,000
+orders it took 422 ms and peaked at 35 MB. Now each order write raises the seq record in the same
+transaction, to the order's place and cancel seqs. So the record is never below any stored order,
+whatever path wrote it. That keeps the safety net the scan gave, at write time instead of at boot.
+A store written before v0.5.0 can hold orders above its records (#442). The SQL stores backfill
+those once, on first use, and mark it done in `store_upgrades` (ADR-0043 §8). The `Store` contract
+does not change: the high-water is still the higher of the record and every order's seqs. A new
+backend may meet it the same way. `Order.consumed_seq` holds the rule for which seqs an order
+consumed. The store write and the backfill both use it. A malformed id now fails where the `Order`
+is built, with `InvariantViolation`. Before, it failed inside the store write as a bare `ValueError`,
+which a strategy's containment net would log as a strategy bug (ADR-0014, ADR-0024).**)**
+
 ## Cadence
 
 The engine snapshots strategy state on a configurable trigger (periodic + on `stop`, optionally

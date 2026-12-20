@@ -86,7 +86,7 @@ from .leverage import (
     LeverageSpec,
     MarginMode,
 )
-from .order import WORKING_STATES, OpenOrderView, Order
+from .order import TERMINAL_STATES, WORKING_STATES, OpenOrderView, Order, consumed_seq
 from .ownership import SymbolOwnership
 from .pacing import Backoff, Deadline
 from .position import (
@@ -168,6 +168,7 @@ __all__ = [
     "DEFAULT_LEVERAGE",
     "EMPTY_LEVERAGE_BOOK",
     "OPERATOR",
+    "TERMINAL_STATES",
     "UNATTRIBUTED",
     "WORKING_STATES",
     "Account",
@@ -233,6 +234,8 @@ __all__ = [
     # id derivation
     "derive_cloid",
     "SignalId",
+    # the seqs one order consumed, for the store's seq record (#734)
+    "consumed_seq",
     # figure guard
     "exact_figure",
     # quantization

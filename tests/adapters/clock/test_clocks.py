@@ -85,6 +85,36 @@ def test_manual_sleep_until_parks_until_the_feed_advances_past_the_target() -> N
     assert asyncio.run(main()) == ["advancing past", "woke"]
 
 
+def test_a_manual_sleep_wakes_the_waiters_it_crosses_before_the_sleeper_goes_on() -> None:
+    """A real sleep lets time pass for everyone. A timer due inside it fires
+    inside it. The manual sleep has to do the same, or a replay settles that
+    timer only at the next row, against a state that has already moved on."""
+
+    async def main() -> tuple[list[str], bool]:
+        clock = ManualClock(start_ns=1_000)
+        trail: list[str] = []
+
+        async def waiter() -> None:
+            await clock.sleep_until(5_000)
+            trail.append("woke")
+
+        due = asyncio.create_task(waiter())
+        later = asyncio.create_task(clock.sleep_until(1_000 + 2_000_000_000))
+        await asyncio.sleep(0)  # let both park
+        await clock.sleep(1)  # crosses 5_000, stops short of the later one
+        trail.append("slept")
+        await asyncio.sleep(0)  # a woken waiter has had its turn by now
+        still_parked = not later.done()
+        due.cancel()
+        later.cancel()
+        return trail, still_parked
+
+    trail, still_parked = asyncio.run(main())
+
+    assert trail == ["woke", "slept"]
+    assert still_parked
+
+
 def test_manual_sleep_until_a_past_or_present_target_returns_immediately() -> None:
     async def main() -> None:
         clock = ManualClock(start_ns=5_000)

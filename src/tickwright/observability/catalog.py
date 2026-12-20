@@ -56,10 +56,26 @@ class NamedEvent(StrEnum):
     # (``HyperliquidFeed``, ADR-0023).
     FEED_LAGGED = "feed.lagged"
     FEED_FRAME_DROPPED = "feed.frame_dropped"
+    # A mark outage (#717): a traded symbol had no new mark for longer than
+    # ``mark_stale_after_seconds``. The engine checks the latest marks on a
+    # cadence, so every feed gets it. It changes no order decision.
+    FEED_MARK_STALE = "feed.mark_stale"
+    # The outage ended. ``gap_seconds`` runs from the last mark before it to
+    # the newest mark the check saw. A symbol that had no mark yet counts
+    # from the engine's first check.
+    FEED_MARK_RESUMED = "feed.mark_resumed"
 
     # A venue socket ended without a stop, and the session will reconnect
     # (``WsSession``, #672). ``subscription`` says which socket it was.
     VENUE_SOCKET_DROPPED = "venue.socket_dropped"
+    # The session could not open and subscribe a new socket after a drop, and
+    # will try again after its backoff (``WsSession``, #726). One record per
+    # failed try.
+    VENUE_RECONNECT_FAILED = "venue.reconnect_failed"
+    # A new socket is subscribed after at least one failed try (#737).
+    # ``down_seconds`` runs from the drop to the subscribe. A reconnect that
+    # works on its first try logs nothing here, since every drop already logs.
+    VENUE_RECONNECTED = "venue.reconnected"
 
     # Engine lifecycle (``Engine`` runner, ADR-0024).
     ENGINE_BARRIER_CLEARED = "engine.barrier_cleared"
@@ -95,6 +111,10 @@ class NamedEvent(StrEnum):
     # Strategy containment (``StrategyHost``).
     STRATEGY_ERROR = "strategy.error"
     STRATEGY_SNAPSHOT_INCOMPATIBLE = "strategy.snapshot_incompatible"
+    # A strategy sent a cancel for another strategy's order. The
+    # ``ExecutionManager`` ignores it, and this line is the only sign of the
+    # strategy's bug (#740).
+    STRATEGY_FOREIGN_CANCEL = "strategy.foreign_cancel"
 
     # Reconciliation verdicts (``Reconciler``).
     INFLIGHT_RECONCILED = "inflight.reconciled"
@@ -320,9 +340,13 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.ACCOUNT_MATERIALISED: frozenset({"account_id", "genesis_collateral"}),
     NamedEvent.FEED_LAGGED: frozenset({"symbol", "event_id", "stream"}),
     NamedEvent.FEED_FRAME_DROPPED: frozenset({"frame", "row"}),
+    NamedEvent.FEED_MARK_STALE: frozenset({"symbol", "last_mark_at", "age_seconds"}),
+    NamedEvent.FEED_MARK_RESUMED: frozenset({"symbol", "gap_seconds"}),
     NamedEvent.VENUE_SOCKET_DROPPED: frozenset(
         {"subscription", "closed_by", "close_code", "close_reason"}
     ),
+    NamedEvent.VENUE_RECONNECT_FAILED: frozenset({"subscription", "error", "down_seconds"}),
+    NamedEvent.VENUE_RECONNECTED: frozenset({"subscription", "down_seconds"}),
     NamedEvent.ENGINE_BARRIER_CLEARED: frozenset(),
     NamedEvent.ENGINE_FEED_STARTED: frozenset(),
     NamedEvent.ENGINE_FAULTED: frozenset({"error"}),
@@ -343,6 +367,9 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
     NamedEvent.GUARD_KILL_SWITCH_RESTORED: frozenset({"reason", "tripped_at"}),
     NamedEvent.STRATEGY_ERROR: frozenset({"strategy_id", "event_id", "error"}),
     NamedEvent.STRATEGY_SNAPSHOT_INCOMPATIBLE: frozenset({"strategy_id", "error"}),
+    NamedEvent.STRATEGY_FOREIGN_CANCEL: frozenset(
+        {"strategy_id", "target_signal_id", "owner_strategy_id", "cloid"}
+    ),
     NamedEvent.INFLIGHT_RECONCILED: frozenset({"resolution"}),
     NamedEvent.RECONCILE_RECENCY_SKIPPED: frozenset(),
     NamedEvent.GHOST_RECONCILED: frozenset({"resolution"}),
@@ -403,10 +430,26 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
 # ``venue.socket_dropped`` is a warning even though the engine reconnects by
 # itself. One drop needs nothing. A drop every minute does, and the operator
 # can only see that pattern if each drop is visible (#672, ADR-0020).
+#
+# ``feed.mark_stale`` is a warning because the log is the only place a quiet
+# feed shows (#717).
+#
+# ``venue.reconnect_failed`` is a warning for the same reason. The funding
+# socket is quiet between hourly payments, so it has no stale mark to show an
+# outage. Only this record says it cannot come back (#726).
+#
+# ``venue.reconnected`` stays ``info``. The socket came back by itself, so the
+# operator has nothing to do (#737).
+#
+# ``strategy.foreign_cancel`` is a warning. Nothing moved, but the strategy has
+# a bug its author must fix (#740).
 WARNINGS: frozenset[NamedEvent] = frozenset(
     {
+        NamedEvent.FEED_MARK_STALE,
         NamedEvent.GUARD_KILL_SWITCH_RESTORED,
         NamedEvent.RECONCILE_EXTERNAL_ORDER,
+        NamedEvent.STRATEGY_FOREIGN_CANCEL,
+        NamedEvent.VENUE_RECONNECT_FAILED,
         NamedEvent.VENUE_SOCKET_DROPPED,
     }
 )

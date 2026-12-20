@@ -14,6 +14,7 @@ without waiting would mean the injection had bought nothing.
 
 import asyncio
 import json
+import random
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -24,7 +25,13 @@ from ledgers import GENESIS
 from tickwright.adapters.bus import InMemoryBus
 from tickwright.adapters.clock import ManualClock
 from tickwright.adapters.feed import ReplayFeed
-from tickwright.adapters.paper import ImmediateFillModel, PaperExchange
+from tickwright.adapters.paper import (
+    FillModel,
+    ImmediateFillModel,
+    PaperExchange,
+    StochasticFillModel,
+    StochasticParams,
+)
 from tickwright.adapters.store import SQLiteStore
 from tickwright.app.build import paper_store_reads
 from tickwright.domain import (
@@ -158,8 +165,12 @@ async def _run(
     start_ns: int = 0,
     store_factory: Callable[[Path], Store] = SQLiteStore,
     ask_to_stop: bool = True,
+    fill_latency_seconds: float = 0.0,
 ) -> Run:
     """One supervised life: buy on the first tick, jump the boundaries, stop.
+
+    ``fill_latency_seconds`` delays the fill on the virtual clock, through the
+    stochastic model with every other knob inert. Zero keeps the immediate model.
 
     ``advance_after_stop`` drives virtual time further **once the run has
     returned and while the event loop is still turning** — which is the only
@@ -187,10 +198,17 @@ async def _run(
     # lives is precisely that the venue's notional basis is the ledger's and
     # not a tally of its own.
     reads = paper_store_reads(store)
+    fill_model: FillModel = ImmediateFillModel()
+    if fill_latency_seconds:
+        fill_model = StochasticFillModel(
+            rng=random.Random(0),
+            clock=clock,
+            params=StochasticParams(latency_seconds=fill_latency_seconds),
+        )
     exchange = PaperExchange(
         bus=bus,
         clock=clock,
-        fill_model=ImmediateFillModel(),
+        fill_model=fill_model,
         genesis_collateral=GENESIS,
         instrument_specs={"BTC": _SPEC},
         funding_interval_ns=_INTERVAL_NS,
@@ -289,6 +307,36 @@ def test_a_replayed_time_jump_accrues_every_boundary_onto_the_strategys_own_line
     assert view.entry_price == Decimal("42000")  # funding reaches no basis
     assert view.realized_pnl == Decimal("0")  # nor any PnL
     assert finished.portfolio.account().cash == GENESIS - Decimal("6.3")
+    assert finished.exit_code == 0
+
+
+def test_a_boundary_inside_a_fill_delay_is_priced_on_the_position_held_at_it(
+    tmp_path: Path,
+) -> None:
+    """The buy at 500 fills 700 ns later, at 1 200. So the account is flat at
+    the 1 000 boundary and owes nothing for it. It holds 0.5 at 2 000 and pays.
+
+    The boundary at 1 000 falls inside the fill's wait. Funding has to settle it
+    there, before the fill lands. Settled at the next row instead, it would
+    charge the bought position for an hour it was not held.
+    """
+    rows: list[dict[str, str | int]] = [
+        {**_ROWS[0], "ts_event": 500},
+        {**_ROWS[1], "price": "42000", "ts_event": 2_500},
+    ]
+    finished = asyncio.run(
+        _run(
+            _write_rows(tmp_path / "ticks.jsonl", rows),
+            tmp_path / "saga.db",
+            fill_latency_seconds=700e-9,
+        )
+    )
+
+    view = finished.portfolio.position("BTC")
+    assert view is not None
+    assert view.size == Decimal("0.5")
+    assert [accrual.boundary_ts_ns for accrual in finished.accruals] == [2_000]
+    assert view.funding == Decimal("-2.1")  # 1 x -(0.5 x 42000 x 0.0001)
     assert finished.exit_code == 0
 
 
