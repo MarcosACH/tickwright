@@ -1882,3 +1882,21 @@ def test_flatten_publishes_no_wake_up_while_the_replay_crosses_its_slots(tmp_pat
     assert exit_code == 0
     assert clock.timestamp_ns() >= 3_000_000_000
     assert wakes == []
+
+
+def test_flatten_warns_when_a_symbol_it_closes_goes_quiet(tmp_path: Path) -> None:
+    # An exit run learns its symbols from the venue, not from a strategy. A
+    # close waits on their marks, so a quiet feed must show in the log (#717).
+    _hold(tmp_path / "saga.db", {"BTC": "0.02"})
+
+    # Rows 70 s apart, so each gap between the three rows is past the default
+    # 60 s threshold. Each one is its own outage.
+    exit_code, logs = _flatten(tmp_path, replayed=["BTC"], step_ns=70_000_000_000)
+
+    assert exit_code == 0
+    outages = [log for log in logs if str(log["event"]).startswith("feed.mark_")]
+    assert [(log["event"], log["symbol"]) for log in outages] == [
+        ("feed.mark_stale", "BTC"),
+        ("feed.mark_resumed", "BTC"),
+        ("feed.mark_stale", "BTC"),
+    ]

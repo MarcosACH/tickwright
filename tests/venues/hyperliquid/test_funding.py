@@ -691,6 +691,38 @@ def test_the_venue_s_own_housekeeping_frames_are_ignored_rather_than_refused() -
     assert [a.amount for a in seen] == [Decimal("-3")]
 
 
+def test_a_funding_socket_silent_between_payments_is_never_closed_for_silence() -> None:
+    """The feed closes a market-data socket after 10 s with no prices (#729).
+
+    ``userFundings`` is different. The venue sends on it only on the hour, so a
+    long silence is the normal case (#672). An hour with no frame must not close
+    it or open a second socket.
+    """
+    connection = FakeWsConnection([])
+    connect = FakeConnector([connection])
+
+    async def main() -> bool:
+        clock = ManualClock(start_ns=7)
+        exchange = make_exchange(aligned_venue(), bus=InMemoryBus(), clock=clock, connect=connect)
+        await exchange.start()
+        async with asyncio.TaskGroup() as tg:
+            running = tg.create_task(exchange.run())
+            await asyncio.wait_for(connection.drained.wait(), timeout=2)
+            # One second at a time, so any timer on the socket gets its turn.
+            for second in range(1, 3601):
+                clock.advance_to(7 + second * 1_000_000_000)
+                await asyncio.sleep(0)
+            closed_by_silence = connection.closed
+            await exchange.stop()
+            await running
+        return closed_by_silence
+
+    closed_by_silence = asyncio.run(main())
+
+    assert not closed_by_silence
+    assert len(connect.asked) == 1
+
+
 def _ingest_into_ledger(
     frames: list[str], *, until: int, store: SQLiteStore
 ) -> PortfolioProjection:

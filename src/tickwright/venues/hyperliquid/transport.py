@@ -21,7 +21,9 @@ type PostJson = Callable[[str, dict[str, Any]], Awaitable[object]]
 """POSTs ``payload`` as JSON to ``url`` and returns the decoded response,
 raising ``OSError`` (``TimeoutError`` included) on transport failure,
 ``IpRateLimited`` on an HTTP 429, and ``UnreadableBody`` on a JSON body that
-does not decode. Defaults to the real client; tests inject fakes."""
+does not decode. A body that is not ``application/json`` is a transport
+failure, because the venue did not send it (#720).
+Defaults to the real client; tests inject fakes."""
 
 
 HTTP_TIMEOUT_SECONDS = 30.0
@@ -66,14 +68,23 @@ async def post_json(url: str, payload: dict[str, Any]) -> object:
                 if response.status == 429:
                     raise IpRateLimited(f"hyperliquid request to {url} hit the IP rate limit")
                 response.raise_for_status()
+                if response.content_type != "application/json":
+                    # The venue sends no other type, so this body is not its answer.
+                    # A proxy page is the usual case. The venue was not reached, so
+                    # this is a failed send, not an unreadable body (ADR-0048 §1).
+                    raise ConnectionError(
+                        f"hyperliquid request to {url} failed: the answer is "
+                        f"{response.content_type}, not application/json"
+                    )
                 try:
-                    return await response.json()
+                    # The type is checked above, so aiohttp's own check is off.
+                    return await response.json(content_type=None)
                 except ValueError as exc:
                     # Only the decode is guarded. The body is already read, so
                     # text() sends nothing, and "replace" means it cannot raise.
                     raise UnreadableBody(url, await response.text(errors="replace")) from exc
     except aiohttp.ClientError as exc:
-        # Non-OSError client failures (an HTTP error status, a broken payload)
+        # Non-OSError client failures (an HTTP error status, a body cut short)
         # join the one failure vocabulary the connectivity guard keys on.
         raise ConnectionError(f"hyperliquid request to {url} failed: {exc}") from exc
     except TimeoutError as exc:
@@ -113,6 +124,10 @@ class WsConnection(Protocol):
 
     ``close_info`` says how the socket ended. It is ``None`` while the socket
     is open, and set once iteration has ended or a send has failed.
+
+    ``close()`` sends ``code`` and ``reason`` in its close frame. After it,
+    ``close_info`` reads them as ``closed_by="client"``, so the drop log can say
+    why we closed (#729).
     """
 
     @property
@@ -120,7 +135,7 @@ class WsConnection(Protocol):
 
     async def send(self, message: str) -> None: ...
 
-    async def close(self) -> None: ...
+    async def close(self, code: int = 1000, reason: str = "") -> None: ...
 
     def __aiter__(self) -> AsyncIterator[str]: ...
 
@@ -171,12 +186,16 @@ WS_PING_TIMEOUT_SECONDS = 20.0
 Such a close is the client's, with code 1011. The drop log says so (#686).
 The value matches the client's default, so behavior does not change."""
 
-WS_CLOSE_TIMEOUT_SECONDS = 10.0
+WS_CLOSE_TIMEOUT_SECONDS = 2.0
 """How long the client waits for the peer to answer its close frame.
 
 After a keepalive timeout the peer is usually gone, so the socket ends only
-when this wait runs out. Pinned so a test can shorten it. The value matches the
-client's default, so behavior does not change."""
+when this wait runs out. Pinned so a test can shorten it.
+
+Lower than the client's 10 s default (#729). The feed closes a socket that has
+sent no market data, and that peer is often dead too. The reader ends only
+after this wait, so every second here delays the reconnect. A healthy venue
+answers a close in one round trip, well under 1 s."""
 
 
 async def open_websocket(url: str) -> WsConnection:
@@ -237,8 +256,8 @@ class _RealWsConnection:
             # apart from a bug (#672).
             raise ConnectionError(f"hyperliquid websocket closed: {exc}") from exc
 
-    async def close(self) -> None:
-        await self._connection.close()
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        await self._connection.close(code=code, reason=reason)
 
     def __aiter__(self) -> "_RealWsConnection":
         return self

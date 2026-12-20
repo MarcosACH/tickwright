@@ -28,8 +28,15 @@ class ManualClock:
         return datetime.fromtimestamp(self._now_ns / _NS_PER_SECOND, tz=UTC)
 
     async def sleep(self, seconds: float) -> None:
-        # Virtual: returns immediately, advancing time as if the wait elapsed.
-        self._now_ns += int(seconds * _NS_PER_SECOND)
+        """Move virtual time forward by ``seconds`` and return with no real wait.
+
+        Time passes for every waiter, as on a real clock. A ``sleep_until`` due
+        inside the sleep is released, and gets one turn before the sleeper goes
+        on. Without that, a timer due during a paper fill's latency fired only
+        at the next replay row, after the fill had already changed the position.
+        """
+        self.advance_to(self._now_ns + int(seconds * _NS_PER_SECOND))
+        await asyncio.sleep(0)
 
     async def sleep_until(self, ts_ns: int) -> None:
         """Park until virtual time crosses ``ts_ns`` — a pure waiter (ADR-0033).

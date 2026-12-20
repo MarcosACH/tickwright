@@ -225,7 +225,10 @@ An [[Event]] a [[Strategy]] emits expressing an order intent. Typed variants: **
 [[signal_id]] plus a `target_signal_id` naming the order to cancel — the strategy references the
 `signal_id` it emitted, and the engine re-derives the [[Client order id|cloid]]). A
 **`CancelAllSignal`** has its own seq'd [[signal_id]] and a symbol, and no target. It cancels the
-strategy's earlier orders on that symbol (ADR-0055). Each carries a
+strategy's earlier orders on that symbol (ADR-0055). A strategy can cancel only its own orders. A
+`CancelSignal` whose target another strategy placed changes nothing, and the engine reports it as a
+strategy bug (#740). A `CancelSignal` takes its symbol from its target, so the bus keeps it in
+order behind the place it cancels (#741). Each carries a
 deterministic [[signal_id]] so replays converge; the [[ExecutionManager]] consumes signals and
 turns each into an order saga. See ADR-0026.
 _Avoid_: order request, command (the bus has no command pattern — a signal is just an event).
@@ -238,9 +241,12 @@ pure function of strategy state — never random.** The `SignalId` value object 
 is the single owner of this format: `Signal.signal_id` composes it (`render`) and seq
 high-water recovery reads it back (`parse`), so the wire form and the recovery read can never
 drift. See ADR-0006. The store also keeps a per-strategy seq record that only goes up. The
-[[SignalEmitter]] writes each seq there before it publishes the signal, and the high-water reads
-that record too. So a restart never reuses a sent seq, even one the crash left unhandled
-(ADR-0016, ADR-0055).
+[[SignalEmitter]] writes each seq there before it publishes the signal. Each order write also
+raises it to the order's place and cancel seqs. So the record is never below any stored order,
+and the high-water is the record alone (#734). A restart never reuses a sent seq, even one the
+crash left unhandled (ADR-0016, ADR-0055). `Order.consumed_seq` is the higher of the order's place
+and cancel seqs. An `Order` refuses a malformed id with `InvariantViolation` when it is built or
+gets a cancel, because each write reads the seq from it (#734).
 _Avoid_: signal uuid, request id.
 
 **SignalEmitter**:
@@ -286,6 +292,7 @@ _Avoid_: database, persistence layer (fine informally), repository.
 The in-memory read-model of current order/position state — a **write-through projection** of
 the durable order store, not the source of truth. Rebuilt from the store on restart. Answers
 "what is true now"; the store answers "how did we get here." See ADR-0009.
+It holds only working orders. A lookup for a finished order reads the store (#728).
 _Avoid_: source of truth, database (the durable store is the truth; the cache projects it).
 
 **Checkpointer**:
@@ -363,8 +370,9 @@ _Avoid_: empty result, no orders (the whole point is that these differ from a fa
 The three-member vocabulary the [[Connectivity guard]] answers with, and the whole of what a
 caller needs to decide **how much** one order's failure costs. `SEND_FAILED`: no body arrived,
 so the venue may be unreachable — the pass stops, since every order behind this one would pay a
-30s request timeout to learn the same thing. `UNREADABLE_BODY`: a body arrived and could not be
-read, from a venue that is up and answering at full speed — that order alone is skipped, its
+30s request timeout to learn the same thing. A body the venue did not send counts as no body.
+An HTML page from a proxy is one, at any status. It means the venue was not reached (#720).
+`UNREADABLE_BODY`: a body arrived and could not be read, from a venue that is up and answering at full speed — that order alone is skipped, its
 per-cloid span runs, and the pass carries on. `RATE_LIMITED_IP`: the venue answered HTTP 429
 because this IP is over its rate limit. Every other read would be refused too, so the pass stops,
 as on `SEND_FAILED` (ADR-0056). All are still "not venue truth"; none is ever a view. The span is what makes the durable case escape the transient verdict: staying unreadable
@@ -644,6 +652,14 @@ never against one; a stale mark **freezes**
 at its last value, a wholly-absent mark makes the mark-dependent Tier-2 reads **`None`** (never a
 fabricated flat). Prices are `Decimal`. See ADR-0039, ADR-0034, ADR-0027.
 _Avoid_: oracle price (a different venue price — used for funding, not margining), mid, index price.
+
+**Mark outage**:
+A span in which a symbol the engine trades gets no new [[MarkTick]] for longer than
+`mark_stale_after_seconds`. It starts with `feed.mark_stale` and ends with `feed.mark_resumed`,
+which carries its length. It changes no order decision. See ADR-0039.
+A mark too old for the account check (`mark_max_age_seconds`, 10 s) is not an outage. It only
+holds back an account alert, counted on `suppressed` (ADR-0040 §6).
+_Avoid_: feed down, socket dropped (a dropped socket that reconnects fast is not an outage).
 
 **Conflation**:
 Shedding stale market data under backpressure by keeping only the **latest value per stream per

@@ -20,6 +20,13 @@ A durable event-capture log, where present, is a separate, optional
 audit/verification/deterministic-backtest capability (run manifests, hash verification), not
 the live system-of-record.
 
+**(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the cache holds only
+working orders.** A finished order leaves the cache when it is checkpointed. A restart loads only
+the orders not in a terminal state. The store keeps the full history. When memory does not hold an
+order, `Cache.get_order` reads the store. So a late venue report, a redelivered signal, the stray
+pass and flatten still find a finished order. Memory stays the same size however long the engine
+runs. The cost is one store read by cloid for each new signal, which always misses memory.**)**
+
 ## Consequences
 
 - Layering is **durable store (truth) → Cache (write-through projection) → bus (propagation)**,

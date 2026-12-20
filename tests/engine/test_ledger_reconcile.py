@@ -4354,9 +4354,8 @@ def test_a_stale_mark_suppresses_the_alert_and_is_counted_on_the_record() -> Non
     behavior 1's — a 0.002 long entered at 64809 and marked at 65000 against a
     venue pricing it at 1.000 — which alerts on all four at a fresh mark;
     the only thing this case changes is a clock 90 seconds past the mark's
-    stamp, against the 60-second horizon #142 measured skew over. Beyond it
-    there is no evidence a band could be built from, so the figure is not banded
-    wider, it is not alerted at all.
+    stamp, past the 10-second default, the oldest mark the check judges (#730).
+    Past it the figure is not banded wider, it is not alerted at all.
     """
     store = SQLiteStore(":memory:")
     keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + 90 * _NS_PER_SECOND))
@@ -4379,6 +4378,44 @@ def test_a_stale_mark_suppresses_the_alert_and_is_counted_on_the_record() -> Non
     assert _alerts(logs) == []
     record = _recorded(logs)
     assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, 4, 0)
+
+
+@pytest.mark.parametrize(
+    ("age_ns", "alerted", "suppressed"),
+    [
+        pytest.param(10 * _NS_PER_SECOND, 4, 0, id="exactly-10s-alerts"),
+        pytest.param(10 * _NS_PER_SECOND + 1, 0, 4, id="just-over-10s-is-suppressed"),
+        pytest.param(26 * _NS_PER_SECOND, 0, 4, id="soak-2026-12-04-26s-is-suppressed"),
+    ],
+)
+def test_the_default_mark_age_edge_sits_at_10_seconds(
+    age_ns: int, alerted: int, suppressed: int
+) -> None:
+    """A mark exactly 10 s old is still judged. One nanosecond more is not (#730).
+
+    The 26 s row is the 2026-12-04 soak pass. Engine B logged
+    ``valuation.divergence`` at a BTC mark 26.3 s old. The whole gap was the
+    price move over those 26 s, not an accounting error. Past 10 s a healthy
+    feed would have sent a newer mark, so the figure is counted on
+    ``suppressed`` instead of alerted.
+
+    The same book as the case above, with only the clock moved.
+    """
+    store = SQLiteStore(":memory:")
+    keeper = _ledger(store, equity="100000", clock=ManualClock(_MARK_TS_NS + age_ns))
+    projection = keeper.portfolio
+    _book_fill(projection, quantity="0.002", price="64809")
+    _mark(projection, "BTC", "65000")
+    venue = _held("100001.000", ("BTC", "0.002", "1.000"))
+    cycle = LedgerReconciliation(exchange=_AccountVenue(venue), checkpointer=keeper)
+
+    with capture_events() as logs:
+        divergences = asyncio.run(cycle.reconcile_account())
+
+    assert divergences is not None
+    assert len(_alerts(logs)) == alerted
+    record = _recorded(logs)
+    assert (record["tier_2"], record["suppressed"], record["unvalued"]) == (4, suppressed, 0)
 
 
 def test_a_stale_cross_mark_suppresses_the_maintenance_finding() -> None:
@@ -4512,7 +4549,7 @@ def test_a_stale_mark_for_a_symbol_traded_back_to_flat_silences_nothing() -> Non
 
     Two marks of different ages is what makes the case discriminating. ETH was
     bought and sold back to flat and its mark is 90 seconds old, past the
-    60-second horizon; BTC is genuinely held and its mark was stamped at the
+    10-second horizon; BTC is genuinely held and its mark was stamped at the
     clock this pass reads, so BTC alone can never explain a suppression. What is
     pinned is that every alert still fires and ``suppressed`` is zero — a pass
     that suppresses here is reporting a dead symbol's staleness as the live

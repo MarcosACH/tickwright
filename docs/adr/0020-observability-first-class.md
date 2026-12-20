@@ -79,6 +79,28 @@ An event also goes in `WARNINGS` when the engine heals it by itself but a repeat
 operator. Each one must be visible, or nobody can see the pattern. `venue.socket_dropped` is the
 third. One dropped socket needs nothing. A drop about once a minute means the socket is not kept
 open.**)**
+**(Extended by [#717](https://github.com/MarcosACH/tickwright/issues/717):**
+`feed.mark_stale` is the fourth event in `WARNINGS`. The engine keeps running on old marks, but an
+operator must find out why the feed went quiet. Its pair `feed.mark_resumed` is `info`, because
+the feed came back by itself (ADR-0039).**)**
+**(Extended by [#726](https://github.com/MarcosACH/tickwright/issues/726):**
+`venue.reconnect_failed` is the fifth event in `WARNINGS`. It logs once per failed reconnect, with
+`down_seconds` since the drop. A reconnect fails when the connect is refused, or when the venue
+closes the new socket before the subscribe goes out (#674). A try that fails after a stop logs
+nothing, because a shutdown is not an outage. The funding socket is quiet between hourly payments,
+so it has no stale mark to show an outage. This record is the only sign that it cannot come
+back.**)**
+**(Extended by [#737](https://github.com/MarcosACH/tickwright/issues/737):**
+`venue.reconnected` pairs with `venue.reconnect_failed`, as `feed.mark_resumed` pairs with
+`feed.mark_stale`. It is `info`, because the socket came back by itself. It logs once, when a new
+socket is subscribed after at least one failed try. `down_seconds` runs from the drop to that
+subscribe, so the operator can read how long the outage lasted. A reconnect that works on its
+first try logs nothing new. Testnet drops every socket after about 11 minutes (#686), and that
+drop already logs `venue.socket_dropped`.**)**
+**(Extended by [#740](https://github.com/MarcosACH/tickwright/issues/740):**
+`strategy.foreign_cancel` is the sixth event in `WARNINGS`. A strategy sent a cancel for another
+strategy's order. The `ExecutionManager` ignores it, so nothing moves. But the strategy has a bug,
+and this line is the only sign of it. It logs for a finished order too.**)**
 
 ## Coverage requirement
 

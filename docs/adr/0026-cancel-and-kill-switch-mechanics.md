@@ -25,6 +25,15 @@ cancel that never reached the venue can be retried. The seam call becomes `excha
 a list, and a single cancel sends a list of one. Decided in
 [#415](https://github.com/MarcosACH/tickwright/issues/415).**)**
 
+**(Amended by [#741](https://github.com/MarcosACH/tickwright/issues/741) — a cancel takes its
+symbol from its target:** the strategy calls `cancel(target_signal_id=...)` and passes no symbol.
+The bus orders events per symbol only. A cancel on another symbol could reach the engine before
+its place on Kafka. The engine would then know no order to cancel, and the order would rest. We
+chose this over refusing a mismatched cancel in the `ExecutionManager`. That check cannot fire when
+the cancel arrives first, so it cannot close the race. `CancelSignal` keeps its `symbol` field,
+because the symbol is the bus key and part of the cancel's own `signal_id`. A malformed target
+raises `ValueError` in the emitter and uses no seq.**)**
+
 ## In-flight cancels resolve via a `cancel_requested` marker, not a `CANCELLING` state
 
 ADR-0007 models cancel as `LIVE → CANCELLED` with **no `CANCELLING` state**. But a cancelled order
