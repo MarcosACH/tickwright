@@ -71,7 +71,7 @@ RECORD_UPDATE_COLUMNS: tuple[str, ...] = tuple(
     column for column in RECORD_COLUMNS if column not in RECORD_KEY_COLUMNS
 )
 
-# What ``get_order`` / ``all_orders`` select to rebuild an ``Order`` — every
+# What ``get_order`` / ``all_orders`` / ``open_orders`` select to rebuild an ``Order`` — every
 # column but ``history``, which recovery does not consult.
 READ_COLUMNS: tuple[str, ...] = RECORD_COLUMNS[:-1]
 

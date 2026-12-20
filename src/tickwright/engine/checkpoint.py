@@ -185,14 +185,15 @@ class Checkpointer:
         self._cache.rebuild()
 
     def raise_seq(self, strategy_id: str, seq: int) -> None:
-        """Make a sent seq durable, then project it (ADR-0016, ADR-0055).
+        """Make a sent seq durable (ADR-0016, ADR-0055).
 
         Every emitter the engine builds writes here before it publishes. The
-        manager writes a handled cancel all's seq here too.
+        manager writes a handled cancel all's seq here too. No read-model holds
+        seqs, so there is nothing to project (issue #728).
 
         A failed write already raises ``InvariantViolation`` that names
         ``raise_seq``, so there is nothing to relabel here."""
-        self._cache.raise_seq(strategy_id, seq)
+        self._store.raise_seq(strategy_id, seq)
 
     def checkpoint(self, order: Order) -> None:
         """Make a **non-fill** transition durable, then project it.

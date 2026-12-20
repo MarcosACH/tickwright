@@ -1201,6 +1201,69 @@ def test_cancel_signal_for_an_unknown_order_is_a_benign_no_op() -> None:
     assert order_events == []
 
 
+def _foreign_cancel_signal(target_signal_id: str) -> CancelSignal:
+    """A cancel from strategy ``other`` for an order it did not place (#740)."""
+    return CancelSignal(
+        ts_event=1_000,
+        ts_init=1_000,
+        strategy_id="other",
+        symbol="BTC",
+        seq=5,
+        target_signal_id=target_signal_id,
+    )
+
+
+def test_a_strategy_cannot_cancel_another_strategys_order() -> None:
+    bus, _, store, order_events = _harness()
+
+    async def scenario() -> None:
+        await bus.publish(_tick("42000"))
+        await bus.publish(_limit_signal("41000"))  # trivial's order rests LIVE
+        # A signal_id is deterministic, so "other" can build trivial's by hand.
+        await bus.publish(_foreign_cancel_signal("trivial:BTC:1"))
+
+    asyncio.run(scenario())
+
+    assert not any(isinstance(event, OrderCancelled) for event in order_events)
+    record = store.get_order(derive_cloid("trivial:BTC:1"))
+    assert record is not None
+    assert record.state is OrderState.LIVE
+    assert record.cancel_requested is False
+    assert record.cancel_signal_id is None
+    # The foreign seq is never written onto the owner's record.
+    assert store.seq_high_water() == {"trivial": 1}
+
+
+@pytest.mark.parametrize("filled", [False, True], ids=["live_target", "filled_target"])
+def test_a_foreign_cancel_is_reported_as_a_strategy_bug(filled: bool) -> None:
+    bus, _, store, _ = _harness()
+    cloid = derive_cloid("trivial:BTC:1")
+
+    async def scenario() -> None:
+        await bus.publish(_tick("42000"))
+        await bus.publish(_limit_signal("41000"))  # rests LIVE
+        if filled:
+            # The bug is the same whether or not the order is still open.
+            await bus.publish(_fill_report(cloid, trade_id="v1", quantity="0.5"))
+        await bus.publish(_foreign_cancel_signal("trivial:BTC:1"))
+
+    with capture_events() as events:
+        asyncio.run(scenario())
+
+    # Without this, a fill that never applied would leave the order LIVE and
+    # the filled case would prove nothing new.
+    record = store.get_order(cloid)
+    assert record is not None
+    assert record.state is (OrderState.FILLED if filled else OrderState.LIVE)
+    lines = [e for e in events if e["event"] == "strategy.foreign_cancel"]
+    assert len(lines) == 1
+    assert lines[0]["log_level"] == "warning"
+    assert lines[0]["strategy_id"] == "other"
+    assert lines[0]["target_signal_id"] == "trivial:BTC:1"
+    assert lines[0]["owner_strategy_id"] == "trivial"
+    assert lines[0]["cloid"] == cloid
+
+
 def _cancel_all_signal(*, seq: int) -> CancelAllSignal:
     return CancelAllSignal(
         ts_event=1_000, ts_init=1_000, strategy_id="trivial", symbol="BTC", seq=seq
@@ -1493,18 +1556,31 @@ async def _record(sink: list, event: object) -> None:
     sink.append(event)
 
 
-def test_a_restart_rebuilt_cache_dedups_a_redelivered_place_signal() -> None:
-    # First life: a GTC LIMIT rests on the book — a durable non-terminal saga.
+@pytest.mark.parametrize(
+    ("signal", "state"),
+    [
+        # A GTC limit rests, so the restart loads it back into memory.
+        (_limit_signal("41000"), OrderState.LIVE),
+        # A market order fills, so the restart leaves it in the store. Only the
+        # store read finds it. Without that read, the venue gets a second real
+        # order under the same cloid (issue #728).
+        (_market_signal(), OrderState.FILLED),
+    ],
+    ids=["working", "finished"],
+)
+def test_a_restart_rebuilt_cache_dedups_a_redelivered_place_signal(
+    signal: PlaceSignal, state: OrderState
+) -> None:
     bus, _, store, _ = _harness()
     cloid = derive_cloid("trivial:BTC:1")
 
     async def first_life() -> None:
         await bus.publish(_tick("42000"))
-        await bus.publish(_limit_signal("41000"))
+        await bus.publish(signal)
 
     asyncio.run(first_life())
     record = store.get_order(cloid)
-    assert record is not None and record.state is OrderState.LIVE
+    assert record is not None and record.state is state
 
     # Crash: every in-memory component dies; only the store survives. The
     # second life rebuilds the projection from it (ADR-0009 recovery step 2).
@@ -1530,7 +1606,7 @@ def test_a_restart_rebuilt_cache_dedups_a_redelivered_place_signal() -> None:
 
     # At-least-once redelivery of the same signal across the restart: the
     # rebuilt projection recognizes the cloid — never a second placement.
-    asyncio.run(bus2.publish(_limit_signal("41000")))
+    asyncio.run(bus2.publish(signal))
 
     assert second_life_events == []
     assert store.history(cloid) == history_before

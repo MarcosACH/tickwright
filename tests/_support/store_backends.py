@@ -22,6 +22,7 @@ from psycopg import sql
 
 from tickwright.adapters.store import SQLiteStore
 from tickwright.adapters.store.postgres import PostgresStore
+from tickwright.domain import Order, Store
 
 POSTGRES_DSN_ENV = "STORE_POSTGRES_DSN"
 
@@ -54,6 +55,12 @@ class SQLiteBackend:
         with closing(sqlite3.connect(self._path)) as conn, conn:
             conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
 
+    def run(self, statement: str) -> None:
+        """Age the backing file by one raw statement, for a past state that no
+        drop of a column can reach. Write it in SQL both backends accept."""
+        with closing(sqlite3.connect(self._path)) as conn, conn:
+            conn.execute(statement)
+
     def has_column(self, table: str, column: str) -> bool:
         """Whether the backing file's ``table`` carries ``column``, read past the store."""
         with closing(sqlite3.connect(self._path)) as conn:
@@ -83,6 +90,12 @@ class PostgresBackend:
                     sql.Identifier(table), sql.Identifier(column)
                 )
             )
+
+    def run(self, statement: str) -> None:
+        """Age the database by one raw statement, for a past state that no drop
+        of a column can reach. Write it in SQL both backends accept."""
+        with psycopg.connect(self._dsn, autocommit=True) as conn:
+            conn.execute(statement.encode())
 
     def has_column(self, table: str, column: str) -> bool:
         """Whether the database's ``table`` carries ``column``, read past the store."""
@@ -129,9 +142,18 @@ class PostgresBackend:
         it is the cheaper side: a too-narrow list corrupts test results silently,
         while a too-wide one can only destroy data the suite was already told to
         treat as disposable.
+
+        It truncates before the store opens too. A first use backfills from the
+        rows a failed test left behind, and a malformed one would refuse the open
+        and break every later test on this server (#734).
         """
+        self._truncate()
         with PostgresStore(self._dsn) as store:
             store.has_orders()
+        self._truncate()
+
+    def _truncate(self) -> None:
+        """Empty every table this database holds, read from its catalog."""
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             tables = [
                 name
@@ -169,3 +191,12 @@ def resolve_backend(name: str, sqlite_path: Path) -> SQLiteBackend | PostgresBac
             return backend
         case unknown:
             raise ValueError(f"unknown store backend {unknown!r}")
+
+
+def all_orders(store: Store) -> list[Order]:
+    """Every saga ``store`` holds, finished ones included.
+
+    The engine never reads the whole history, so this is not a ``Store`` member
+    (issue #728). Both real backends still have it, for tests like these."""
+    assert isinstance(store, SQLiteStore | PostgresStore), type(store)
+    return store.all_orders()

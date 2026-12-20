@@ -696,6 +696,7 @@ ALARM_EVENTS = (
     "engine.stop_hook_failed",
     "strategy.error",
     "strategy.snapshot_incompatible",
+    "strategy.foreign_cancel",
     "order.rejected",
     "order.denied",
     "order.failed",
@@ -717,6 +718,10 @@ ALARM_EVENTS = (
     "exchange.order_rejected",
     # One drop is normal. A drop about once a minute is the #672 regression.
     "venue.socket_dropped",
+    # A socket could not reconnect after a drop (#726).
+    "venue.reconnect_failed",
+    # The feed sent no mark for a traded symbol past the threshold (#717).
+    "feed.mark_stale",
 )
 
 

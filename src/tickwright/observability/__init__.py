@@ -17,6 +17,9 @@ where its record is about one order it names that ``cloid`` as a field of its
 own.
 """
 
+from datetime import UTC, datetime, timedelta
+from typing import Final
+
 import structlog
 
 from .catalog import FIELDS, WARNINGS, NamedEvent
@@ -24,6 +27,17 @@ from .catalog import FIELDS, WARNINGS, NamedEvent
 _log = structlog.get_logger("tickwright")
 
 _CATALOG = frozenset(NamedEvent)
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def utc_iso(ts_ns: int) -> str:
+    """``ts_ns`` in the shape of the log line's own timestamp, to the microsecond.
+
+    An event field that holds a time uses it, so every time in the log reads
+    the same. Integer arithmetic, because a float of epoch seconds loses the
+    microseconds."""
+    instant = _EPOCH + timedelta(microseconds=ts_ns // 1_000)
+    return instant.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def named_event(name: NamedEvent | str, /, **fields: object) -> None:
@@ -60,4 +74,4 @@ def named_event(name: NamedEvent | str, /, **fields: object) -> None:
         _log.info(str(name), **fields)
 
 
-__all__ = ["NamedEvent", "named_event"]
+__all__ = ["NamedEvent", "named_event", "utc_iso"]

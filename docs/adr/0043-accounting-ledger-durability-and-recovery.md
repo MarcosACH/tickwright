@@ -210,6 +210,13 @@ The cost is losing native SQL aggregation on the production-parity backend — n
 
 A version table was **rejected as speculative machinery** for a change that does not need it. The cost is named rather than hidden: the first *non-additive* change will need per-backend handling, because Postgres has `ALTER TABLE … ADD COLUMN IF NOT EXISTS` and SQLite does not.
 
+**(Amended by [#734](https://github.com/MarcosACH/tickwright/issues/734): one data upgrade has a
+done marker.** The seq record backfill must run once per store, not on every boot. No missing
+column can signal it, because every store opened by v0.5.0 or later already has `seq_records`.
+So both SQL stores have a `store_upgrades` table with one row per data upgrade that has run. It is
+not a version table. It has no version numbers and no ordering, and it records one backfill. The
+rejection of a migration framework above still stands. See ADR-0016's #734 amendment.**)**
+
 **The data hazard is paper-only, and it is refused.** An existing paper store carries an `orders` table full of filled orders. After the upgrade it would gain an empty ledger, seed genesis from config, and report a flat account with full cash — silently ignoring every fill it ever recorded. That ledger **cannot** be backfilled: replaying `orders` to rebuild positions is event-sourced recovery through the back door (§1, ADR-0009), and it would not even work, because the per-fill fee only exists on the event as of ADR-0036 and funding did not exist at all — the fee and funding lines would be permanently zero and wrong.
 
 So an `orders` table with rows and **no `account` row** is a startup **refusal** on the paper path, reported by §10's check — `has_orders() and load_account() is None` (§9), gated on the path predicate §10 names — with the same remedy. It converts a silently wrong ledger into a loud failure. On live the same state is legitimate and self-correcting — ADR-0042 §6 creates the row, now at §6's barrier step, and positions heal from venue truth — so the refusal is paper-only, for the same reason atomicity was in §4: no venue to heal from. **The gate is not optional**: applied unconditionally, this condition would fail-fast a live store that predates the ledger, which is a state this ADR calls legitimate one sentence up.
@@ -260,6 +267,12 @@ order. Decided in
 **`genesis_ts_ns` takes no argument of its own, because it rides `Account` like its two immutable siblings.** §3's opening instant is the third field of the account row that every write carries and no write moves — `account_id` and `genesis_collateral` are already exactly that — so it needs no parameter here any more than they do. A fill's caller does not invent the value: the aggregate is restored by `recover()` (or built once at genesis) and mutated by `apply()`, so what rides the call is the value the store handed back. The store writes all three on `INSERT` and excludes them from the upsert's update list, which is what §3's "written once, with the row; never updated" means in DDL. **`load_account()` therefore surfaces it**, and that is what keeps §7's shared contract suite the gate rather than a per-backend `SELECT`: the never-updated rule is assertable through the Protocol on both stores — open the ledger at `t₁`, checkpoint a fill at `t₂`, read the account back and find `genesis_ts_ns` still `t₁` while `ts_ns` has moved. A column no read surfaces is one the two backends could disagree about unobserved, which is the one outcome §7 exists to prevent.
 
 **`has_orders()` is the other half of that refusal, and it is a fourth member rather than a reuse of `all_orders()`.** §10 runs the check before `cache.rebuild()`, and `all_orders()` is precisely the mass-read that rebuild performs — answering an existence question with it would deserialize every saga in the store twice on every start, on the recovery path where the engine is least able to afford it. The condition asks whether *any* order history exists, which is `SELECT 1 … LIMIT 1` on both backends. A `bool` also keeps the check honest about what it is entitled to know: nothing about the orders themselves, which belong to the `Cache`'s recovery, not the ledger's.
+
+**(Amended by [#728](https://github.com/MarcosACH/tickwright/issues/728): the rebuild no longer
+reads `all_orders()`.** It reads `open_orders()`, the working orders only. `has_orders()` is still
+the right question here. A store whose orders have all finished still has a history, and
+`open_orders()` would read it as empty. `all_orders()` is no longer a `Store` member, because the
+engine never reads the whole history.**)**
 
 `all_positions()` returns the unattributed partition **unfiltered**. ADR-0034's Σ-invariant — Σ per-strategy signed size = account net = venue `szi` — holds by construction only if the partition is restored with everything else, so filtering belongs at the `Portfolio` seam (ADR-0041 §5 keeps it off the strategy API) and never in the store. That also keeps the partition visible on `PortfolioProjection`'s concrete surface, which ADR-0041 §8 reserves for telemetry and CLI.
 

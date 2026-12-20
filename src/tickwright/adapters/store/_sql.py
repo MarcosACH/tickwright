@@ -25,11 +25,13 @@ from types import TracebackType
 from typing import Any, ClassVar, Concatenate, Protocol, Self
 
 from tickwright.domain import (
+    TERMINAL_STATES,
     Account,
     KillSwitchState,
     Order,
     OrderState,
     Position,
+    consumed_seq,
 )
 
 from ._durability import durable
@@ -49,6 +51,11 @@ from ._records import (
     restore_position,
     upserts_for,
 )
+
+# A row in ``store_upgrades`` marks one data upgrade as done, so it runs once
+# per store and not on every boot (#734, ADR-0043 §8).
+SEQ_BACKFILL = "seq_backfill"
+SEQ_BACKFILL_DONE = f"SELECT 1 FROM store_upgrades WHERE name = '{SEQ_BACKFILL}'"
 
 
 class _Rows(Protocol):
@@ -129,6 +136,11 @@ class SqlStore(ABC):
                 self._execute(f"ALTER TABLE orders ADD COLUMN {column} {declaration}")
             if missing:
                 self._backfill(missing)
+            if self._one(SEQ_BACKFILL_DONE) is None:
+                self._backfill_seq_records()
+                self._execute(
+                    f"INSERT INTO store_upgrades (name) VALUES ({self._p})", (SEQ_BACKFILL,)
+                )
         self._schema_ready = True
 
     def _backfill(self, columns: Sequence[str]) -> None:
@@ -150,6 +162,20 @@ class SqlStore(ABC):
                 self._executemany(
                     f"UPDATE orders SET {column} = {self._p} WHERE cloid = {self._p}", updates
                 )
+
+    def _backfill_seq_records(self) -> None:
+        """Raise each strategy's seq record to the seqs its stored orders consumed.
+
+        Runs once per store. Before v0.5.0 an order could consume a seq that no
+        record holds (#442). Since #734 every order write raises the record, so
+        after this the high-water reads the records alone."""
+        rows = self._execute("SELECT strategy_id, signal_id, cancel_signal_id FROM orders")
+        high_water: dict[str, int] = {}
+        for strategy_id, signal_id, cancel_signal_id in rows.fetchall():
+            seq = consumed_seq(signal_id, cancel_signal_id)
+            high_water[strategy_id] = max(high_water.get(strategy_id, 0), seq)
+        for strategy_id, seq in high_water.items():
+            self._raise_seq(strategy_id, seq)
 
     @abstractmethod
     def _has_column(self, table: str, column: str) -> bool:
@@ -191,6 +217,9 @@ class SqlStore(ABC):
         row = self._one(f"SELECT history FROM orders WHERE cloid = {self._p}", (order.cloid,))
         history = next_history(row[0] if row else None, order.state, ts_ns)
         self._execute(self._upserts.order, record_values(order, history=history))
+        # The record must cover every stored order, whatever path wrote it. So
+        # the high-water reads the records alone and never scans the orders (#734).
+        self._raise_seq(order.strategy_id, order.consumed_seq)
 
     @_member
     def get_order(self, cloid: str) -> Order | None:
@@ -202,8 +231,25 @@ class SqlStore(ABC):
 
     @_member
     def all_orders(self) -> list[Order]:
-        """Rebuild every checkpointed saga — the recovery mass-read (ADR-0009)."""
+        """Rebuild every checkpointed saga, finished ones included.
+
+        Not a ``Store`` member. The engine never reads the whole history, so a
+        new backend does not owe it (issue #728). Tests and audits read it here."""
         rows = self._execute(f"SELECT {READ_COLUMN_LIST} FROM orders ORDER BY cloid").fetchall()
+        return [restore_order(row) for row in rows]
+
+    @_member
+    def open_orders(self) -> list[Order]:
+        """Rebuild every saga not yet in a terminal state — the boot's read.
+
+        It names the terminal states rather than the open ones, so a state added
+        later is loaded, not lost."""
+        terminal = sorted(state.value for state in TERMINAL_STATES)
+        marks = ", ".join(self._p for _ in terminal)
+        rows = self._execute(
+            f"SELECT {READ_COLUMN_LIST} FROM orders WHERE state NOT IN ({marks}) ORDER BY cloid",
+            terminal,
+        ).fetchall()
         return [restore_order(row) for row in rows]
 
     @_member
@@ -246,16 +292,24 @@ class SqlStore(ABC):
         The ``WHERE`` makes a lower seq a no-op. Both backends read this one
         statement, so neither can let the record go down."""
         with self._transaction():
-            self._execute(
-                f"INSERT INTO seq_records (strategy_id, seq) VALUES ({self._p}, {self._p}) "
-                "ON CONFLICT (strategy_id) DO UPDATE SET seq = EXCLUDED.seq "
-                "WHERE EXCLUDED.seq > seq_records.seq",
-                (strategy_id, seq),
-            )
+            self._raise_seq(strategy_id, seq)
+
+    def _raise_seq(self, strategy_id: str, seq: int) -> None:
+        """``raise_seq``'s one statement, inside the caller's transaction."""
+        self._execute(
+            f"INSERT INTO seq_records (strategy_id, seq) VALUES ({self._p}, {self._p}) "
+            "ON CONFLICT (strategy_id) DO UPDATE SET seq = EXCLUDED.seq "
+            "WHERE EXCLUDED.seq > seq_records.seq",
+            (strategy_id, seq),
+        )
 
     @_member
-    def seq_records(self) -> dict[str, int]:
-        """Every strategy's seq record. A strategy never written has no entry."""
+    def seq_high_water(self) -> dict[str, int]:
+        """The highest seq each strategy consumed: its seq record.
+
+        Every order write raises the record, and ``_ready`` backfills a store
+        older than that once. So one row per strategy answers, and the read
+        does not grow with the order history (#734)."""
         rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
         return {strategy_id: int(seq) for strategy_id, seq in rows}
 
@@ -306,9 +360,9 @@ class SqlStore(ABC):
     @_member
     def has_orders(self) -> bool:
         """Whether any saga history exists at all — the existence question the
-        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). Answering
-        it with ``all_orders()`` would deserialize every saga in the store twice
-        on every start, on the recovery path."""
+        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). A store
+        whose orders have all finished still has a history, so ``open_orders()``
+        cannot answer it (issue #728)."""
         return self._one("SELECT 1 FROM orders LIMIT 1") is not None
 
     @_member

@@ -96,7 +96,7 @@ class SingleShotLimitStrategy:
             # A deadline is only set by a place, so a missing id is a broken assumption.
             raise InvariantViolation("cancel path reached before a signal was placed")
         self._cancelled = True
-        await self._emitter.cancel(symbol=self._symbol, target_signal_id=self._placed_signal_id)
+        await self._emitter.cancel(target_signal_id=self._placed_signal_id)
 
     async def on_order_event(self, event: OrderEvent) -> None:
         if isinstance(event, OrderFilled):
