@@ -90,9 +90,9 @@ Two checks, in this order. For each finding, write a structured comment (see [Co
 
 **Spec check.** Compare the diff with the linked issue from step 1. Its acceptance criteria are the list to check against. Look for three things:
 
-- **Missing or partial.** A requirement the issue asks for that the diff does not deliver, or delivers only in part. Merging would close the issue with the work undone, so this is BLOCKING.
+- **Missing or partial.** A requirement the issue asks for that the diff does not deliver, or delivers only in part. Merging would close the issue with the work undone, so this is BLOCKING. Work the parent PRD defers to a later slice is not missing, so do not flag it.
 - **Built wrong.** A requirement that looks delivered, but the code does something different. This is BLOCKING.
-- **Not asked for.** Behavior in the diff that the issue did not ask for. This is WARN, because one PR per issue keeps a revert small. Work the parent PRD defers to a later slice is not a finding here.
+- **Not asked for.** Behavior in the diff that the issue did not ask for. This is WARN, because one PR per issue keeps a revert small.
 
 Quote the issue line in the finding's **Why**. Use `Category: spec`. A clean code check can hide a wrong feature, so do not skip this check when the code looks good.
 
