@@ -102,14 +102,40 @@ Give ruff, mypy, lint-imports and pytest, with the pytest counts. Say which test
 
 ## Visuals
 
-A visual is optional. Use one only when a flow or a structure changed. Keep it small, for example a
-call tree with the changed lines marked:
+A visual is optional, and a small fix needs none. Use one only when a flow or a structure changed.
+Most PRs need at most one. Pick the smallest view that makes the point clear. Put it in Problem or
+Solution, next to the text it supports. Show only the calls, events and states the point needs.
 
-```text
-ExecutionManager._cancel
-  look up the target order
-+ sender is not the owner: log strategy.foreign_cancel and stop
-  set cancel_signal_id
+**Event order or a race.** Use a Mermaid sequence diagram. This one shows the race in #743:
+
+```mermaid
+sequenceDiagram
+    participant S as Strategy
+    participant B as Bus
+    participant E as Engine
+    S->>B: place, keyed BTC
+    S->>B: cancel, keyed ETH
+    B->>E: cancel
+    Note over E: No such order, so nothing is cancelled
+    B->>E: place
+    Note over E: The order keeps resting
+```
+
+**Order saga states.** Use a Mermaid state diagram. Show only the states the change touches, and
+label the arrow with the cause. This one shows the end state #632 set:
+
+```mermaid
+stateDiagram-v2
+    SUBMITTED --> CANCELLED: IOC order matched nothing (was REJECTED)
+```
+
+**Steps inside a function.** Use a call tree in a `diff` block, with the changed lines marked:
+
+```diff
+ ExecutionManager._cancel
+   look up the target order
++  sender is not the owner: log strategy.foreign_cancel and stop
+   set cancel_signal_id
 ```
 
 ## Release PRs
