@@ -11,7 +11,12 @@
       "Read(./**/*.pyc)",
       "Read(./**/*.egg-info/**)",
       "Read(./logs/**)",
-      "Read(./**/*.log)"
+      "Read(./**/*.log)",
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(!.env.example)",
+      "Read(./docs/private/**)",
+      "Read(*.db)"
     ]
   },
 
