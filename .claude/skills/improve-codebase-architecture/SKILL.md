@@ -97,7 +97,7 @@ This skill owns the PR opening step, the issue-link verification, and the `In Re
 
 1. **Confirm the PR base branch with the user before running `gh pr create`.** Never silently default to `main` or `master`, and never assume the branch's tracked upstream is the right merge target. Ask explicitly which branch the PR should merge into — examples: `main`, an in-flight epic branch like `feature/<epic-slug>`, or a parent slice's branch when the parent hasn't merged yet. Show the candidates you can see (the branch's actual fork point via `git merge-base`, the parent PRD's target branch if known, sibling slices' merge targets from recent `gh pr list --state merged` entries) and ask. Only after the user confirms, pass `--base <branch>` explicitly — do not omit the flag.
 
-2. **Open the PR** with `Closes #<n>` on the **first non-empty line** of the body, `--assignee @me`, and the initial state label `ralph:needs-review`. Example:
+2. **Open the PR** with `Closes #<n>` on the **first non-empty line** of the body, `--assignee @me`, and the initial state label `ralph:needs-review`. Write the body with the `pr` skill. Example:
    ```sh
    gh pr create -R MarcosACH/tickwright --base <base-branch> --assignee @me \
      --label ralph:needs-review --title "..." --body "..."
