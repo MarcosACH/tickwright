@@ -35,7 +35,7 @@ This skill is _informed_ by the project's domain model. The domain language give
 **Decide where to look before you look.** Deepening a module pays off when the module changes again, so weight the parts of the codebase that change often.
 
 - If the user named a module, subsystem or pain point, start there and skip the next step.
-- Otherwise read a long stretch of `git log --oneline --name-only` and find the hot spots: the files and packages that keep coming up. Point the exploration at those first. If the changes are scattered with no clear hot spot, widen the scan.
+- Otherwise count which files change most, and find the hot spots: the files and packages that keep coming up. Use `git log -300 --format= --name-only | grep . | sort | uniq -c | sort -rn | head -20`. The raw log is too long to read. Ignore files that change with everything, such as `uv.lock`. Point the exploration at those first. If the changes are scattered with no clear hot spot, widen the scan.
 
 Read the project's domain glossary and any ADRs in the area you're touching first.
 
