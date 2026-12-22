@@ -21,7 +21,7 @@ A **seam** is the public boundary you test at: the interface where you observe b
 
 **Test only at pre-agreed seams.** Before writing any test, write the seams under test down and confirm them with the user — no test is written at an unconfirmed seam. If the driving PRD already sketched its test seams (`/to-spec` does this), start from those and confirm they still hold. Agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case — prefer existing seams, and put any new one at the highest point you can.
 
-Ask: "What's the public interface, and which seams should we test?"
+Ask: "What's the public interface, and which seams should we test?" Give each proposed seam one line on what it catches and one on what it misses. The user can then judge the trade instead of approving a bare list.
 
 ## Anti-Pattern: Horizontal Slices
 
@@ -53,6 +53,12 @@ RIGHT (vertical):
 A **tautological test** recomputes its expected value the way the code does, so it passes by construction and can never disagree with the code. `assert fill_price(tick) == tick.price` when the implementation *is* `return tick.price`; a property test whose oracle is a copy of the function under test; a hand-derived snapshot computed with the same formula. These are green the moment they're written and stay green when the behavior breaks — worse than no test, because they read as coverage.
 
 Expected values must come from an **independent source of truth**: a known-good literal (`Decimal("50000")`), a worked example from the SPEC or an ADR, or a genuinely different computation. For a `hypothesis` property, assert an *invariant* the code doesn't compute the same way (duplicate-delivery convergence, a saga never leaving a legal state) — not the function's own output re-derived. See [tests.md](tests.md).
+
+## Anti-Pattern: Mock Drift
+
+**Mock drift** is a boundary fake that returns, raises or records something the real dependency never would. The test then passes against behavior that does not exist. A fake Hyperliquid response with a field the API never sends is the typical case. So is a fake exchange that accepts an order the venue would reject.
+
+Take the fake's behavior from an independent source of truth, the same rule as for expected values. Use a recorded real response, the pinned SDK's docs or types, or a contract test against the real service. See [mocking.md](mocking.md).
 
 ## Context budget
 
