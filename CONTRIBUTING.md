@@ -88,6 +88,7 @@ them when you change a skill.
 - One PR per issue, targeting `main`, with `Closes #<N>` in the body. Merging closes the issue.
   Never close it by hand.
 - Open with the problem, then the solution. Keep the diff focused.
+  The full body shape is in [`.claude/skills/pr/SKILL.md`](.claude/skills/pr/SKILL.md).
 
 ## Code style
 
