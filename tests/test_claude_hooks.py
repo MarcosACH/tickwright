@@ -1751,3 +1751,36 @@ class TestWiring:
         This suite runs out of that venv, so its absence is a real failure, not a skip."""
         assert _RUFF.is_file()
         assert os.access(_RUFF, os.X_OK)
+
+
+class TestReadDenyList:
+    """`no-excluded-reads` watches Bash only, so the `Read` tool meets the deny list alone.
+
+    For keys, private notes and store files, these rules are the only thing that stops a
+    `Read`. Claude Code cannot be driven from a test, so the rules are pinned here.
+    """
+
+    @staticmethod
+    def _deny() -> list[str]:
+        settings = json.loads((_HOOKS.parent / "settings.json").read_text())
+        return settings["permissions"]["deny"]
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            "Read(.env)",
+            "Read(.env.*)",
+            "Read(./docs/private/**)",
+            "Read(*.private.md)",
+            "Read(*.db)",
+        ],
+    )
+    def test_keys_private_notes_and_store_files_are_denied(self, rule: str) -> None:
+        assert rule in self._deny()
+
+    def test_the_env_example_stays_readable(self) -> None:
+        """`.env.*` also matches `.env.example`, the canonical variable reference. A `!`
+        rule carves a path back out, but only from the rules listed before it."""
+        deny = self._deny()
+        assert "Read(!.env.example)" in deny
+        assert deny.index("Read(!.env.example)") > deny.index("Read(.env.*)")
