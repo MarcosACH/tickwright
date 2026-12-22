@@ -80,9 +80,11 @@ Decide whether a revert fully undoes a bad merge.
 - **One-way door.** A revert does not undo it. Examples in this repo:
   - It writes stored data that an older version cannot read, or reads wrong (#752).
   - It changes the shape of an event, so stored events no longer replay the same way.
-  - It renames a `TICKWRIGHT_*` variable or changes its default.
-  - It breaks the strategy API, so user strategies fail (#743).
-  - It changes what the engine sends to a live venue.
+  - It renames a `TICKWRIGHT_*` variable or changes its default. Users who already changed their
+    config break again on the revert.
+  - It breaks the strategy API, so user strategies fail (#743). Users who already changed their
+    strategy break again on the revert.
+  - It changes what the engine sends to a live venue. A revert does not take back a filled order.
 
 The blast radius names who or what a bad merge reaches. Examples: paper only, live venue orders,
 user strategies, stored data, operator alerts.
@@ -112,9 +114,9 @@ ExecutionManager._cancel
 
 ## Release PRs
 
-A version bump uses another shape. Open with why the release is needed now. Then add
-`## Why MAJOR`, `## Why MINOR` or `## Why PATCH`, then `## Changes` and `## Checks` (#752). Add
-Merge danger when the release carries a one-way door. The release procedure is in
-[`docs/workflow/versioning.md`](../../../docs/workflow/versioning.md).
+A version bump uses another shape. Keep `Closes #<N>` on the first line. Then say why the release is
+needed now. Then add `## Why MAJOR`, `## Why MINOR` or `## Why PATCH`, then `## Changes` and
+`## Checks` (#752). Add Merge danger when the release carries a one-way door. The release procedure
+is in [`docs/workflow/versioning.md`](../../../docs/workflow/versioning.md).
 
 The idea for this skill comes from the `pr` skill in `mattpocock/skills`.
