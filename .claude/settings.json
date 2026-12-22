@@ -16,6 +16,7 @@
       "Read(.env.*)",
       "Read(!.env.example)",
       "Read(./docs/private/**)",
+      "Read(*.private.md)",
       "Read(*.db)"
     ]
   },

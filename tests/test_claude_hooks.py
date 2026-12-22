@@ -1767,7 +1767,13 @@ class TestReadDenyList:
 
     @pytest.mark.parametrize(
         "rule",
-        ["Read(.env)", "Read(.env.*)", "Read(./docs/private/**)", "Read(*.db)"],
+        [
+            "Read(.env)",
+            "Read(.env.*)",
+            "Read(./docs/private/**)",
+            "Read(*.private.md)",
+            "Read(*.db)",
+        ],
     )
     def test_keys_private_notes_and_store_files_are_denied(self, rule: str) -> None:
         assert rule in self._deny()
