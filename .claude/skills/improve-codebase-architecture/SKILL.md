@@ -32,6 +32,11 @@ This skill is _informed_ by the project's domain model. The domain language give
 
 ### 1. Explore
 
+**Decide where to look before you look.** Deepening a module pays off when the module changes again, so weight the parts of the codebase that change often.
+
+- If the user named a module, subsystem or pain point, start there and skip the next step.
+- Otherwise read a long stretch of `git log --oneline --name-only` and find the hot spots: the files and packages that keep coming up. Point the exploration at those first. If the changes are scattered with no clear hot spot, widen the scan.
+
 Read the project's domain glossary and any ADRs in the area you're touching first.
 
 Also pull the **open issues** on the tracker (`gh issue list --state open`, then `gh issue view <N>` for anything on-topic). The backlog is design context, not noise: a "deepening" that a planned slice already owns is not a finding — it's duplicate work, and the deferred stubs it touches are deliberate, not friction. Keep the on-topic issues in hand so you can validate every candidate against them in step 2.
