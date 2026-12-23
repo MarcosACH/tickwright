@@ -11,7 +11,7 @@ after each green.
   shape, it is not a smell. A seam with two implementations is the usual case.
 - **Read every place you cite.** Two blocks that look alike but change for different reasons are not
   duplicates.
-- **The fix must make the code simpler.** If it only moves the code, drop it.
+- **The fix must make the next change easier.** If it only moves the problem somewhere else, drop it.
 
 ## The list
 
