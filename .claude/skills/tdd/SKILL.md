@@ -17,11 +17,13 @@ See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking g
 
 ## Seams — where tests go
 
-A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. In this repo the seams are the ADR-0032 Protocols — `Strategy`, `MarketFeed`, `Exchange`, `EventBus`, `Store`, `Clock`, fill models — wired with their real lightweight implementations (`InMemoryBus`, `SQLiteStore(":memory:")`, `PaperExchange`, `ManualClock`, `ReplayFeed`). Tests live at seams, never against internals.
+A **seam** is where you test: the interface where you observe behavior without reaching inside. In this repo the seams are the ADR-0032 Protocols — `Strategy`, `MarketFeed`, `Exchange`, `EventBus`, `Store`, `Clock`, fill models — wired with their real lightweight implementations (`InMemoryBus`, `SQLiteStore(":memory:")`, `PaperExchange`, `ManualClock`, `ReplayFeed`). Tests live at seams, never against internals.
 
 **Test only at pre-agreed seams.** Before writing any test, write the seams under test down and confirm them with the user — no test is written at an unconfirmed seam. If the driving PRD already sketched its test seams (`/to-spec` does this), start from those and confirm they still hold. Agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case — prefer existing seams, and put any new one at the highest point you can.
 
 Ask: "What's the public interface, and which seams should we test?" Give each proposed seam one line on what it catches and one on what it misses. The user can then judge the trade instead of approving a bare list.
+
+Sometimes the shape of that interface is itself in question: how deep the module is, where the seam belongs, what the interface should expose. Then call the Skill tool with "codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, payoff and locality terms. It is a reference to consult, not a session to run.
 
 ## Anti-Pattern: Horizontal Slices
 
@@ -177,8 +179,7 @@ Before writing any code:
 - [ ] Confirm with user what interface changes are needed
 - [ ] **Confirm the seams under test up front** (see [Seams](#seams--where-tests-go)) — no test at an unconfirmed seam
 - [ ] Confirm with user which behaviors to test (prioritize)
-- [ ] Identify opportunities for [deep modules](deep-modules.md) (small interface, deep implementation)
-- [ ] Design interfaces for [testability](interface-design.md)
+- [ ] Call the Skill tool with "codebase-design". Identify opportunities for deep modules, and design interfaces for testability
 - [ ] List the behaviors to test (not implementation steps)
 - [ ] Get user approval on the plan
 - [ ] Write the approved plan to `.agents/plans/issue-<N>.md` (below; skip when `N` is underivable)

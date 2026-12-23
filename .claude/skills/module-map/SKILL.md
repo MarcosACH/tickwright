@@ -11,22 +11,11 @@ The PRD describes *what* to build. The module map describes *the shape* it lives
 
 ## Glossary
 
-Use these terms exactly. Consistent language is the point — don't drift into "component," "service," "API," or "boundary."
+Call the Skill tool with "codebase-design" for the architecture vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **payoff**, **locality**) and its principles. Use these terms exactly. Don't drift into "component," "service," "API," or "boundary."
 
-- **Module** — anything with an interface and an implementation (function, class, module, package, slice).
-- **Interface** — everything a caller must know to use the module: types, invariants, error modes, ordering, config. Not just the type signature.
-- **Implementation** — the code inside.
-- **Depth** — leverage at the interface: a lot of behaviour behind a small interface. **Deep** = high leverage. **Shallow** = interface nearly as complex as the implementation.
-- **Seam** — where an interface lives; a place behaviour can be altered without editing in place.
-- **Adapter** — a concrete thing satisfying an interface at a seam.
-- **Leverage** — what callers get from depth.
-- **Locality** — what maintainers get from depth: change, bugs, knowledge concentrated in one place.
+This skill runs before the code exists, so it uses its own variant of one principle:
 
-Key principles:
-
-- **Deletion test (upfront variant)**: imagine the module doesn't exist. If complexity scatters across N callers, the module earns its keep. If callers stay simple, it's a pass-through — collapse it.
-- **The interface is the test surface.**
-- **One adapter = hypothetical seam. Two adapters = real seam.** Don't introduce a seam without two real adapters in scope.
+- **Deletion test (upfront variant)**: imagine the module doesn't exist. If complexity scatters across N callers, the module earns its keep. If callers stay simple, it's a pass-through, so collapse it.
 
 ## Process
 
