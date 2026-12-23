@@ -86,7 +86,7 @@ A review must not declare `Merge: READY` on a diff that would fail CI — the co
 
 ### 3. Substantive pass
 
-Two checks, in this order. For each finding, write a structured comment (see [Comment Format](#comment-format)).
+Three checks, in this order. For each finding, write a structured comment (see [Comment Format](#comment-format)).
 
 **Spec check.** Compare the diff with the linked issue from step 1. Its acceptance criteria are the list to check against. Look for three things:
 
@@ -97,6 +97,14 @@ Two checks, in this order. For each finding, write a structured comment (see [Co
 Quote the issue line in the finding's **Why**. Use `Category: spec`. A clean code check can hide a wrong feature, so do not skip this check when the code looks good.
 
 **Code check.** Walk the diff against the [Python Checklist](#python-checklist) below.
+
+**Smell check.** Open [smells.md](smells.md) and check the whole diff against it, across all touched modules at once. The one-module cap from step 1 does not apply here. `/tdd` cleans up after each cycle, so look first for smells that build up across commits. The same logic added in two commits is the typical case.
+
+- A smell is a judgement call, so it is never BLOCKING. Use WARN when it makes a likely next change risky or harder. Use NIT for the rest.
+- A documented repo rule always wins over the list.
+- Flag only smells this diff adds or makes worse.
+- Use `Category: smell`. Name the smell in the title and cite every place it appears.
+- If the code also has a bug or breaks a documented rule, report that under its own category and severity.
 
 ### 4. Emit review
 
@@ -114,7 +122,7 @@ Every finding is a structured block. The implementing agent parses these IDs to 
 
 ```
 ### [SEVERITY] R### — path/to/file.py:LINE — Short title
-**Category**: spec | errors | typing | async | concurrency | performance | api | testing | tooling | docs | security
+**Category**: spec | errors | typing | async | concurrency | performance | api | testing | tooling | docs | security | smell
 **Why**: One sentence on the concrete failure mode (e.g., "bare except masks KeyboardInterrupt").
 **Fix**: One sentence with the prescribed change. Code snippet if non-obvious.
 **Status**: open
@@ -125,8 +133,8 @@ Every finding is a structured block. The implementing agent parses these IDs to 
 | Severity | Definition | Merge effect |
 |----------|------------|--------------|
 | BLOCKING | A requirement of the linked issue missing, partial or built wrong, correctness, data loss, exception swallowing in critical paths, missing tests for new behavior, ruff/mypy/pytest failures, breaking changes to a public API without justification, security defects | **Blocks merge.** Must be `resolved` + verified. |
-| WARN | Behavior the linked issue did not ask for, idiom violation, performance smell, missing edge-case test, weak API ergonomics, missing type hints on public surfaces | Should fix. May be waived only with explicit `**Status**: waived — <reason>` from the user. |
-| NIT | Style preference, naming, doc nits not covered by ruff | Optional. Default to skipping unless they cluster around one symbol. |
+| WARN | Behavior the linked issue did not ask for, idiom violation, performance smell, code smell that makes a likely next change risky or harder, missing edge-case test, weak API ergonomics, missing type hints on public surfaces | Should fix. May be waived only with explicit `**Status**: waived — <reason>` from the user. |
+| NIT | Style preference, naming, any other code smell, doc nits not covered by ruff | Optional. Default to skipping unless they cluster around one symbol. |
 
 ### ID rules
 
