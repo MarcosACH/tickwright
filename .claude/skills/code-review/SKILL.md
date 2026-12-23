@@ -212,7 +212,7 @@ The implementing agent **cannot merge** while any `BLOCKING` finding has `**Stat
    - Local-file target: edit `review-<sha>.md` in place.
 2. Re-run this skill against the new HEAD. The skill:
    - For PR targets, fetches the prior review body via `gh pr view <PR#> --json reviews,comments` and reconstructs status from the conversation (latest status per `R###` wins).
-   - Verifies each `resolved` finding is actually fixed at the cited SHA. If not, mark `**Status**: regressed` and bump severity.
+   - Verifies each `resolved` finding is actually fixed at the cited SHA. If not, mark `**Status**: regressed` and bump severity. A `smell` finding never goes above WARN. Its `regressed` status already stops the merge.
    - Adds new findings discovered in the new diff (continue ID sequence).
    - Posts the updated review as a new PR comment (or rewrites the local file).
 3. Merge is permitted only when the latest review shows `BLOCKING: 0 open` AND no `regressed` entries.
