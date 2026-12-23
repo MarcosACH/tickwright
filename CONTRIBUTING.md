@@ -68,7 +68,8 @@ them when you change a skill.
 ## How we work
 
 - **Spec first.** Requirements are written down before code. Decisions go in an ADR.
-- **Test first.** Write a failing test, make it pass, then refactor. One behavior at a time.
+- **Test first.** Write a failing test, make it pass, then refactor if the new code needs it. One
+  behavior at a time.
 - **Mock at process boundaries only.** HTTP, WebSocket, the Kafka client, the clock, randomness.
   Never mock our own classes.
 - **Stay hermetic.** A test must not depend on a developer `.env` or an exported `TICKWRIGHT_*`

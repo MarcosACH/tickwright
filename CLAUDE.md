@@ -83,7 +83,8 @@ Everything else here is a **default**. My prompt wins, and you do not have to ar
 
 Rules:
 
-- **TDD.** Red test, then green implementation, then refactor. One behavior at a time.
+- **TDD.** Red test, then green implementation, then refactor if the new code needs it. One behavior
+  at a time.
 - **Vertical slice.** A change crosses every layer it touches (feed, strategy, exchange, engine) in
   one PR. Never ship a single layer alone.
 - **One PR per issue**, targeting `main`, with `Closes #N` in the body. Never close an issue by

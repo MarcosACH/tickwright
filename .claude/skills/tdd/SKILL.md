@@ -204,7 +204,8 @@ seams under test: <the confirmed seams>
 ```
 
 - **One plan per issue**, and the **behavior list is the session checkpoint**: after each behavior
-  reaches green and is committed, tick its row and ask the user whether to continue. The exception
+  reaches green and is committed, tick its row. Then do any
+  [refactor](#refactor-after-green) and ask the user whether to continue. The exception
   is a slice that is atomic because the vertical-slice policy forces every layer into one PR —
   there, several sessions on one branch is the answer, which a resumable plan already handles.
 - The path is **gitignored**, alongside `evals/results/` and `docs/private/`: a per-issue plan is
@@ -220,15 +221,17 @@ RED:   Write test for first behavior → test fails
 GREEN: Write minimal code to pass → test passes
 ```
 
-This is your tracer bullet - proves the path works end-to-end.
+This is your tracer bullet - proves the path works end-to-end. It is also the first cycle, so
+[refactor after green](#refactor-after-green) applies to it too.
 
 ### 3. Incremental Loop
 
 For each remaining behavior:
 
 ```
-RED:   Write next test → fails
-GREEN: Minimal code to pass → passes
+RED:      Write next test → fails
+GREEN:    Minimal code to pass → passes, commit
+REFACTOR: Only if the new code has a smell → still passes, commit
 ```
 
 Rules:
@@ -242,9 +245,28 @@ Rules:
   through Implementation, not written once at the end of Planning: a resumed session that knows
   the behavior list but not where it stopped re-derives exactly what the artifact exists to
   prevent. Read that file for what's next rather than scrolling conversation history.
-- **After the commit, ask the user** whether to continue with the next behavior now or resume
+- **After the cycle's last commit, ask the user** whether to continue with the next behavior now or resume
   later — don't chain behaviors automatically.
 - Commit subjects follow Conventional Commits — `feat|fix|docs|refactor|test|chore|ci(scope)?: ...` (see `CONTRIBUTING.md`). The `pr-policy` CI check rejects the eventual PR on a single non-conforming subject, so get it right per commit, not at PR time.
+
+### Refactor after green
+
+Refactor inside the loop: after each green, before the next red. Do not save it for the end.
+
+It is optional in each cycle. Check the code you just wrote against the
+[smell list](../code-review/smells.md). If it has no smell, skip the refactor and move on.
+
+- **Never refactor while red.** Get to green first.
+- Commit the green code before you start, so a bad refactor is easy to undo.
+- Change structure only. New behavior needs its own red test.
+- Run the test file after each step.
+- Commit the refactor on its own, as `refactor(scope): ...`.
+- If the new code repeats logic from an earlier cycle, clean that up now too.
+- If the new code shows a problem in older code, fix it only when the fix is small. Otherwise tell
+  the user.
+
+`/code-review` checks the whole diff against the same list later. It is a second net, not a reason
+to skip this step.
 
 ### Feedback cadence
 
@@ -253,18 +275,6 @@ Match the feedback loop to its cost — cheap checks often, the expensive one on
 - **Typecheck regularly** — `uv run mypy` after each green (and `uv run ruff check .` for lint). Fast, and catches the class of error a single test won't.
 - **Run the single test file regularly** — `uv run pytest tests/<area>/test_x.py -v` (or `::TestClass::test`) is your inner loop; run it every red→green, not the whole suite.
 - **Run the full suite once at the end** — `uv run pytest -v` before you consider the branch done, to catch cross-module regressions the focused runs miss. Don't pay for the full suite on every cycle.
-
-### 4. Refactor
-
-After all tests pass, look for [refactor candidates](refactoring.md):
-
-- [ ] Extract duplication
-- [ ] Deepen modules (move complexity behind simple interfaces)
-- [ ] Apply SOLID principles where natural
-- [ ] Consider what new code reveals about existing code
-- [ ] Run tests after each refactor step
-
-**Never refactor while RED.** Get to GREEN first.
 
 ## Scope: TDD ends at green commits
 
@@ -284,4 +294,5 @@ PR creation and the `In Review` transition both belong to `/improve-codebase-arc
 [ ] Test would survive internal refactor
 [ ] Code is minimal for this test
 [ ] No speculative features added
+[ ] New code checked for smells, and refactored under green if it had one
 ```
