@@ -27,7 +27,7 @@ after each green.
 | Scattered change | One small change needs edits in many modules. | Bring the parts that change together into one module. |
 | Mixed reasons | One module changes for unrelated reasons. | Split it, one reason per module. |
 | Speculative code | A parameter, hook or layer that nothing uses yet. | Delete it. Add it when something needs it. |
-| Shallow module | A class or function that mostly passes calls on. Its interface is as big as its body. | Call the target directly, or move real work behind the interface. |
+| Shallow module | A class or function that mostly passes calls on. It hides nothing from its callers. | Call the target directly, or move real work behind the interface. |
 | Message chain | A caller walks through several objects, like `a.b.c.d`. | Ask the first object for the result. |
 
 The idea of the list comes from Martin Fowler's _Refactoring_.

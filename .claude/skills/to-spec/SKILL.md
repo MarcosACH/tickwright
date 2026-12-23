@@ -9,7 +9,7 @@ This skill turns the current conversation context and codebase understanding int
 
 1. **Explore the repo** to understand the current state of the codebase, if you have not already. Use the project's domain glossary vocabulary (`CONTEXT.md`) throughout the spec, and respect the ADRs in the area you're touching. Look up facts in the code rather than asking; the decisions are already settled.
 
-2. **Sketch the test seams.** Before writing the spec, write down the seams at which this feature will be tested — the public boundaries (`Strategy`, `MarketFeed`, `Exchange`, `EventBus`, `Store`, `Clock`, fill models; ADR-0032) where behavior is observed without reaching inside. Prefer **existing** seams to new ones, and place any new seam at the **highest** point you can. The fewer seams across the codebase, the better — the ideal is one. Feed these into the **Testing Decisions** section below.
+2. **Sketch the test seams.** Before writing the spec, write down the seams at which this feature will be tested. In this repo they are the ADR-0032 Protocols: `Strategy`, `MarketFeed`, `Exchange`, `EventBus`, `Store`, `Clock` and fill models. Call the Skill tool with "codebase-design" for what a **seam** is. Prefer **existing** seams to new ones, and place any new seam at the **highest** point you can. The fewer seams across the codebase, the better — the ideal is one. Feed these into the **Testing Decisions** section below.
 
    Check with the user that these seams match their expectations. This is the one confirmation this skill makes — it is not a re-opening of the interview.
 
@@ -84,7 +84,7 @@ one is recorded. PRDs are not the home for full rationale — ADRs are.
 
 A short bullet list. Include:
 
-- **The test seams** sketched in step 2 (which public boundary each behavior is
+- **The test seams** sketched in step 2 (which seam each behavior is
   observed at), and whether each is existing or new.
 - The test scope (which package / which test file pattern).
 - Prior art (similar tests already in the codebase) by path.
