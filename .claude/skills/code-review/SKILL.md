@@ -86,7 +86,17 @@ A review must not declare `Merge: READY` on a diff that would fail CI — the co
 
 ### 3. Substantive pass
 
-Walk the diff against the [Python Checklist](#python-checklist) below. For each finding, write a structured comment (see [Comment Format](#comment-format)).
+Two checks, in this order. For each finding, write a structured comment (see [Comment Format](#comment-format)).
+
+**Spec check.** Compare the diff with the linked issue from step 1. Its acceptance criteria are the list to check against. Look for three things:
+
+- **Missing or partial.** A requirement the issue asks for that the diff does not deliver, or delivers only in part. Merging would close the issue with the work undone, so this is BLOCKING. Work the parent PRD defers to a later slice is not missing, so do not flag it.
+- **Built wrong.** A requirement that looks delivered, but the code does something different. This is BLOCKING.
+- **Not asked for.** Behavior in the diff that the issue did not ask for. This is WARN, because one PR per issue keeps a revert small.
+
+Quote the issue line in the finding's **Why**. Use `Category: spec`. A clean code check can hide a wrong feature, so do not skip this check when the code looks good.
+
+**Code check.** Walk the diff against the [Python Checklist](#python-checklist) below.
 
 ### 4. Emit review
 
@@ -104,7 +114,7 @@ Every finding is a structured block. The implementing agent parses these IDs to 
 
 ```
 ### [SEVERITY] R### — path/to/file.py:LINE — Short title
-**Category**: errors | typing | async | concurrency | performance | api | testing | tooling | docs | security
+**Category**: spec | errors | typing | async | concurrency | performance | api | testing | tooling | docs | security
 **Why**: One sentence on the concrete failure mode (e.g., "bare except masks KeyboardInterrupt").
 **Fix**: One sentence with the prescribed change. Code snippet if non-obvious.
 **Status**: open
@@ -114,8 +124,8 @@ Every finding is a structured block. The implementing agent parses these IDs to 
 
 | Severity | Definition | Merge effect |
 |----------|------------|--------------|
-| BLOCKING | Correctness, data loss, exception swallowing in critical paths, missing tests for new behavior, ruff/mypy/pytest failures, breaking changes to a public API without justification, security defects | **Blocks merge.** Must be `resolved` + verified. |
-| WARN | Idiom violation, performance smell, missing edge-case test, weak API ergonomics, missing type hints on public surfaces | Should fix. May be waived only with explicit `**Status**: waived — <reason>` from the user. |
+| BLOCKING | A requirement of the linked issue missing, partial or built wrong, correctness, data loss, exception swallowing in critical paths, missing tests for new behavior, ruff/mypy/pytest failures, breaking changes to a public API without justification, security defects | **Blocks merge.** Must be `resolved` + verified. |
+| WARN | Behavior the linked issue did not ask for, idiom violation, performance smell, missing edge-case test, weak API ergonomics, missing type hints on public surfaces | Should fix. May be waived only with explicit `**Status**: waived — <reason>` from the user. |
 | NIT | Style preference, naming, doc nits not covered by ruff | Optional. Default to skipping unless they cluster around one symbol. |
 
 ### ID rules

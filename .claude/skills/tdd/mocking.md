@@ -82,6 +82,11 @@ class FakeTransport:
         return PlaceOrderResponse(status=OrderStatus.RESTING, cloid=req.cloid)
 ```
 
+This fake covers only the accepted order. It is **mock drift** to use it for an order the venue
+would reject, because the test passes against behavior the venue does not have. To test a
+rejection, give the fake a response copied from a real one: a recorded venue reply, or the shape
+in the pinned SDK's docs or types. Do the same for every other response a fake returns.
+
 Use `unittest.mock` (`Mock(spec=...)`, `AsyncMock`) only for one-off strict-expectation cases
 at the true boundary — e.g. asserting the transport is NOT called during a reconciliation
 freeze. Always pass `spec=`/`spec_set=` so typos fail loudly.
