@@ -165,7 +165,8 @@ tiers, the `postgres` and `live` markers, skill evals, and the Docker services a
 Two things about tests are easy to get wrong, so they are here too:
 
 - **Mock at process boundaries only** (HTTP, WebSocket, the Kafka client, the system clock,
-  randomness). Never mock our own classes.
+  randomness). Databases and the file system are rare exceptions. Prefer `SQLiteStore` and
+  `tmp_path`. Never mock our own classes.
 - **Stay hermetic against ambient config.** An outcome must never depend on a developer `.env` or an
   exported `TICKWRIGHT_*` variable. Build the pure `AppConfig`, never `AppSettings`. Hand any
   subprocess an environment with `TICKWRIGHT_` scrubbed.

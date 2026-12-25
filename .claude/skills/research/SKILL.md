@@ -1,16 +1,12 @@
 ---
 name: research
-description: Use when the user asks for research, for docs or API facts checked against primary sources, or for reading to be delegated.
+description: Investigate a question against high-trust primary sources and capture the findings as a Markdown file in the repo. Use when the user wants a topic researched, docs or API facts gathered, or reading legwork delegated to a background agent.
 ---
 
-# Research
+Spin up a **background agent** to do the research, so you keep working while it reads. Start it with a fresh context window.
 
-Spin up a **background agent** to do the reading, so the foreground session keeps working while it investigates. (When invoked as a `wayfinder` research ticket, this is the AFK resolution path — see `.claude/skills/wayfinder/SKILL.md`.)
+Its job:
 
-The background agent's job:
-
-1. **Investigate against primary sources** — official docs, source code, specs, first-party APIs — not a secondary write-up of them. Follow every claim back to the source that owns it. For a third-party SDK, read the docs or the source **at the version this repo pins** — never a guessed signature or a blog's paraphrase.
-2. **Write the findings to a single Markdown file**, citing each claim's source (URL, or `file:line` for local source). A claim without a citation is a lead, not a finding.
-3. **Save it under `docs/research/`** — one file per investigation, `docs/research/<topic-slug>.md`. Create the directory if it does not exist. If a more specific convention already exists nearby (e.g. an ADR the research feeds), match that instead and say where you put it.
-
-Keep the output a **reference document**, not a decision: research surfaces the facts a decision waits on; the decision itself is made in `/grill-with-docs`, recorded in an ADR, or resolved on the wayfinder ticket that fired the research.
+1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), not a secondary write-up of them. Follow every claim back to the source that owns it.
+2. Write the findings to a single Markdown file, citing each claim's source.
+3. Save it where the repo already keeps such notes; match the existing convention, and if there is none, put it somewhere sensible and say where.

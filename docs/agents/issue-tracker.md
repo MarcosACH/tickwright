@@ -22,6 +22,7 @@ Comprehensiveness is not optional. An issue missing metadata is invisible to tri
 | **Assignee** | `@me` | `@me` | `@me` |
 | **Project + Status** | added to project 2, Status `Todo` (or `Backlog` if deferred) | same | same |
 | **Parent link** | — | real GitHub sub-issue of its PRD | — |
+| **Blocker links** | — | GitHub blocking link to every blocker, plus the `blocked` label (see *Link a blocker*) | same, if blocked |
 | **Body** | PRD structure below | slice structure below | `bug_report.md` template |
 
 Milestones are **not** used; sequencing comes from Status plus the `blocked` label (see picker order in [`triage-labels.md`](./triage-labels.md)).
@@ -42,7 +43,6 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
 - **Behavior** — the one vertical behavior as Given/When/Then acceptance criteria.
 - **Layers touched** — which of feed → strategy → exchange → engine this slice crosses (it must cross every relevant one — vertical-slice policy).
 - **Test plan** — the failing test to write first (TDD red), plus property/edge cases.
-- **`## Blocked by`** — issues that must merge first. Human-readable redundancy for the real GitHub dependency relationship (see *Link a blocker* in Conventions), not the mechanism: the `blocked` label is what drives the picker, and the dependency is what feeds everything outside it.
 - **References** — the parent PRD, relevant ADRs, CONTEXT.md terms.
 
 ## Conventions
@@ -67,7 +67,7 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
     --jq '[.[] | {number, title, repo: .repository.full_name}]'
   ```
   The `## Parent` body section in the issue template is human-readable redundancy, not a substitute for the API link.
-- **Link a blocker**: when an issue is blocked by another (e.g. slice B must merge after slice A), create GitHub's real issue-dependency relationship, not just a `## Blocked by` text reference. Keep both: the `blocked` label is what the picker filters on (GitHub's dependency does **not** drive the picker), and the relationship is what feeds the UI's blocked-by panel, GitHub's merge gating, and the unblock sweep in [`triage-labels.md`](./triage-labels.md). The CLI has no shorthand; use the REST API:
+- **Link a blocker**: when an issue is blocked by another (e.g. slice B must merge after slice A), you must create GitHub's real issue-dependency relationship and add the `blocked` label. Do not write blockers in the issue body. Always set both: the `blocked` label is what the picker filters on (GitHub's dependency does **not** drive the picker), and the relationship is what feeds the UI's blocked-by panel, GitHub's merge gating, and the unblock sweep in [`triage-labels.md`](./triage-labels.md). The CLI has no shorthand; use the REST API:
   ```sh
   BLOCKER_DB_ID=$(gh api repos/MarcosACH/tickwright/issues/<blocker-number> --jq '.id')
   gh api -X POST repos/MarcosACH/tickwright/issues/<blocked-number>/dependencies/blocked_by \
@@ -78,7 +78,6 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
   gh api repos/MarcosACH/tickwright/issues/<blocked>/dependencies/blocked_by --jq '.[] | "#\(.number)"'
   gh api repos/MarcosACH/tickwright/issues/<blocker>/dependencies/blocking  --jq '.[] | "#\(.number)"'
   ```
-  The `## Blocked by` body section in the issue template is human-readable redundancy, not a substitute for the API link.
 - **Read an issue**: `gh issue view <n> -R MarcosACH/tickwright --comments`.
 - **List issues**: `gh issue list -R MarcosACH/tickwright --state open --json number,title,body,labels --jq '[.[] | {number, title, labels: [.labels[].name]}]'`.
 - **Comment**: `gh issue comment <n> -R MarcosACH/tickwright --body "..."`.
@@ -213,5 +212,7 @@ Used by [`/wayfinder`](../../.claude/skills/wayfinder/SKILL.md) to plan a huge, 
   `gh issue view <child> -R MarcosACH/tickwright --json projectItems --jq '.projectItems[] | select(.title=="Tickwright — Workflow") | .status.name'`.
   The filter keeps the Status from this board only. Do not use `gh project item-list`, which can miss new items. See *Moving Status*.)
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>` (its Status auto-moves to `Done` on close — the same automation as a merged PR), then append a one-line context pointer (gist + link) to the map's Decisions-so-far. A wayfinder ticket closes on **resolution**, not via a PR `Closes #N`; it has no code merge of its own, so this deliberate close is legitimate (it is not a child slice issue — the "never close manually" rule targets those).
-- **Land**: when the frontier empties and the map's **Not yet specified** section is empty, the effort's research notes move onto `main` in one docs-only PR and every `blob/<branch>/…` URL in the map body and in the research tickets' resolution comments is repointed at a `main` path. Edit the map body with `gh issue edit <map> --body-file`; correct a resolution comment by **appending** a new comment rather than editing the original, so the record of what was answered when stays intact. Procedure and the verbatim-bodies rule are canonical in the [`wayfinder` skill](../../.claude/skills/wayfinder/SKILL.md), *Work through the map* step 6.
+- **Land**: when the frontier empties and the map's **Not yet specified** section is empty, the effort's research notes move onto `main` in one docs-only PR and every `blob/<branch>/…` URL in the map body and in the research tickets' resolution comments is repointed at a `main` path. Edit the map body with `gh issue edit <map> --body-file`; correct a resolution comment by **appending** a new comment rather than editing the original, so the record of what was answered when stays intact. Two rules make it safe:
+  - **Bodies land verbatim.** A note is dated evidence, not a maintained document. Where later work refined or falsified a claim, add a **supersession header** and leave the body untouched. The header is a short table that names what was confirmed, refined, or falsified, and links the ADR that now owns the answer. Do not restate the ADR's rule unless the summary is accurate.
+  - **Land before the branches are the only copy.** An accepted ADR that cites a note on a branch loses its source when that branch is deleted. A reused branch breaks the link with no warning. Nothing checks these links. [#155](https://github.com/MarcosACH/tickwright/issues/155) shows both failures.
 - **Close the map**: once the destination's artifact exists and the notes have landed, the map is done — `gh issue comment <map>` then `gh issue close <map> --reason completed` (Status auto-moves to `Done`, as for a ticket). Close it on the **map's own** lifecycle, not the effort's: a map whose destination was a PRD closes when that PRD is filed and sliced, and the PRD then tracks execution on its own (it is the one issue closed deliberately at release — see [`versioning.md`](../workflow/versioning.md)). Leaving an emptied map open is board noise — it advertises a frontier that no longer exists. The closing comment is the part that matters: name where the effort continues — the PRD, the module map, the slice range — because ADRs cite the map for *why* a decision went the way it did, and a reader arriving from one must not dead-end. The map body itself stays untouched; it is the readable record. Like a ticket, a map has no code merge of its own, so this deliberate close is legitimate — the "never close manually" rule targets child slice issues. Worked example: [#107](https://github.com/MarcosACH/tickwright/issues/107).

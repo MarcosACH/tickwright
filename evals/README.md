@@ -216,7 +216,7 @@ and then greps it, and pays for neither.
 
 1. Pick one behavior a skill is supposed to produce, phrased so a failure names the bug.
 2. Write the prompt as a user would type it. For a skill with `disable-model-invocation: true`
-   (`/blast-radius`, `/grill-with-docs`, `/wayfinder` and others) the prompt must invoke it by
+   (`/blast-radius`, `/to-spec`, `/wayfinder` and others) the prompt must invoke it by
    `/name`, because the model cannot reach it on its own.
 3. Add a `tool_used: Skill` grader with `arm: with-only` so a case that stops firing the skill is
    legible rather than just low-scoring.

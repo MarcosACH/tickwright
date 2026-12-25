@@ -29,7 +29,7 @@ Use these terms exactly: don't substitute "component," "service," "API," or "bou
 
 ## Deep vs shallow
 
-**Deep module** = small interface + a lot of behaviour:
+**Deep module** = small interface + lots of implementation:
 
 ```
 ┌─────────────────────┐
@@ -41,7 +41,7 @@ Use these terms exactly: don't substitute "component," "service," "API," or "bou
 └─────────────────────┘
 ```
 
-**Shallow module** = large interface + little behaviour (avoid):
+**Shallow module** = large interface + little implementation (avoid):
 
 ```
 ┌─────────────────────────────────┐
@@ -99,26 +99,6 @@ Good interfaces make testing natural:
 
 3. **Small surface area.** Fewer methods = fewer tests needed. Fewer params = simpler test setup.
 
-   - Fewer Protocol methods = fewer fake methods to write.
-   - Keyword-only params (`def __init__(self, *, ...)`) make test setup explain itself.
-   - Prefer one Protocol per role (`Clock`, `Exchange`, `Store`) over one that does everything.
-
-4. **Use owned types, not primitives.** Use `NewType` for identities and frozen dataclasses for values. Then mypy catches a mix-up, and validation has one home.
-
-   ```python
-   # Any str passes, so a symbol can be sent as a cloid
-   def get_order(cloid: str) -> Order: ...
-
-
-   # A mix-up is a type error
-   Cloid = NewType("Cloid", str)
-
-
-   def get_order(cloid: Cloid) -> Order: ...
-   ```
-
-   Events are frozen dataclasses (ADR-0025). Money is `Decimal`, never `float` (ADR-0029). Use `Literal` or `Enum` for closed sets such as order side, not a bare `str`.
-
 ## Relationships
 
 - A **Module** has exactly one **Interface** (the surface it presents to callers and tests).
@@ -137,5 +117,3 @@ Good interfaces make testing natural:
 
 - **Deepening a cluster given its dependencies**, see [DEEPENING.md](DEEPENING.md): dependency categories, seam discipline, and replace-don't-layer testing.
 - **Exploring alternative interfaces**, see [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md). Spin up parallel sub-agents to design the interface several radically different ways. Then compare on depth, locality, and seam placement.
-
-This skill is adapted from `codebase-design` in `mattpocock/skills`. Its MIT notice is in [LICENSE](LICENSE).

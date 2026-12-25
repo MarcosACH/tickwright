@@ -6,12 +6,12 @@ Canonical role → label mapping for Tickwright. The full label catalog with col
 | ------------------------- | ---------------------------- | --------------------------------------------- |
 | `needs-triage`            | `needs-triage`               | Maintainer needs to evaluate this issue       |
 | `needs-info`              | `needs-info`                 | Waiting on reporter for more information      |
-| `ready-for-agent`         | `ai` + one priority label, **no** human-gate labels | Fully specified, ready for an AFK Ralph iteration |
+| `ready-for-agent`         | one priority label, **no** human-gate labels | Fully specified, ready for an AFK Ralph iteration |
 | `ready-for-human`         | `ready-for-human`            | Requires human implementation                 |
 | `needs-human-validation`  | `needs-human-validation`     | Maintainer must validate before Ralph starts  |
 | `blocked`                 | `blocked`                    | Hard-blocked by an external dependency        |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table. Tickwright does **not** use a single `ready-for-agent` label — the absence of human-gate labels combined with `ai` + a priority label is the signal that Ralph treats as "ready."
+When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table. Tickwright does **not** use a single `ready-for-agent` label — the absence of human-gate labels combined with a priority label is the signal that Ralph treats as "ready."
 
 ## Ralph PR State Labels
 

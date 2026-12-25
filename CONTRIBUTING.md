@@ -71,6 +71,7 @@ them when you change a skill.
 - **Test first.** Write a failing test, make it pass, then refactor if the new code needs it. One
   behavior at a time.
 - **Mock at process boundaries only.** HTTP, WebSocket, the Kafka client, the clock, randomness.
+  Databases and the file system are rare exceptions. Prefer `SQLiteStore` and `tmp_path`.
   Never mock our own classes.
 - **Stay hermetic.** A test must not depend on a developer `.env` or an exported `TICKWRIGHT_*`
   variable. Build `AppConfig` directly, never `AppSettings`.

@@ -1,6 +1,6 @@
 ---
 name: pr
-description: Use when writing or editing a PR body. Sets its sections, its evidence, and whether the merge can be undone.
+description: Use when writing or editing a PR body.
 ---
 
 # PR body
