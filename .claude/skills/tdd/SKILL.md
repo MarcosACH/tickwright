@@ -51,6 +51,8 @@ Check the code you just wrote against the [smell list](../code-review/smells.md)
 - Run the test file after each step.
 - If the new code repeats logic from an earlier cycle, clean that up now too.
 - If the problem is in older code, fix it only when the fix is small. Otherwise tell the user.
+- Before you refactor old code that has no tests, add a test that records its current behavior. This test passes from the start, so it is the one exception to red before green.
+- A refactor must not break any of the [invariants](../../../docs/agents/invariants.md).
 
 `/code-review` checks the whole diff against the same list later. That is not a reason to skip this.
 
