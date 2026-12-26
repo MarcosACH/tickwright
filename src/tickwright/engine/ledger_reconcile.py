@@ -52,14 +52,9 @@ class _FreezeCaller(Enum):
     """Which of the account anchor's two readers a failed read froze — the
     ``scope`` field on ``account.reconcile_frozen``.
 
-    One name covers both because one anchor failing one way is one failure, and
-    a second event name would make an operator learn two vocabularies for it.
-    What the two do not share is the **cost**: ``CADENCE`` loses this pass and
-    the next deadline reads again, while ``BARRIER`` spends the startup budget
-    and then faults the process (``invariants.md`` inv 1). A field rather than a
-    second name is the call ``reconcile.frozen`` already makes for its own two
-    scopes — the catalog is closed (ADR-0020/0045) and nothing routes on the
-    difference, but plenty reads it.
+    The two differ in **cost**: ``CADENCE`` loses this pass and the next
+    deadline reads again, while ``BARRIER`` spends the startup budget and then
+    faults the process (``invariants.md`` inv 3).
     """
 
     BARRIER = "barrier"
@@ -69,13 +64,9 @@ class _FreezeCaller(Enum):
 class DivergenceTier(Enum):
     """Which of ADR-0034's two tiers a disagreement was found at.
 
-    The tier is the whole of what classification decides, because it is what
-    every later response turns on: Tier-1 is *accumulated* state — a gap there
-    compounds into every future number, so it carries zero economic tolerance
-    and is healed through a synthetic event — while Tier-2 is *recomputed on
-    every read* and can only ever be alerted on, inside a band. Carrying the
-    tier on the record rather than in the shape of two collections keeps that
-    single decision in one place for the two slices that act on it.
+    Tier-1 is *accumulated* state. A gap there compounds, so it has zero
+    economic tolerance and is healed through a synthetic event. Tier-2 is
+    *recomputed on every read*, so it is only ever alerted on, outside a band.
     """
 
     TIER_1 = "tier-1"
@@ -85,17 +76,8 @@ class DivergenceTier(Enum):
 class DivergenceField(Enum):
     """Which figure of the account snapshot a disagreement was found on.
 
-    Closed rather than a free string, and for the same reason ``tier`` beside it
-    is: the two slices that consume the classification both **branch** on it —
-    #178 heals a cash line and a size through different synthetic events, and
-    #194 bands a Tier-2 figure against the notional its own mark-sensitivity
-    flows through — so a name is a case label, not a caption. Left as literals
-    across four construction sites here and every branch there, a typo is a case
-    that silently never fires, on a cadence whose whole job is to notice what
-    nothing else would.
-
-    The account grain's figures carry no symbol; the per-symbol ones do
-    (``Divergence.symbol``), which is the other half of what a consumer keys on.
+    Closed rather than a free string, because the heal plan and the band both
+    branch on it. A typo in a literal would be a case that never fires.
     """
 
     NET_CASH = "net_cash"
@@ -112,10 +94,9 @@ class DivergenceField(Enum):
 class Divergence:
     """One figure on which the ledger and the venue's snapshot disagree.
 
-    Both sides are carried, never their difference: the heal that lands next
-    needs the venue's number as its **target** (ADR-0034 makes the venue
-    authoritative), and an operator reading the record needs to see the pair to
-    tell a missed fill from a duplicated one. A delta alone answers neither.
+    Both sides are carried, never their difference. The heal needs the venue's
+    number as its **target** (ADR-0034), and an operator needs the pair to tell
+    a missed fill from a duplicated one.
 
     ``symbol`` is ``None`` for a figure held at the account grain, where the
     account has one collateral pool and no symbol to attribute it to.
@@ -134,42 +115,21 @@ class ValuationBand:
     (ADR-0040 §6).
 
     A gate on the **alert** and never on the classification: a figure inside the
-    band is still a pair the cycle found and recorded, it is simply not one an
-    operator is woken for. Putting it at classification instead would leave the
-    pass's own summary claiming agreement on a book it had measured a gap in.
-
-    Tier-2 has a band at all — where Tier-1 carries zero economic tolerance —
-    because the venue's mark is a robust median this engine does not replicate
-    bit-for-bit (ADR-0034). The two sides therefore never agree exactly, and an
-    unbanded alert fires on every healthy cycle, which is how an alert channel
-    becomes one nobody reads.
+    band is still counted in the pass's summary. The venue's mark is a median
+    this engine does not replicate exactly (ADR-0034). So the two sides never
+    agree to the last digit, and Tier-2 needs a band.
     """
 
     atol: Decimal = Decimal("0.01")
     """The rounding floor, in quote currency, and *only* that (ADR-0046 §5).
-
-    It is not the band's working term: what a real skew moves scales with the
-    notional the figure's mark-sensitivity flows through, and the relative term
-    carrying that reference lands with it. ``atol`` is what remains when the
-    reference is small enough that nothing else does — the last cent, below
-    which two sides disagreeing is arithmetic rather than a finding.
-    """
+    ``rtol`` is the working term."""
 
     rtol: Decimal = Decimal("0.001")
     """The working term, scaled by the **notional** reference (ADR-0046 §5).
 
-    Every formula in this surface reproduces the venue exactly when fed the
-    venue's own mark (#142), so what the band absorbs is **mark skew and nothing
-    else** — one relative error ``ε`` from which each quantity's own error
-    follows, and each follows it through a notional. Hence a relative term at
-    all, and hence a reference that is a notional rather than the quantity being
-    compared.
-
-    ``0.001`` against #142's measured 3 s p99 skew of ``1.4e-04`` is about 7x
-    headroom on the self-scaled quantities and about 3.6x on ``free_margin``,
-    which is the tightest case at ``(1 + 1/L)·ε·Σnotional``. Deliberately not
-    widened to give the worst quantity the same margin as the best: that buys
-    ``free_margin`` headroom by blinding every figure beside it.
+    It absorbs **mark skew and nothing else**. Every formula here matches the
+    venue exactly when fed the venue's own mark (#142). The ADR has the measured
+    headroom, and why the value is not widened for ``free_margin``.
     """
 
     mark_max_age_seconds: float = 10.0
@@ -191,10 +151,8 @@ class ValuationBand:
     ``feed.mark_stale`` line. The ``suppressed`` count on ``account.reconciled``
     is then the only record.
 
-    An explicit term rather than a multiple of ``reconcile.account_interval_seconds``,
-    which is the runner's pacing: deriving it there would make a slower cadence
-    silently tolerate an older mark, coupling how often we look to how stale a
-    price may be — two decisions with no reason to move together.
+    Not derived from ``reconcile.account_interval_seconds``, or a slower cadence
+    would silently tolerate an older mark.
     """
 
     def __post_init__(self) -> None:
@@ -208,37 +166,16 @@ class ValuationBand:
     def covers(self, divergence: Divergence, *, reference: Decimal | None) -> bool:
         """Whether the band absorbs ``divergence``, leaving it unalerted.
 
-        ``reference`` is the notional the divergent quantity's mark-sensitivity
-        flows through — the position's for a per-symbol uPnL, the book's total
-        for an account-grain figure (ADR-0046 §5). It is emphatically **not**
-        either side of the comparison: ``free_margin`` passes through zero on a
-        fully-deployed account, so a self-scaled band collapses onto ``atol``
-        exactly where the book is largest and the skew it must absorb is worst.
+        ``reference`` is ``_reference``'s notional, never the venue's side of the
+        comparison. ``free_margin`` passes through zero on a fully deployed
+        account, so a band scaled by it would vanish where the skew is worst
+        (ADR-0046 §5).
 
-        A ``None`` reference is a book whose notional is waiting on a mark, and
-        it falls back to ``atol`` alone — the conservative direction, since a
-        narrower band alerts rather than stays quiet.
-
-        **No cadence reaches that arm today**, and it is worth saying so here
-        rather than leaving a reader to believe a live path depends on it: a
-        reference this method cannot compute belongs to a figure the
-        classification already dropped (see ``_reference``).
-
-        This paragraph used to expect the three fields #291 adds to break that,
-        being folded per symbol and so free to fail apart from the reference.
-        They do not, and each closes it differently. ``notional``'s reference is
-        the figure itself. A cross ``margin_used`` is ``notional / L`` and an
-        isolated one inherits from the uPnL computed off the same absent mark,
-        so both go unknown exactly when the notional does — and the one shape
-        where they come apart, an account-net flat over offsetting legs, is not
-        ``holds`` and never reaches a classifier. Account ``maintenance_margin``
-        closes it from the other end: ``_account_grain`` drops the finding
-        when the cross-subset Σ is ``None``, so ``_reference`` only ever
-        recomputes a Σ already proven to exist.
-
-        Unreached is not untested: ``ReconcileFindings.classify`` takes the
-        reading as an argument, so ``tests/engine/test_reconcile_findings.py``
-        pins the fallback on a reading built by hand.
+        A ``None`` reference falls back to ``atol`` alone, the direction that
+        alerts. No cadence reaches that arm, because classification already
+        drops any figure whose reference is unknown.
+        ``tests/engine/test_reconcile_findings.py`` pins it on a hand-built
+        reading.
         """
         floor = self.atol if reference is None else max(self.atol, self.rtol * abs(reference))
         return abs(divergence.ledger - divergence.venue) <= floor
@@ -248,13 +185,8 @@ class ValuationBand:
 class _SizeHeal:
     """A Tier-1 size finding and the synthetic fill built to close it.
 
-    The pair is carried from the moment it exists rather than rebuilt at the
-    announcement, because the two are only relatable by the predicate that
-    produced them: ``ReconcileFindings.classify`` decides which findings heal, and anything
-    downstream re-deriving that decision is a second statement of it that can
-    drift. The announcement needs both halves — the ``event_id`` off the
-    synthetic, and the ledger/venue pair off the finding, since a fill carries
-    only its delta and the pair is what an operator reads.
+    Kept as a pair because the announcement needs both: the ``event_id`` off the
+    synthetic, and the ledger/venue pair off the finding.
     """
 
     divergence: Divergence
@@ -315,12 +247,7 @@ def _finding(divergence: Divergence) -> _Finding:
 
 def _healed(divergence: Divergence, *, event_id: str) -> None:
     """Record the correction that closed ``divergence``, under the key it was
-    applied with.
-
-    Decimals are stringified for the reason every other record's are: a figure
-    an operator greps for has to render identically wherever the line lands,
-    and a ``Decimal`` is at the renderer's mercy on the way out.
-    """
+    applied with."""
     named_event(
         NamedEvent.ACCOUNT_HEALED,
         field=divergence.field.value,
@@ -334,15 +261,11 @@ def _healed(divergence: Divergence, *, event_id: str) -> None:
 def _diverged(divergence: Divergence, standing: Standing) -> None:
     """Alert on a Tier-2 figure the venue disagrees with (ADR-0040 §6).
 
-    The same shape ``_healed`` records, minus the ``event_id`` it has nothing to
-    carry: Tier-2 is recomputed on every read and never stored, so there is no
-    key it was applied under because nothing was applied. That absence *is* the
-    tier — an alert here and a heal there are the two responses ADR-0034 splits
-    the surface into, and they are deliberately one vocabulary otherwise.
+    The same shape ``_healed`` records, minus the ``event_id``, because nothing
+    was applied.
 
     ``marks`` names the mark behind each term of the figure and its age (#682),
-    as ``"BTC=65100 age=0.300s, ETH=3000 age=0.410s"``. Without it, the soak
-    had to line each alert up against the feed by hand. One string, because
+    as ``"BTC=65100 age=0.300s, ETH=3000 age=0.410s"``. One string, because
     ADR-0020 keeps every log value a scalar.
 
     ``rechecked`` is the number of mark updates the wait checked (#690).
@@ -399,20 +322,13 @@ def _tier_1_grains(divergences: tuple[Divergence, ...]) -> frozenset[str | None]
     """The grains a Tier-1 finding already explains this cycle (ADR-0040 §6).
 
     A ``Divergence.symbol`` **is** the grain — a symbol for the per-symbol
-    checks, ``None`` for the account's own pool. A Tier-2 figure landing on a
-    grain in here is the same missed fill restated in dollars: Tier-1 alerts
-    and heals it, so the second report is noise an operator cannot act on, and
-    it is loudest exactly when the ledger is worst.
+    checks, ``None`` for the account's own pool. A Tier-2 figure on a grain in
+    here is the same missed fill restated in dollars, so alerting on it is
+    noise. ``_explained_by_tier_1`` extends this to the account figures (#322).
 
-    Grains only. A symbol in here also explains the account figures whose Σ
-    counts it, and that is ``_explained_by_tier_1``'s question, asked per
-    finding through ``_counted`` (#322).
-
-    Read off the **findings** rather than the heal plan, which matters for the
-    account grain: ADR-0046 §4 refuses a cash heal on an unverifiable account
-    mode while still counting the finding, and a snapshot that cycle has
-    declared unreliable is the last one to alert an equity against. Keyed on the
-    plan, that pass would fall silent on Tier-1 and shout on Tier-2.
+    Read off the **findings**, not the heal plan. An unverifiable account mode
+    refuses the cash heal but still counts the finding (ADR-0046 §4), and an
+    equity alert against that snapshot would mean nothing.
     """
     return frozenset(
         divergence.symbol for divergence in divergences if divergence.tier is DivergenceTier.TIER_1
@@ -422,16 +338,8 @@ def _tier_1_grains(divergences: tuple[Divergence, ...]) -> frozenset[str | None]
 def _stale_symbols(reading: LedgerReading, *, now_ns: int, band: ValuationBand) -> frozenset[str]:
     """The held symbols whose mark is too old to band (ADR-0040 §6).
 
-    Ranged over **held** symbols, on the cycle's own held-ness rule: a stale
-    mark for a symbol carrying no exposure values nothing, and counting it would
-    let a symbol closed hours ago silence the book it is no longer part of. That
-    rule is ``LedgerReading.holds`` and not a second spelling of it — this
-    function used to re-write the expression inline because a module-level
-    helper could not reach the method it lived on.
-
-    Symbols only. Which figures a stale symbol silences is ``_rests_on_stale``'s
-    question, asked per finding, because the account-grain figures are not all
-    Σs over the same terms.
+    **Held** symbols only, or a symbol closed hours ago could silence the book.
+    ``_rests_on_stale`` decides which figures a stale symbol silences.
     """
     return frozenset(
         symbol
@@ -443,10 +351,8 @@ def _stale_symbols(reading: LedgerReading, *, now_ns: int, band: ValuationBand) 
 def _terms(reading: LedgerReading, *, field: DivergenceField, symbol: str | None) -> frozenset[str]:
     """The symbols whose valuations a compared figure is a Σ over (#304).
 
-    One answer, asked by every rule that ranges over a figure's terms: the
-    staleness rule, the band's reference and the maintenance Σ itself. Before
-    this each spelled the subset on its own, and #305 was one of them missing
-    the narrowing the other two had.
+    The one answer for the staleness rule, the band's reference and the
+    maintenance Σ, so none of them can miss the narrowing below (#305).
 
     A per-symbol figure is a Σ over one term, its own symbol. An account-grain
     figure is a Σ over the **held** symbols, on the cycle's one held-ness rule.
@@ -454,11 +360,9 @@ def _terms(reading: LedgerReading, *, field: DivergenceField, symbol: str | None
     ledger holds **cross**, because that is the subset its venue side counts
     (ADR-0046 §2.1).
 
-    Cross-ness is the run's config, read off the ledger's own row and never
-    off the venue snapshot. The Σ being scoped is the ledger's, and a venue
-    that disagrees on the mode is already a ``LEVERAGE_DIVERGENCE`` (ADR-0044
-    §10). Taking its word here would move a symbol in or out of our subset on
-    the strength of the very setting that check exists to report.
+    Cross-ness is the run's config, read off the ledger's own row and never off
+    the venue snapshot. A venue that disagrees on the mode is already a
+    ``LEVERAGE_DIVERGENCE`` (ADR-0044 §10).
     """
     if symbol is not None:
         return frozenset((symbol,))
@@ -554,14 +458,9 @@ def _explained_by_tier_1(
     a Tier-1 symbol is a term of it, which is how a size finding on BTC
     reaches ``equity`` (#322).
 
-    Ranged over the Tier-1 symbols, not over what the ledger holds. A size
-    finding puts its symbol on at least one side by definition, and the
-    compared figure is the difference between the two sides' Σs. A missed
+    Ranged over the Tier-1 symbols, not over what the ledger holds. A missed
     opening fill is a symbol the ledger is flat in, and its uPnL is the whole
-    equity gap. Ranging over held symbols, as the staleness rule does, would
-    miss exactly that case. The narrowing is still ``_counted``, the one the
-    staleness rule reads through ``_terms``, so the two rules cannot disagree
-    about which figures a symbol flows into.
+    equity gap.
     """
     if divergence.symbol in explained:
         return True
@@ -577,55 +476,18 @@ def _explained_by_tier_1(
 def _reference(divergence: Divergence, reading: LedgerReading) -> Decimal | None:
     """The notional ADR-0046 §5 scales the band's relative term by.
 
-    One rule with two grains, and the grain is the divergence's own: a per-symbol
-    figure carries a ``symbol`` and errs by that position's notional, while an
-    account-grain figure carries none and errs by at most the book's total —
-    ``equity`` and ``free_margin`` are both Σs over every position's valuation,
-    so a skew reaches them through every notional at once.
+    The ADR's table has the reasons. In short:
 
-    ``margin_used`` is the exception, and it is the same rule rather than a
-    second one: the quantity is *self-scaling* (ADR-0046 §5), so its reference
-    is the notional a skew reaches **it** through — which the margin mode
-    decides, because the two modes post by different rules. Cross posts
-    ``notional / L`` out of the shared pool and is referenced against that, not
-    the exposure above it: referenced against the exposure the band would be
-    ``L`` times too wide, and widest at the leverage where a margin gap is worth
-    the most. Isolated posts a locked bucket marked to market — ``collateral +
-    uPnL``, which no leverage divides — so the skew arrives at full exposure and
-    the reference is the position's own notional. Divided anyway, the band is
-    ``L`` times too *narrow* on every isolated book, and narrowest at the
-    leverage an operator reached for to hold a larger position.
+    - A per-symbol figure uses its position's notional.
+    - Cross ``margin_used`` uses ``notional / L``. Isolated ``margin_used`` uses
+      the full notional, because no leverage divides a locked bucket.
+    - ``equity`` and ``free_margin`` use the book's total notional.
+    - ``maintenance_margin`` uses the Σ it is compared on, the cross subset
+      (ADR-0046 §2.1). The book's total would widen the band without bound.
 
-    ``maintenance_margin`` is the second exception and, again, the same rule:
-    it is the one field whose reported and compared quantities differ, and the
-    reference follows the **compared** one. ADR-0046 §2.1 narrows the comparison
-    to the cross subset because the venue's field omits isolated positions, so
-    the reference is that subset's Σ and not the book's — recomputed here rather
-    than read off ``divergence.ledger``, which would make the band a function of
-    the number under test. Left at the account-grain default the band widens by
-    ``Σ_all / Σ_cross``, which is unbounded and largest on an account holding a
-    big isolated leg beside a small cross one — the primary shape in practice,
-    and exactly where the tier-crossing signal ADR-0040 §4 exists for is worth
-    the most.
-
-    The Σ propagates the unknown the way ``domain.valuation`` does: one symbol
-    waiting on a mark makes the *total* unknown, because a partial Σ used as a
-    reference is a band silently narrowed by whichever symbol was left out —
-    and narrowed most on the largest book, which is the one it least suits.
-
-    **Unreachable through the three fields this cycle compares**, and stated
-    because it is a guard rather than a path: the mark whose absence makes a
-    notional unknown is the same one ``equity``, ``free_margin`` and a
-    position's ``unrealized_pnl`` are computed from, so a divergence that
-    survives classification always has its reference. Per symbol that is
-    ``_per_symbol``'s own range — a held symbol whose ledger valuation is not
-    ``None`` has a mark, hence a notional — and at the account grain the Σ goes
-    unknown only when some held symbol lacks a mark, which drops both
-    account-grain figures before the band is asked. It is kept, rather than
-    narrowed to a total that cannot be ``None``, for #291's ``notional``,
-    ``margin_used`` and ``maintenance_margin``: ``maintenance_margin``'s
-    reference is the cross-subset Σ (ADR-0046 §2.1), which an absent
-    ``InstrumentSpec`` can make unknown with every mark in place.
+    ``None`` when a term is unknown. That is a guard and not a live path. A
+    figure with an unknown term is dropped at classification, so every
+    divergence that gets here has its reference.
     """
     if divergence.symbol is not None:
         row = reading.rows[divergence.symbol]
@@ -649,14 +511,9 @@ def _net_cash(
     venue side is ``venue_net_cash(state)``. It is built on ``venue_cash``, the
     function the genesis was ingested through, so the two are one derivation.
 
-    ``size_findings`` is this pass's ``_sizes``, taken as an input and not
-    worked out again. The cash heal waits on those same findings, so the check
-    and the heal cannot disagree on which symbols diverged.
-
-    Account grain, so the record carries no symbol: the account has one
-    collateral pool and open PnL is not attributable to it. Ahead of the
-    per-symbol findings because that is the order the two are read in — the
-    pool first, then what it is backing.
+    ``size_findings`` is this pass's ``_sizes``. The cash heal waits on those
+    same findings, so the check and the heal cannot disagree on which symbols
+    diverged.
     """
     venue = venue_net_cash(state)
     # Net cash and not the cash line. A venue may round its cost basis on a
@@ -701,22 +558,12 @@ def _net_diff(
 ) -> tuple[tuple[str, Decimal, Decimal], ...]:
     """The symbols two net folds disagree on, each with both sides' sizes.
 
-    The cycle's one definition of "these two nets differ". ``_sizes`` reads it
-    for the ledger against the venue. The size heal read it too, for the
-    ledger before the venue read against the ledger after it (#284), until
-    #324 replaced that compare with the fill stamps. It stays named
-    because the grain below is a claim of its own, not a detail of one caller.
-
     Ranged over the **union** of both symbol sets, with an absent side reading
-    flat. Either half alone is a check that cannot see the direction it is not
-    looking in: one side's symbols miss a position only the other side still
-    carries. Flat and absent are one state, the same answer ``holds`` gives, so
-    a symbol traded to flat sits in one fold at zero and agrees with the other
-    omitting it.
+    flat. Either set alone would miss a position only the other side carries.
 
     Exact inequality is the whole tolerance. Tier-1 accumulates, so any gap is
-    a missed or duplicated fill rather than noise (ADR-0034). Sorted by symbol
-    so a caller's report is a function of the book and not of dict order.
+    a missed or duplicated fill rather than noise (ADR-0034). Sorted by symbol,
+    so a report does not depend on dict order.
     """
     sizes = (
         (symbol, left.get(symbol, _ZERO), right.get(symbol, _ZERO))
@@ -728,15 +575,8 @@ def _net_diff(
 def _sizes(state: VenueAccountState, reading: LedgerReading) -> tuple[Divergence, ...]:
     """Tier-1: the account-net signed size per symbol against the venue's.
 
-    Over the union of both sides (``_net_diff``): comparing only what the venue
-    returned misses a position the ledger believes it holds and the venue has
-    closed, and comparing only what the ledger knows about misses flow the
-    engine never placed (ADR-0038's unattributed partition), which the account
-    is nonetheless carrying margin for.
-
-    The ledger's half is the reading's net fold, which is also what ``holds``
-    reads: the grain that decides a symbol is flat and the grain that decides
-    it is unheld cannot be looking at two folds.
+    Over the union of both sides (``_net_diff``), so it also sees flow the
+    engine never placed (ADR-0038's unattributed partition).
     """
     venue = {position.symbol: position.signed_size for position in state.positions}
     return tuple(
@@ -755,14 +595,10 @@ def _sizes(state: VenueAccountState, reading: LedgerReading) -> tuple[Divergence
 class _AccountGrain:
     """One account-grain Tier-2 figure the cycle compares (ADR-0040 §6).
 
-    ``_PerSymbol``'s sibling one grain up. It is a sibling and not the same
-    type because the two grains read different things (ADR-0041 §4). A
-    per-symbol figure reads a row against a venue position. An account figure
-    reads the whole reading against the whole snapshot. The classifier and
-    the ``unvalued`` count both range over ``_ACCOUNT_GRAIN``. Before it
-    (#335), the three figures were three classifiers of one shape. The count
-    kept a fourth tuple by hand, and fell a figure short in silence when one
-    was forgotten.
+    ``_PerSymbol``'s sibling one grain up. It reads the whole reading against
+    the whole snapshot. The classifier and the ``unvalued`` count both range
+    over ``_ACCOUNT_GRAIN``, so a new figure cannot be missed by one of them
+    (#335).
     """
 
     field: DivergenceField
@@ -775,17 +611,10 @@ class _AccountGrain:
 def _cross_maintenance(reading: LedgerReading) -> Decimal | None:
     """The ledger's maintenance Σ over its **cross** held symbols, or ``None``.
 
-    The one figure whose two sides are scoped differently, and the narrowing is
-    ours to do: the venue's ``crossMaintenanceMarginUsed`` counts cross
-    positions and silently omits isolated ones (ADR-0046 §2.1), while ADR-0040
-    §2's account row is a Σ over every position. A total handed over whole
-    cannot be narrowed to a subset afterwards, which is why the reading carries
-    the terms and this adds them up.
-
-    Which symbols count is ``_terms``'s answer, and why the mode is read off
-    the ledger's row is stated there. The missing term that makes this Σ
-    unknown is an absent ``InstrumentSpec`` as often as an absent mark, so
-    this figure can go unknown with every mark in place.
+    The venue's ``crossMaintenanceMarginUsed`` silently omits isolated positions
+    (ADR-0046 §2.1), while our reported total counts every position. An absent
+    ``InstrumentSpec`` makes this unknown too, so it can be ``None`` with every
+    mark in place.
     """
     terms = _terms(reading, field=DivergenceField.MAINTENANCE_MARGIN, symbol=None)
     return _sum(reading.rows[symbol].maintenance_margin for symbol in terms)
@@ -799,31 +628,20 @@ _ACCOUNT_GRAIN: tuple[_AccountGrain, ...] = (
         ledger=lambda reading: reading.account.equity,
         venue=lambda state: state.equity,
     ),
-    # The pool left to open against. Mark-dependent through both its terms
-    # (``equity − total_margin_used``, and at the default isolated 1x the
-    # margin term is each locked bucket marked to market), so it is recomputed
-    # on every read and alerted on rather than healed. Compared at all because
-    # the venue publishes it: ``effective_leverage`` has no venue counterpart
-    # and is never cross-checked. What the venue's side is *not* is
-    # ``withdrawable``, which also deducts margin reserved by resting orders,
-    # the normal state of a running engine and a gap no band absorbs (ADR-0046
-    # §2). The adapter hands over the cross pair's difference, and that pair
-    # needs no narrowing to the cross subset the way maintenance does: each
-    # half drops the same isolated term and it cancels.
+    # The pool left to open against. The venue's side is *not* ``withdrawable``,
+    # which also deducts margin reserved by resting orders (ADR-0046 §2). The
+    # adapter hands over the cross pair's difference. That pair needs no
+    # narrowing to the cross subset, because each half drops the same isolated
+    # term and it cancels.
     _AccountGrain(
         field=DivergenceField.FREE_MARGIN,
         ledger=lambda reading: reading.account.free_margin,
         venue=lambda state: state.free_margin,
     ),
-    # The cross subset's maintenance, against the venue's own field. Compared
-    # because it is the number ADR-0040 §4's tier-crossing alert is computed
-    # off, and because the venue publishes one, narrowly. The cost ADR-0046
-    # §2.1 states rather than hides is that isolated maintenance has no venue
-    # cross-check at all: the venue publishes neither a per-position figure nor
-    # an isolated total, so that half is computed-only. The *reported* figure
-    # stays Σ-over-all, which is the honest account-wide maintenance a strategy
-    # reads. Only the comparison narrows, which is why the ledger side is
-    # ``_cross_maintenance`` and not ``reading.account.total_maintenance_margin``.
+    # The cross subset's maintenance, against the venue's own field. The ledger
+    # side is not ``reading.account.total_maintenance_margin``, which counts
+    # isolated positions too. Isolated maintenance has no venue cross-check at
+    # all, because the venue publishes no figure for it (ADR-0046 §2.1).
     _AccountGrain(
         field=DivergenceField.MAINTENANCE_MARGIN,
         ledger=_cross_maintenance,
@@ -837,20 +655,10 @@ def _account_grain(
 ) -> tuple[Divergence, ...]:
     """Tier-2: one account-grain figure, ours against the venue's own.
 
-    Un-banded here, deliberately: the band gates the **alert** and never the
-    classification, so a difference dropped at this step is one no band was ever
-    asked about and the pass's own summary would claim agreement on.
-
-    A ``None`` on the ledger's side is **not a divergence**: it means a term
-    the Σ needs is unknown, a mark for equity and free margin, a mark or a rate
-    for maintenance, so the figure is uncomputable rather than wrong (ADR-0041
-    §6). Reporting the absence as a disagreement would alert on our own
-    missing input while claiming the venue's number is at fault. Dropped from
-    the findings, it is still counted on the cycle's record (``_unvalued``), so
-    the pass that could not look is not read as the pass that agreed.
-
-    Account grain, so the record carries no symbol: every figure here is owed
-    against the one collateral pool (ADR-0041 §2).
+    No band here, because the band gates the **alert** and never the
+    classification. A ``None`` on the ledger's side is **not a divergence**. A
+    term is unknown, so the figure cannot be computed (ADR-0041 §6), and
+    ``_unvalued`` counts it.
     """
     ledger = compared.ledger(reading)
     venue = compared.venue(state)
@@ -871,11 +679,9 @@ def _account_grain(
 class _PerSymbol:
     """One per-symbol Tier-2 figure the cycle compares (ADR-0040 §6).
 
-    The declaration every per-symbol site follows: the classifier, the
-    ``unvalued`` count and the band's reference all range over ``_PER_SYMBOL``
-    rather than over a hand-kept list each (#304). Before it, the three
-    classifiers were the same fourteen statements and the roster was spelled in
-    four places, three of which failed silently when one was forgotten.
+    The classifier and the ``unvalued`` count both range over ``_PER_SYMBOL``,
+    so a new figure cannot be missed by one of them (#304). Its band reference
+    is separate. Check ``_reference`` when you add one.
     """
 
     field: DivergenceField
@@ -895,21 +701,16 @@ _PER_SYMBOL: tuple[_PerSymbol, ...] = (
         ledger=lambda row: row.unrealized_pnl,
         venue=lambda position: position.unrealized_pnl,
     ),
-    # ``positionValue``, the venue's own exposure figure. Compared because it
-    # is the band's **own input**: ADR-0046 §5 scales every Tier-2 tolerance on
-    # this grain by the notional, so a drifted notional is a drifted tolerance
-    # for every figure beside it. Unchecked, the band would widen exactly when
-    # the book it measures is worst.
+    # ``positionValue``, the venue's own exposure figure. Compared because the
+    # band scales by the notional (ADR-0046 §5), so a drifted notional is a
+    # drifted tolerance for every figure beside it.
     _PerSymbol(
         field=DivergenceField.NOTIONAL,
         ledger=lambda row: row.notional,
         venue=lambda position: position.notional,
     ),
-    # Posted margin, against the venue's own ``marginUsed``. Per symbol because
-    # that is the grain the venue publishes it at (ADR-0041 §4). Compared
-    # because it is the figure a margin call is computed off: free margin,
-    # effective leverage and the distance to liquidation are this number or a
-    # fold over it.
+    # Posted margin, against the venue's own ``marginUsed``, at the grain the
+    # venue publishes it (ADR-0041 §4).
     _PerSymbol(
         field=DivergenceField.MARGIN_USED,
         ledger=lambda row: row.margin_used,
@@ -923,24 +724,12 @@ def _per_symbol(
 ) -> tuple[Divergence, ...]:
     """Tier-2: one per-symbol figure, over the symbols **both** sides hold.
 
-    Ranged over ``holds`` against the venue's own roster, where the Tier-1
-    checks range over the union, and the asymmetry is the point. A symbol only
-    one side carries has already been reported as a size divergence, and its
-    Tier-2 gap is that same disagreement restated in another unit rather than
-    a second finding: the valuation is not wrong, the book is. Reporting it
-    twice would hand the alert step a record whose only honest response is to
-    suppress it.
+    The Tier-1 size check ranges over the union instead. A symbol only one side
+    carries is already a size finding, and its Tier-2 gap would be the same
+    disagreement reported twice. Held is ``holds``, never presence in the rows.
 
-    Held-ness is the ledger's **net**, never presence in the rows: a closed
-    position leaves its record behind, valuing flat at a real zero
-    (``domain.valuation``'s per-term exemption), so a symbol traded back to
-    flat would otherwise read as held here while reading as absent at Tier-1.
-    One missed fill, reported once as size and once as valuation.
-
-    ``None`` is skipped for the reason equity's is: a valuation waiting on a
-    mark is unknown, not divergent. It is counted by ``_unvalued`` instead.
-    Alerted and never healed, like the rest of the tier: a mark this engine
-    has not seen yet is not a wrong ledger (ADR-0034).
+    ``None`` is skipped as in ``_account_grain``: unknown, not divergent, and
+    counted by ``_unvalued``.
     """
     return tuple(
         Divergence(
@@ -960,45 +749,11 @@ def _per_symbol(
 def _unvalued(state: VenueAccountState, reading: LedgerReading) -> int:
     """How many Tier-2 figures this pass could not compute at all.
 
-    The account grain's **three** figures, plus every per-symbol figure that is
-    waiting on a mark on a symbol **both** sides hold — the same ``holds``
-    range the classifiers use, since a symbol only one side carries is already
-    a Tier-1 size finding rather than a missing valuation. A symbol the ledger
-    holds flat, or does not carry at all, reads as not held and so is never
-    unvalued: nothing was going to value it.
-
-    Per **figure** and not per symbol, which is the same rule the account grain
-    below is counted by and the reason one unmarked symbol now costs three: its
-    uPnL, its exposure and the margin posted against it are three comparisons
-    the pass did not make, and a count of symbols would report a book with three
-    figures missing and a book with nine as equally unlooked-at (ADR-0011 inv 1).
-
-    ``margin_used`` is counted on the predicate it is *dropped* on and not on
-    the mark behind it, which is the same reason ``free_margin`` is asked for
-    separately below: an isolated figure is its bucket plus the uPnL, so the two
-    go unknown together — an equivalence between two derivations rather than a
-    rule either states, and one the cross arm does not share.
-
-    ``maintenance_margin`` is asked for by **recomputing the Σ**, not read off
-    ``reading.account.total_maintenance_margin`` beside the other two account
-    figures, because those are two different quantities: the reported total is
-    Σ-over-all and what this pass compared is the cross subset (ADR-0046 §2.1),
-    so the reported one can be a number while the compared one is unknown. It is
-    also the only member here that goes unknown with **every mark in place** —
-    the missing term is an absent ``InstrumentSpec`` as often as an absent mark
-    — which is exactly why the mark-keyed arm above could never stand in for it.
-
-    Counted **one per figure the classification dropped**, which is why
-    ``free_margin`` is asked for separately rather than read off ``equity``
-    beside it. The two go unknown together today — a free margin is
-    ``equity − total_margin_used``, and the missing mark that makes the
-    margin term unknown is the one that makes equity unknown — but that is
-    an equivalence between two derivations, not a rule either of them
-    states. Read off equity alone, the count would answer for a figure it
-    does not measure, and would fall a figure short the moment the two stop
-    failing together. The count's whole job is to say how many figures went
-    unlooked-at (ADR-0011 inv 1), so it ranges over ``_ACCOUNT_GRAIN``, the
-    same roster ``_account_grain`` drops on, on the same predicate.
+    One per figure the classification **dropped**, on the same rosters and the
+    same ``None`` test. So one unmarked symbol counts once for each of its
+    figures, and a pass that could not look never reads as one that agreed
+    (ADR-0011 inv 1). A symbol only one side holds is a Tier-1 size finding, so
+    it is never counted here.
     """
     absent_marks = sum(
         1
@@ -1052,10 +807,7 @@ def _alerting(
         ):
             continue
         # Staleness is asked **after** the band, so the count means "would
-        # have woken someone": a gap the band absorbs was never going to
-        # alert, and counting it would report a frozen mark stream on every
-        # healthy cycle — the same noise the band exists to prevent, moved
-        # into the record.
+        # have woken someone".
         if _rests_on_stale(divergence, stale, reading):
             suppressed += 1
             continue
@@ -1067,28 +819,17 @@ def _alerting(
 class ReconcileFindings:
     """What one pass concluded about one snapshot: the cycle's pure core.
 
-    Built by ``classify`` and by nothing else, from a ``VenueAccountState``, a
-    ``LedgerReading``, a band and an instant. It emits nothing and reads nothing
-    — every ``named_event`` stays on ``LedgerReconciliation``, which owns the
-    order the records land in relative to the write between them.
+    Built by ``classify`` and by nothing else. It emits nothing and reads
+    nothing, so tests can reach arms that a real projection cannot produce.
+    ``LedgerReconciliation`` owns the records and the write between them.
 
-    That split is what gives the five classifiers, the suppression rules and the
-    band a seam of their own. Reached only through a whole cadence, three of
-    their arms are unaddressable: they need a reading a real projection cannot
-    produce — a notional unknown while the valuation beside it is known — and a
-    projection is not the place to fake one.
+    ``divergences`` is **everything measured**, and the counts on
+    ``account.reconciled`` come off it. ``alerts`` is the subset an operator is
+    woken for. The cycle checks those again on each new mark in the wait (#682,
+    #690).
 
-    ``divergences`` is **everything measured** and ``alerts`` is the subset an
-    operator is woken for; the two are deliberately not one filtered list. A
-    pass records what it found whatever the band absorbs, so the counts on
-    ``account.reconciled`` come off the first. The ``valuation.divergence``
-    lines come off the second, once the cycle has checked them again on each
-    new mark in the wait (#682, #690).
-
-    The Tier-1 findings come with their heal plan (#335). Which findings heal
-    is decided here, once, beside the findings themselves. The cycle applies
-    the mode gate and writes what is left. A finding held back is counted, so
-    a pass that deferred reads differently from one that healed.
+    The heal plan is decided here too (#335). The cycle applies the mode gate
+    and writes what is left. A finding held back is counted.
     """
 
     divergences: tuple[Divergence, ...]
@@ -1141,17 +882,9 @@ class ReconcileFindings:
     ) -> "ReconcileFindings":
         """Compare one reading against one snapshot and decide what to say.
 
-        A named constructor rather than a free function, on the idiom
-        ``Account.open``/``restore``/``ingest`` already established: the verb and
-        the thing it produces get one name, and there is no way to hold findings
-        that were not classified.
-
-        ``now_ns`` is handed in rather than read from a clock, because a mark's
-        age is a fact about the snapshot this comparison was made on — read
-        later, beside the alerts, it would be measured against a clock the pass's
-        own heal has already moved forward. The same instant stamps the heal.
-        One key for the pass, so a size heal and the cash correction beside it
-        retry as one unit.
+        ``now_ns`` is the instant of the comparison. It judges each mark's age
+        and stamps the heal. One key for the pass, so a size heal and the cash
+        correction beside it retry as one unit.
 
         ``moved`` is the set of symbols a fill touched while the venue read was
         in flight (#284, #324), from ``PortfolioProjection.filled_since``. It
@@ -1165,13 +898,6 @@ class ReconcileFindings:
         next pass. Healing it would count the movement twice. The fill count
         stays as well: a fill inside the read can leave a gap equal to the last
         pass's, and only the count sees that.
-
-        The leverage pair is read off each row of the reading, never from a
-        book handed in beside it (#304). The row reports the pair the ledger
-        valued that symbol against, which is the run's own config and the one
-        thing the cross subset depends on. Read there, the classification cannot
-        range over entries the venue never returned, and it cannot disagree
-        with the margin figure it sits next to.
         """
         divergences = _measured(state, reading)
         # Only ``_sizes`` makes a ``signed_size`` finding, so this is its output.
@@ -1213,17 +939,12 @@ class ReconcileFindings:
                 unconfirmed += 1
                 continue
             # The price is the venue's own entry price, and a symbol that has
-            # none is not healed this pass. ADR-0034's synthetic needs a price
-            # to book against, and there is no honest substitute: a size booked
-            # at an invented price puts a real number on ``entry_price`` and
-            # makes every valuation off it wrong in a way no later cycle
-            # re-examines. An unhealed symbol diverges again at the next
-            # deadline and stays visible as a finding. The venue omits the
-            # field on a position it does not carry, so a *closing* heal falls
-            # under this too. Counted apart from ``deferred`` because it does
-            # not clear on its own. A size finding always carries its symbol,
-            # and the ``None`` arm only narrows the type. A finding with no
-            # symbol has no price either, so it lands on the same count.
+            # none is not healed this pass. An invented price would make every
+            # later valuation wrong, and no later cycle re-examines it. The
+            # venue omits the field on a position it does not carry, so a
+            # *closing* heal falls under this too. Counted apart from
+            # ``deferred`` because it does not clear on its own. The symbol's
+            # ``None`` arm only narrows the type.
             if divergence.symbol is None or (price := prices.get(divergence.symbol)) is None:
                 unpriced += 1
                 continue
@@ -1264,13 +985,7 @@ class ReconcileFindings:
                 deferred += len(cash_findings)
         elif cash_findings:
             # At most one, since the account has one collateral pool (ADR-0041
-            # §2), and the unpack says so rather than assuming it: a second
-            # would mean ``_net_cash`` had grown a grain, and healing to
-            # whichever came first is the failure a ``next`` hides. Deliberately
-            # not an ``InvariantViolation``, on ``exchange.py``'s adjudicator
-            # idiom: no input through this seam reaches it, and the two fault
-            # the run the same way. The target is the finding's own venue side,
-            # so the figure healed to is the figure classified against.
+            # §2). The unpack faults on a second, where ``next`` would hide it.
             (cash_finding,) = cash_findings
             cash = _CashHeal(
                 divergence=cash_finding,
@@ -1382,23 +1097,13 @@ class LedgerReconciliation:
         checkpointer: Checkpointer,
         band: ValuationBand | None = None,
     ) -> None:
-        # The **account** anchor and not the whole ``Exchange``: one snapshot
-        # read and the mode guard on it are the only venue members this cycle
-        # touches, so the constructor states that it cannot place an order —
-        # a claim the class docstring used to have to make in prose.
+        # The **account** anchor and not the whole ``Exchange``, so this cycle
+        # cannot place an order.
         self._exchange = exchange
-        # The ``Checkpointer`` rather than the projection it lends, because this
-        # cycle **writes**: a Tier-1 heal is one fold, one durable write and one
-        # projection, in that order and with no yield between them — the exact
-        # ordering ADR-0043 §4 gives that type to own. Taking the read-model
-        # alone and reaching for a ``Store`` beside it would be the second store
-        # parameter the ``Checkpointer`` exists to make unwireable.
+        # The ``Checkpointer`` and not the projection alone, because it owns the
+        # order of a heal's fold, write and projection (ADR-0043 §4).
         self._checkpointer = checkpointer
         self._portfolio = checkpointer.portfolio
-        # Defaulted here rather than demanded, on the same terms as the runner's
-        # own optional configs: every case that is not *about* the tolerance
-        # gets the documented one, and the composition root passes the
-        # operator's when there is one (``EngineConfig.band``).
         self._band = band if band is not None else ValuationBand()
         # In memory only. After a restart the first pass heals nothing, which
         # costs one pass and never heals a gap that was not seen twice.
@@ -1408,44 +1113,14 @@ class LedgerReconciliation:
         """The startup barrier's live-only first step: create the account row
         when the store holds none (ADR-0042 §6, ADR-0043 §6).
 
-        Here rather than on the runner because this is the account grain's other
-        venue read, and the grain now has an owner. The barrier composes two
-        bound methods on the two components that own what each step proves —
-        this one and ``Reconciler.reconcile_startup`` — so the runner keeps the
-        *ordering* and nothing else, which is the only part of the barrier that
-        is genuinely lifecycle.
+        Only a live **first** start reads the venue. Paper's row was seeded in
+        ``recover()``, and a live restart's row came from an earlier run.
+        ``materialise`` itself refuses an already-open ledger, so the check here
+        only decides whether a read is owed.
 
-        The predicate is the *row*, not the venue: paper reaches here already
-        opened, seeded inside ``recover()`` from a config value that could not
-        fail on connectivity, and a live restart reaches here opened by an
-        earlier life. So the one state that reads the venue is a live **first**
-        start, and both of the other two skip the read entirely rather than
-        making one they would then discard.
-
-        What that check decides here is only whether a **read is owed**, not
-        whether the write is allowed. ADR-0042 §3's write-once rule is stated on
-        ``materialise`` itself, which refuses an already-open ledger (ADR-0047
-        §1): on live the genesis is *provenance only* — nothing cross-checks it,
-        because there is no configured counterpart — so a second derivation would
-        move a recorded number no later check could ever contradict, and a rule
-        that lived only in this method would be one the next caller of that verb
-        inherits nothing from. The two read the same predicate off the same
-        store, so they cannot disagree about the row.
-
-        ``False`` is a failed venue read, and the barrier retries it inside the
-        one startup budget before faulting. Clearing the barrier on an account
-        the venue never answered for is not an available outcome: that is
-        ADR-0011's freeze-don't-guess applied to the cash line, and what keeps
-        ADR-0041 §6's "``cash`` is never ``None``" true rather than intended.
-        It is recorded under the same name the cadence's freeze uses — one
-        anchor, one failure, one vocabulary — and it earns the record more,
-        since this freeze faults the process where that one loses a pass.
-
-        The write itself is the projection's rather than a ``Checkpointer``
-        verb, for the same reason paper's genesis seed is: the ``Checkpointer``
-        owns the orderings a caller could silently invert — fold before write
-        before project, ledger before order cache — and opening a ledger is one
-        write to one read-model with no ordering inside it.
+        ``False`` is a failed venue read. The barrier retries it inside the
+        startup budget and then faults. It must never clear on an account the
+        venue did not answer for (ADR-0011).
         """
         if self._portfolio.is_opened():
             return True
@@ -1466,58 +1141,28 @@ class LedgerReconciliation:
     ) -> tuple[Divergence, ...] | None:
         """One cycle: read the venue account once, classify what disagrees.
 
-        The single ``fetch_account_state`` read is the anchor and the whole
-        cycle's venue cost (ADR-0034) — the account snapshot carries every
-        symbol, so nothing here polls per symbol.
+        ``fetch_account_state`` carries every symbol, so nothing here polls per
+        symbol (ADR-0034). A pass with a cash gap to close also reads the account
+        mode.
 
-        ``None`` is a **frozen** cycle: the read failed, so there is nothing to
-        reconcile against and nothing may be inferred from its absence — least
-        of all a flat book (ADR-0011 inv 1). An empty tuple is the opposite
-        answer, a book that agreed, and the two are deliberately not collapsed
-        into one. The freeze costs this cycle alone; the next deadline reads
-        again.
+        ``None`` is a **frozen** cycle: the read failed, so nothing may be
+        inferred, least of all a flat book (ADR-0011 inv 1). An empty tuple is
+        the opposite answer, a book that agreed. The next deadline reads again.
 
-        The ledger's side is one ``LedgerReading``, taken in one call, as the
-        venue's is one snapshot. Every member of it is a fold over every
-        partition, so taking them together both halves the folds and gives the
-        comparison one reading per side — the property ``domain.valuation``
-        states about assembling a view in one call, kept by a named type rather
-        than by the checks happening to be consecutive. Which is load-bearing
-        rather than tidy: the heal below moves the cash line, and ``equity`` is
-        ``cash + Σ uPnL``, so a reading taken again after it would report the
-        venue as disagreeing by exactly the amount this cycle just moved — an
-        alert about our own arithmetic, and one no Tier-1 equity finding exists
-        to suppress it against.
-
-        The checks in the wait (#682, #690) do read the ledger again after
-        the heal. That is safe because a heal moves only figures a Tier-1
-        finding explained, and those checks leave every such figure out. See
-        ``ReconcileFindings.recheck``.
+        Each side is read once, at one instant. ``LedgerReading`` says why, and
+        why the checks in the wait may read again.
 
         ``wait_for_marks=False`` skips those checks, so the first comparison's
         alerts stand. Flatten passes it, because it holds back every close
         while a pass runs, and it reads no alert (#694). The heals are the
         same either way.
 
-        One thing does come between that reading and the write, and only on a
-        pass with a cash gap to close: the mode guard's venue read. A write that
-        lands there drops the heals it made stale, and a later pass makes them
-        (#700). The wait is skipped too, so the first comparison's alerts stand
-        (#698).
+        A fill or a funding payment can land during the mode read. It drops the
+        heals it made stale, and a later pass makes them (#700). The wait is
+        skipped too, so the first comparison's alerts stand (#698).
 
-        The classification itself is ``ReconcileFindings.classify``, which reads
-        nothing and emits nothing: what stays here is the venue read, the write
-        and the order the records land in around it.
-
-        The pass is recorded with **what it found**, not merely that it ran, and
-        the counts come off the findings rather than off the alerts — a figure
-        the band absorbed was still measured. ``unvalued`` is the third outcome
-        the two tier counts would otherwise hide: a Tier-2 figure the ledger
-        cannot compute is dropped rather than reported (ADR-0041 §6), which is
-        correct and leaves a pass that never looked indistinguishable from one
-        that agreed. ``deferred`` and ``unpriced`` are the Tier-1 half of the
-        same point: a finding held back is still counted in ``tier_1``, and
-        without them a pass that deferred reads like one that healed (#335).
+        ``NamedEvent.ACCOUNT_RECONCILED`` says what each count on the pass's
+        record means.
         """
         # The fill count is read *before* the read, so the pass can tell which
         # symbols a fill touched while the read was in flight (#284, #324). A
@@ -1532,13 +1177,8 @@ class LedgerReconciliation:
         if state is None:
             self._freeze(_FreezeCaller.CADENCE)
             return None
-        # The pull is also the channel ADR-0039 kept alive for the one Tier-2
-        # figure live reads through instead of computing (ADR-0040 §3), so the
-        # snapshot is handed to the projection before anything is compared
-        # against it — a cycle that classified first would leave the cadence's
-        # own reader one pass behind the read it just made. It is not a
-        # divergence input: we report the venue's own number, so there is
-        # nothing here to diverge against.
+        # Live reads the liquidation price through and never computes it (ADR-0040
+        # §3), so it is not a divergence input.
         self._portfolio.observe_venue_liquidation(state)
         reading = self._portfolio.ledger_reading(snapshot=state)
         # Beside the reading, so a change is a write the reading does not have.
@@ -1577,14 +1217,9 @@ class LedgerReconciliation:
         booked = self._checkpointer.checkpoint_heal(
             tuple(heal.fill for heal in findings.heals),
             cash=None if cash is None else cash.correction,
-            # The locked buckets ride the same snapshot and the same transaction
-            # (ADR-0043 §3). Not a divergence input: live never computes this
-            # number — the venue posts it, and ``updateIsolatedMargin`` is an
-            # action this engine does not model — so there is one figure rather
-            # than two, and nothing to compare. What the band eventually watches
-            # is the ``margin_used`` computed *from* it (ADR-0040 §6). The
-            # snapshot goes through whole. Which field the bucket is read from
-            # is the projection's knowledge, not the cycle's.
+            # The locked buckets ride the same transaction (ADR-0043 §3). The
+            # venue authors them, so there is nothing to compare. The band
+            # watches the ``margin_used`` computed *from* them.
             snapshot=state,
         )
         self._record_heals(findings.heals, cash=cash, booked=booked)
@@ -1692,40 +1327,13 @@ class LedgerReconciliation:
         """Alert on a held symbol whose venue setting no longer matches config
         (ADR-0044 §10), and change nothing.
 
-        Neither a tier nor a band. It is not a ``Divergence`` because every
-        member of that type is a **number** the two sides computed and this is a
-        discrete pair an operator wrote: routed through the tuple it would take
-        a tolerance that has nothing to measure, a heal that must never happen,
-        and a place in the tier counts, where it would report the money line as
-        disagreeing over a setting the money line is not affected by until the
-        next position opens.
+        Not a ``Divergence``, because it compares a setting an operator chose and
+        not a computed number. An exact match, with no band and no heal.
 
-        The check is free and could not be bought more cheaply anywhere else:
-        the setting rides the anchor snapshot the cycle already reads, so a
-        cadence that skipped it would still have had the answer in hand.
-
-        Ranged over the **venue's** rows rather than the cycle's net fold, which
-        is the one place this check parts from Tier-2's held-ness predicate. The
-        subject here is a setting the venue stores against a position the venue
-        holds, and it is stored for exactly those; a symbol our ledger reads flat
-        and the venue does not is a book we are already reporting a Tier-1 size
-        finding on, and its leverage is live risk either way.
-
-        That range reaches past the resolved book, which is why ``declared``
-        rides the record. ``leverage_for`` answers a symbol no strategy trades
-        with the safe fallback, and the answer is honest — the Tier-1 heal
-        beside this one books that row into the ledger and ``valuation`` margins
-        it at exactly that pair, so the disagreement is real and worth alerting.
-        What would not be honest is the *name*: ``configured_*`` reads as a pair
-        an operator chose, and for such a symbol nobody chose one. The bit
-        separates the two pieces of advice — a declared drift is two settings
-        that were both meant to apply, an undeclared one is a position this run
-        never pushed a leverage for and does not trade.
-
-        Never a write, and the seam says so rather than the code: this class is
-        constructed against ``AccountAnchor``, whose two members are the snapshot
-        read and the mode verdict, so there is no ``update_leverage`` here to
-        call by accident. The refusal to re-push is structural.
+        Ranged over the **venue's** rows, because the venue stores the setting
+        for the positions it holds. That can include a symbol no strategy
+        trades, where ``leverage_for`` answers the safe fallback that nobody
+        chose. ``declared`` tells the two apart for the operator.
         """
         for position in state.positions:
             configured = self._portfolio.leverage_for(position.symbol)
@@ -1745,26 +1353,12 @@ class LedgerReconciliation:
         """Whether the venue still reports a mode this cycle may heal cash
         toward (ADR-0046 §4), recording the refusal when it does not.
 
-        Asked **only when there is a cash heal to make**, which is the whole of
-        why this check is affordable: ``userAbstraction`` is weight 20 against
-        the anchor read's 2, so a per-cycle guard would spend ten times on the
-        watchman what it spends on the thing watched, forever, to catch an event
-        that takes a deliberate master-wallet action. On the divergence path it
-        costs nothing in steady state and sits on the code path that does the
-        damage rather than on a timer hoping to reach it first. A mode switch
-        that produces no cash divergence is empty as a concern — the switch *is*
-        a re-pooling of balances.
+        Asked **only when there is a cash heal to make**, because the read costs
+        ten times the anchor read.
 
-        Both non-verified verdicts take this branch, because an unverified mode
-        is not evidence of an unchanged one: proceeding would heal on exactly
-        the assumption the guard exists to stop the engine making. They differ
-        only on the record, which is where an operator reads them.
-
-        A **freeze and not a fault**, and the caller's shape says so — the cash
-        correction is dropped and the pass runs on. Our fills are still our
-        fills and every Tier-2 number is computed from ``(position, mark)``
-        rather than from the venue, so what has become invalid is the
-        cross-check and the heal, not the ledger.
+        A changed mode and an unreadable one both refuse the heal, because an
+        unverified mode is not evidence of an unchanged one. This is a **freeze
+        and not a fault**: the cash correction is dropped and the pass runs on.
 
         This is also the cycle's **one yield point between classifying and
         writing**. The cadence runs beside the saga in the runner's
@@ -1789,34 +1383,13 @@ class LedgerReconciliation:
     ) -> None:
         """One ``account.healed`` per correction this pass actually booked.
 
-        Driven off what the **fold kept**, never off the findings and never off
-        the synthetics alone: a Tier-1 divergence the cycle declined to heal — a
-        size it could not price — is reported on the pass's own record and has
-        moved nothing, so a record here would answer an operator's "why did the
-        ledger move" with a move that never happened.
-
-        A synthetic the aggregate *refused* is the same claim reached through the
-        one door the producer-side checks do not cover. ``classify`` can only
-        decline to build a fill; whether the fill it built moved anything is
-        ``Position.apply``'s answer, and on a retried pass it is no — the key is
-        the cycle's stamp, so the second run of one pass mints the first's
-        ``event_id`` and is deduped as a redelivery. ``apply_heal`` reports that
-        verdict as the set of keys it kept, so this reads a membership rather
-        than pairing its own input against the fold's output by position. The
-        cash correction is not in it and needs no such check: it is an
-        assignment against a line the same pass found unequal, so it always
-        moved.
-
-        The figures come back off the ``Divergence`` the synthetic was built
-        from rather than off the synthetic itself, because a fill carries only
-        its delta and the pair is what an operator reads: the same reason the
-        finding carries both sides instead of their difference. The pair arrives
-        already made (``_SizeHeal``, ``_CashHeal``) — a heal is announced against
-        the finding it was built to close, not against one matched back to it
-        here.
+        Driven off what the **fold kept** (``HealChange.applied``). A retried pass
+        mints the same ``event_id``s, so its fills are deduped and must not be
+        announced as a move. The cash correction needs no such check: it is an
+        assignment to a line this pass found unequal, so it always moved.
 
         Emitted **after** the checkpoint, so nothing is announced that the
-        transaction could still refuse to keep.
+        transaction could still refuse.
         """
         kept = frozenset[str]() if booked is None else booked.applied
         for heal in heals:

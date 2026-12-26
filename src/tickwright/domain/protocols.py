@@ -2,9 +2,7 @@
 
 These are structural contracts: an adapter satisfies a seam by shape, never by
 inheritance, so ``domain`` stays a pure leaf that every impl compiles against
-without importing anything back. Each Protocol is deliberately minimal for this
-tracer slice; later slices widen them (``Exchange.cancel``/``fetch_*``,
-``Clock`` timers, strategy snapshots) as their behaviors land.
+without importing anything back.
 """
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
