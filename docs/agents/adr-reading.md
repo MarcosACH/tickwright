@@ -13,7 +13,8 @@ usual reading order: **read a section's amendments first, its prose second or no
 Each block prints under a `--- <line>  <heading>` banner, so `| grep '^---'` is a cheap index of
 which sections were ever corrected: 986 characters for ADR-0040's 17 blocks, against 45,602 for the
 file. `doc-slice <file> <heading>` still prints the whole section when the original reasoning is
-what you need. `/why` wants the full history; `/tdd` and `/code-review` want the resolved state.
+what you need. A question about why a decision was made wants the full history.
+`/tdd` and `/code-review` want the resolved state.
 
 **The reading order is delivered, not remembered.**
 [`.claude/hooks/no-unsliced-doc-reads.py`](../../.claude/hooks/no-unsliced-doc-reads.py) refuses a

@@ -90,7 +90,8 @@ Rules:
 - **One PR per issue**, targeting `main`, with `Closes #N` in the body. Never close an issue by
   hand. The merge does it. Two things have no merge event of their own: a parent PRD closes at
   release (`docs/workflow/versioning.md`), and a wayfinder ticket closes on resolution
-  (`docs/agents/issue-tracker.md`).
+  (`docs/agents/issue-tracker.md`). One rare case also needs closing by hand: tickets merged into the
+  shared branch of a wide refactor (ADR-0050).
 - **Releases.** At a shippable milestone, propose a version and its SemVer reason, then wait for my
   sign-off. Never tag or publish a release yourself. See `docs/workflow/versioning.md`.
 - **Docs-sync.** If a change makes another file wrong, fix that file in the same PR. Link one
@@ -165,7 +166,8 @@ tiers, the `postgres` and `live` markers, skill evals, and the Docker services a
 Two things about tests are easy to get wrong, so they are here too:
 
 - **Mock at process boundaries only** (HTTP, WebSocket, the Kafka client, the system clock,
-  randomness). Never mock our own classes.
+  randomness). Databases and the file system are rare exceptions. Prefer `SQLiteStore` and
+  `tmp_path`. Never mock our own classes.
 - **Stay hermetic against ambient config.** An outcome must never depend on a developer `.env` or an
   exported `TICKWRIGHT_*` variable. Build the pure `AppConfig`, never `AppSettings`. Hand any
   subprocess an environment with `TICKWRIGHT_` scrubbed.

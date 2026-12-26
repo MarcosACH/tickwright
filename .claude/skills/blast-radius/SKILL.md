@@ -8,8 +8,6 @@ disable-model-invocation: true
 
 Find what a change breaks somewhere else, before it ships. Use for "blast radius of X", "what could this break", or reviewing a small diff you don't trust yet.
 
-Companion to `how` and `why`. `how` tells you what the code does. `why` tells you why it's shaped that way. Blast radius tells you what it breaks somewhere else.
-
 Listing the callers is not the job. The agent can grep those in a second. The job is the breakage grep won't show you.
 
 This is not `/code-review`. That skill is the merge gate and hands back ID'd BLOCKING/WARN/NIT comments the implementing agent has to resolve. This one issues no IDs, gates nothing, and never labels `ralph:ready`. Run it on a diff you don't trust, whether or not the gate has already run.
@@ -32,12 +30,12 @@ Any safety fact you can't get to step 4, say so out loud. Don't write it up as s
 
 ## Steps
 
-1. Read the change. The diff, the symbols it adds, changes, and deletes, and what it now does differently, including the part the diff doesn't spell out. Use `why` step 2 to pull the PR and commits.
+1. Read the change. The diff, the symbols it adds, changes, and deletes, and what it now does differently, including the part the diff doesn't spell out. Pull the history of the lines it touches with `git blame -L <start>,<end> <file>` and `git log --oneline -20 -- <file>`. Then read the PRs those commits name with `gh pr view <N> --json title,body,comments,reviews`.
 2. Find the one fact it's safe because of. Most changes that look scary are safe because of a single fact, like "this call only drops already-dead cache entries and does nothing else". Find that fact. If it holds, most of the scary cases die at once. Spend your time here, not on a long list of maybes.
 3. Look where grep stops. Read the source of the library you call at the version `uv.lock` pins, not the current docs for it. Work out when things run: what an `await` lets in between two lines that read as one, task cancellation and teardown order, whether `InMemoryBus` and `KafkaBus` deliver it the same way, what a saga step does on its second pass after recovery. Follow what a symbol search misses. A store column and the migration that adds it, SQLite and Postgres disagreeing under the same contract, the JSON the venue returns, an event another process replays, config that exists only as a line in `.env.example`, code three hops downstream.
-4. Be honest about each risk. Give it a real chance of happening and a real cost if it does. Keep the risks you confirmed; list the ones you checked and cleared separately. Same rules as `why`. Cite a real `file:line`, a search that finds nothing is still an answer, and never make up a caller or an API.
+4. Be honest about each risk. Give it a real chance of happening and a real cost if it does. Keep the risks you confirmed; list the ones you checked and cleared separately. Cite a real `file:line`, a search that finds nothing is still an answer, and never make up a caller or an API.
 5. Prove the one fact. Write the proof as a test under `tests/`, or as a throwaway script you run with `uv run python <path>`. Everything goes through the project `.venv`. Never install into the global environment and never add a dependency to prove a point. If the proof touches config, build `AppConfig` directly and never `AppSettings`, or an exported `TICKWRIGHT_*` in your shell decides the answer instead of the code (`src/tickwright/app/config.py`). Run it and paste what happened. A throwaway script stays throwaway. Show it in the writeup, don't commit it. If you can't prove it cheaply, mark it unproven. Don't round up.
-6. For a change that fans across layers, split the reading, not the judgement. Send parallel readers at one layer each, `feed`, `strategy`, `exchange`, `engine`, `store`, the way `why` step 3 spawns investigators, then merge what they found yourself and prove the one fact once. Asking several agents the same whole question and averaging the answers buys nothing.
+6. For a change that fans across layers, split the reading, not the judgement. Send parallel readers at one layer each, `feed`, `strategy`, `exchange`, `engine`, `store`, all launched in one message, then merge what they found yourself and prove the one fact once. Asking several agents the same whole question and averaging the answers buys nothing.
 
 ## Where the radius hides in this repo
 

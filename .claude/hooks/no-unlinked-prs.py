@@ -200,7 +200,8 @@ def _refusal(cwd: str) -> str:
         "PR would leave its issue open, and `pr-policy` fails the check for it.\n"
         f"Add this line to the body{derived}:\n\n"
         f"    {line}\n\n"
-        "The merge is what closes an issue — never close one by hand (CLAUDE.md, PR policy)."
+        "The merge is what closes an issue. The few exceptions are in "
+        '`docs/agents/issue-tracker.md`, section "Linking PRs to issues".'
     )
 
 

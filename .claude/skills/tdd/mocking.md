@@ -1,96 +1,59 @@
 # When to Mock
 
-This repo's architecture makes "never mock our own classes" structural, not aspirational
-(ADR-0022): every internal seam has a **real lightweight implementation**, so the default test
-wiring is real all the way down:
+Mock at **system boundaries** only:
 
-| Seam          | Production impl        | Test stand-in (real, not a mock) |
-| ------------- | ---------------------- | -------------------------------- |
-| Event bus     | `KafkaBus`             | `InMemoryBus`                    |
-| Durable store | Postgres               | `SQLiteStore(":memory:")`        |
-| Exchange      | Hyperliquid            | `PaperExchange`                  |
-| Clock         | `LiveClock`            | `ManualClock`                    |
-| Market feed   | Hyperliquid WS         | `ReplayFeed`                     |
-| Randomness    | OS entropy             | seeded `random.Random`           |
-
-Mock **only** at the true process boundaries:
-
-- The Hyperliquid HTTP/WS transport
-- The Kafka client (when exercising the `KafkaBus` path)
+- External APIs (Hyperliquid HTTP and WebSocket)
+- The Kafka client
+- Databases (sometimes - prefer `SQLiteStore`)
+- Time/randomness (inject `ManualClock` and a seeded `random.Random`)
+- File system (sometimes - prefer `tmp_path`)
 
 Don't mock:
 
-- Our own classes or internal collaborators
-- Anything in the table above — the stand-in is a real implementation
-- Time or randomness — those are injected, so tests pass `ManualClock` / a seeded RNG instead
-  of patching
+- Your own classes/modules
+- Internal collaborators
+- Anything you control
 
-## Designing for testability: Protocols at seams
+## Designing for Mockability
 
-Define the seam as a `typing.Protocol` and inject it — don't construct concrete dependencies
-internally:
+At system boundaries, design interfaces that are easy to mock:
 
-```python
-# Easy to swap in tests — dependencies injected, keyword-only
-class OrderSaga:
-    def __init__(self, *, exchange: Exchange, store: OrderStore, clock: Clock) -> None: ...
+**1. Use dependency injection**
 
-
-# Hard to swap — concrete type and env coupling baked in
-class OrderSaga:
-    def __init__(self) -> None:
-        self._exchange = HyperliquidExchange.from_env()
-```
-
-## SDK-style boundary interfaces
-
-At the process boundary, one method per operation with typed shapes — not a stringly-typed
-generic fetcher:
+Pass external dependencies in rather than creating them internally:
 
 ```python
-# GOOD: each method independently fakeable, types specific per operation
-class ExchangeTransport(Protocol):
-    async def place_order(self, req: PlaceOrderRequest) -> PlaceOrderResponse: ...
-    async def cancel_order(self, cloid: Cloid) -> CancelResponse: ...
-    async def open_orders(self) -> list[VenueOrder] | None: ...
-
-    # None = connectivity failure, never [] (ADR-0011)
+# Easy to mock
+async def fetch_fills(url: str, user: str, *, post: PostJson) -> object:
+    return await post(url, {"type": "userFills", "user": user})
 
 
-# BAD: tests must know URL paths and JSON shapes — couples tests to the transport
-class HttpFetcher(Protocol):
-    async def fetch(self, endpoint: str, body: dict[str, Any]) -> dict[str, Any]: ...
+# Hard to mock
+async def fetch_fills(url: str, user: str) -> object:
+    return await transport.post_json(url, {"type": "userFills", "user": user})
 ```
 
-The SDK approach means each fake returns one specific typed shape, no conditional logic in
-test setup, and it's obvious which venue operations a test exercises.
+**2. Prefer SDK-style interfaces over generic fetchers**
 
-## Fakes over `unittest.mock`
-
-Reach for a hand-written stateful fake first — it records state you assert on through the
-public interface:
+Create specific functions for each external operation instead of one generic function with conditional logic. `VenueClient` is a made-up name, not a class in this repo:
 
 ```python
-class FakeTransport:
-    """In-memory ExchangeTransport recording placed orders."""
+# GOOD: Each function is independently mockable
+class VenueClient(Protocol):
+    async def get_open_orders(self, user: str) -> object: ...
+    async def get_fills(self, user: str) -> object: ...
+    async def place(self, order: Order) -> object: ...
 
-    def __init__(self) -> None:
-        self.placed: list[PlaceOrderRequest] = []
 
-    async def place_order(self, req: PlaceOrderRequest) -> PlaceOrderResponse:
-        self.placed.append(req)
-        return PlaceOrderResponse(status=OrderStatus.RESTING, cloid=req.cloid)
+# BAD: Mocking requires conditional logic inside the mock
+class VenueClient(Protocol):
+    async def fetch(self, endpoint: str, payload: dict[str, object]) -> object: ...
 ```
 
-This fake covers only the accepted order. It is **mock drift** to use it for an order the venue
-would reject, because the test passes against behavior the venue does not have. To test a
-rejection, give the fake a response copied from a real one: a recorded venue reply, or the shape
-in the pinned SDK's docs or types. Do the same for every other response a fake returns.
+The SDK approach means:
+- Each mock returns one specific shape
+- No conditional logic in test setup
+- Easier to see which endpoints a test exercises
+- Type safety per endpoint
 
-Use `unittest.mock` (`Mock(spec=...)`, `AsyncMock`) only for one-off strict-expectation cases
-at the true boundary — e.g. asserting the transport is NOT called during a reconciliation
-freeze. Always pass `spec=`/`spec_set=` so typos fail loudly.
-
-Heuristic: if the test's main assertion is `assert_called_once_with(...)` on an internal
-method, it's testing implementation. Prefer fakes that record state, then assert on behavior
-observed through the public interface.
+Exception: the Hyperliquid adapter fakes the single `post` function, so signing and parsing run for real. Use `FakeExchangeApi`.
