@@ -1054,9 +1054,7 @@ class PortfolioProjection:
         The switch is ``declares_genesis``, the spec's paper-or-live fact, and
         not "has a venue read landed yet". Live never computes this number
         (ADR-0040 §3). Before the first read it is ``None``, because a formula
-        run then would fabricate one (#515). A new live isolated position holds
-        0 collateral until that read, and the formula put a long's liquidation
-        price above its entry.
+        run then would fabricate one (#515).
         """
         if self._spec.declares_genesis:
             return LiquidationSource.computed()
