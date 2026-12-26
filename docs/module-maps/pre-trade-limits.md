@@ -4,7 +4,7 @@
 
 PRD: [#377 — Stop a strategy bug from sending a huge order or an order flood](https://github.com/MarcosACH/tickwright/issues/377).
 Decision: [ADR-0051](../adr/0051-pre-trade-limits.md), with amendments to ADR-0017 and ADR-0039.
-Terms are used exactly as defined in `CONTEXT.md`.
+Terms are used exactly as defined in `GLOSSARY.md`.
 
 Additions to the [v1 core-engine map](./v1-core-engine.md), which stands unchanged:
 

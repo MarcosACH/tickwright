@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse:Read|Bash — refuse a whole read of the long-form corpus.
 
-This repo carries ~140k words across 50 ADRs, `CONTEXT.md`, the module maps and the
+This repo carries ~140k words across 50 ADRs, `GLOSSARY.md`, the module maps and the
 research notes. Reading one whole is most of a planning budget, so `CLAUDE.md` asks for
 `.agents/tools/doc-slice` instead. That request had the shape every rule this project has
 since converted into a guard had: **complying costs an extra tool call and ignoring it
@@ -45,22 +45,22 @@ from _shell import command_name, segments, unwrap, without_write_redirects
 # disarming the guard.
 _CORPUS = (
     "docs/adr/*.md",
-    "CONTEXT.md",
+    "GLOSSARY.md",
     "docs/module-maps/*.md",
     "docs/research/*.md",
 )
 
 _DOC_SLICE = ".agents/tools/doc-slice"
 
-# `CONTEXT.md` is the one corpus file whose units are not headings: its `Language` section
+# `GLOSSARY.md` is the one corpus file whose units are not headings: its `Language` section
 # is a single h2 running 850 of 900 lines, so a table of contents of it is not an index of
-# it, and offering one would send the caller to `doc-slice CONTEXT.md Language` — which
+# it, and offering one would send the caller to `doc-slice GLOSSARY.md Language` — which
 # returns the file it was just refused. Its 66 bold terms are the index (1,348 characters
 # against 82,351), each with the line number the offset/limit escape takes.
 #
 # Named, not inferred. An ADR's headings *are* its units, and scanning one for
 # bold-prefixed lines would index its emphasis instead.
-_TERM_INDEXED = ("CONTEXT.md",)
+_TERM_INDEXED = ("GLOSSARY.md",)
 _TERM = re.compile(r"^\*\*([^*]+)\*\*:")
 
 # Programs that load a file **whole**. Deliberately narrower than
@@ -101,7 +101,7 @@ def _expand(cwd: str, candidate: str) -> list[str]:
     `~` is expanded here rather than left to `_corpus_member`, which is the only other
     place that knows about it. `glob` does not expand a user prefix — it matches nothing
     and the fall-back literal then fails `isfile` on the `*` it still carries — so a
-    guard that expanded it only on the resolved path refused `~/repo/CONTEXT.md` and
+    guard that expanded it only on the resolved path refused `~/repo/GLOSSARY.md` and
     allowed `~/repo/docs/adr/*.md`, which is the larger read of the two.
     """
     expanded = os.path.expanduser(candidate)
@@ -269,7 +269,7 @@ def _dump_candidates(command: str) -> list[str]:
     """The paths a shell command would load whole.
 
     `unwrap` peels the assignments, wrappers and reserved words standing in front of the
-    program, so `sudo cat CONTEXT.md` and the `do cat "$f"` of a loop body are read at
+    program, so `sudo cat GLOSSARY.md` and the `do cat "$f"` of a loop body are read at
     the same token `command_name` decided on.
 
     `without_write_redirects` drops what the command writes to, which is not a file it

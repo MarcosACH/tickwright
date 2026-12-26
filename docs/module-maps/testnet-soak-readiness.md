@@ -5,7 +5,7 @@
 PRD: [#529: Make the engine ready for a 14-day unattended testnet soak](https://github.com/MarcosACH/tickwright/issues/529).
 Decisions: [ADR-0061](../adr/0061-user-strategies-load-by-import-path.md), with amendments to
 ADR-0024 (exit codes), ADR-0032 (strategies leave the `match`) and ADR-0041 (§3 `open_orders()`,
-§7 the fixed constructor). Terms are used exactly as defined in `CONTEXT.md`.
+§7 the fixed constructor). Terms are used exactly as defined in `GLOSSARY.md`.
 
 Additions to the [v1 core-engine map](./v1-core-engine.md), which stands unchanged:
 

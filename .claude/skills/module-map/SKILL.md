@@ -24,10 +24,10 @@ This skill runs before the code exists, so it uses its own variant of one princi
 
 Read in this order:
 - The PRD (passed as argument or in conversation context)
-- `CONTEXT.md` (domain glossary): module names MUST come from here
+- `GLOSSARY.md` (domain glossary): module names MUST come from here
 - `docs/adr/`: respect existing architectural decisions
 
-For `CONTEXT.md` and ADRs, use `.agents/tools/doc-slice <file> [heading-substr]` (TOC first, then the sections relevant to the feature) rather than whole-file reads.
+For `GLOSSARY.md` and ADRs, use `.agents/tools/doc-slice <file> [heading-substr]` (TOC first, then the sections relevant to the feature) rather than whole-file reads.
 
 ### 2. Draft module shapes
 
@@ -35,7 +35,7 @@ Walk the PRD's user stories. For each unit of behaviour, ask: *what module owns 
 
 Propose a numbered list of modules. For each:
 
-- **Name**: from the domain glossary in `CONTEXT.md`
+- **Name**: from the domain glossary in `GLOSSARY.md`
 - **Interface**: what callers need to know (types, invariants, error modes)
 - **Responsibilities**: what behaviour lives inside
 - **Seams**: where adapters might plug in (only if 2+ real adapters exist)
@@ -58,8 +58,8 @@ For each module, ask:
 
 Side effects happen inline as decisions crystallize:
 
-- **Naming a module after a concept not in `CONTEXT.md`?** Add the term right there.
-- **Sharpening a fuzzy term during the conversation?** Update `CONTEXT.md`.
+- **Naming a module after a concept not in `GLOSSARY.md`?** Add the term right there.
+- **Sharpening a fuzzy term during the conversation?** Update `GLOSSARY.md`.
 - **User rejects a module shape with a load-bearing reason?** Offer an ADR, framed as: *"Want me to record this as an ADR so future module-map sessions don't re-suggest it?"* Only when the reason would be needed by a future explorer.
 
 Iterate until the user approves the map.

@@ -8,7 +8,7 @@ backpressure the buffer **conflates** — newest value per stream per symbol win
 each superseded one emits one ``feed.lagged`` (ADR-0020), never silently —
 because both ``MarketTick`` and ``MarkTick`` are last-value-wins. This is
 market-data only and upstream of ``publish`` (both bus backends see the same
-conflated stream). Sound per CONTEXT.md **Conflation**.
+conflated stream). Sound per GLOSSARY.md **Conflation**.
 
 The key is ``(stream, symbol)`` rather than the symbol alone, and that is the whole
 of what makes the two streams independent: a mark is not a later version of a

@@ -3,7 +3,7 @@
 Tickwright is a trading engine that can move real money. Correctness comes first. Keep changes
 small, tested, and easy to read.
 
-Before you start, read [`CONTEXT.md`](CONTEXT.md) for the vocabulary and skim
+Before you start, read [`GLOSSARY.md`](GLOSSARY.md) for the vocabulary and skim
 [`docs/adr/`](docs/adr/) for the decisions already made.
 
 ## Setup

@@ -132,7 +132,7 @@ Conventions: `docs/workflow/labels.md`, `docs/agents/issue-tracker.md`.
 
 ## Context discipline
 
-- **Read `CONTEXT.md`, ADRs, module maps, and research notes by section, never whole.** Use
+- **Read `GLOSSARY.md`, ADRs, module maps, and research notes by section, never whole.** Use
   `.agents/tools/doc-slice <file> <heading-substr>`, or `--amendments <file> [<heading>]` for
   corrections. **ADRs are append-corrected.** A section's `**( … **)**` blocks hold the current
   truth. The prose above them is often the retired version, so reading in document order gives you
@@ -194,7 +194,7 @@ variable outrank the class defaults. That can silently wire a live venue into a 
 
 ## Reference
 
-- Domain glossary: `CONTEXT.md`
+- Domain glossary: `GLOSSARY.md`
 - Architecture decisions: `docs/adr/`, read by section, append-corrected
 - Module maps for in-flight features: `docs/module-maps/`
 - Research notes: `docs/research/`, dated captures that are **not maintained**. Where a note and an

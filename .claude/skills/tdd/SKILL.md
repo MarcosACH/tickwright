@@ -9,7 +9,7 @@ TDD is the red → green → refactor loop. This skill is the reference that mak
 
 **Before the first test, read [planning.md](planning.md) and follow it.** It covers resuming a saved plan, picking up an issue, the branch, and the plan the user approves.
 
-When exploring the codebase, read `CONTEXT.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
+When exploring the codebase, read `GLOSSARY.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
 
 ## What a good test is
 

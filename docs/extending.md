@@ -252,7 +252,7 @@ auth, quirk translation — and importing no other adapter. It provides both a `
     `positionValue`, not `ntl`, because the venue truncates `ntl` on a partial close. See
     [`venues/hyperliquid/account.py`](../src/tickwright/venues/hyperliquid/account.py). A stale or
     rounded `notional` heals cash to a wrong figure. See **Cost basis** and **Net cash** in
-    [`CONTEXT.md`](../CONTEXT.md). Its peer method `verify_account_mode()` guards the one path that
+    [`GLOSSARY.md`](../GLOSSARY.md). Its peer method `verify_account_mode()` guards the one path that
     writes a venue number to disk: answer `VERIFIED` only while the account is in a mode whose
     numbers may be healed toward (ADR-0046 §4). Paper answers `VERIFIED` always, for the same
     reason it answers `None` above.
@@ -409,6 +409,6 @@ discriminant that you forget to wire is a **compile-time** (mypy) error, not a r
 is the whole extensibility story — no registry, no entry-point discovery. Strategies are the one
 exception, and they load by import path because no `match` arm can name your code (ADR-0061).
 
-See [`CONTEXT.md`](../CONTEXT.md) for the vocabulary and
+See [`GLOSSARY.md`](../GLOSSARY.md) for the vocabulary and
 [`docs/module-maps/v1-core-engine.md`](module-maps/v1-core-engine.md) for each module's full
 interface and depth rationale.

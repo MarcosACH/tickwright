@@ -93,7 +93,7 @@ class _Oracle:
     """An expectation and the agreement band its own terms earn.
 
     "Oracle" here is the testing sense the module docstring uses — a value
-    derived a different way from the code under test — not CONTEXT.md's oracle
+    derived a different way from the code under test — not GLOSSARY.md's oracle
     price.
 
     The two travel together because they are computed from the same terms, and

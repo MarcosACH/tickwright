@@ -850,7 +850,7 @@ def build_issue_draft(run_id: str) -> str | None:
     lines += ["## What should happen", ""]
     lines += [
         f"The expected value is the one `.claude/skills/verify-tickwright/features/{feature}.md` "
-        "states for that check. Name the ADR or CONTEXT.md term behind it here.",
+        "states for that check. Name the ADR or GLOSSARY.md term behind it here.",
         "",
         "## Reproduction",
         "",

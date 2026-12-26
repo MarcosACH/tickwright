@@ -4,7 +4,7 @@
 
 PRD: [#457: Exit orders and positions safely on real money](https://github.com/MarcosACH/tickwright/issues/457).
 Decisions: the wayfinding map [#408](https://github.com/MarcosACH/tickwright/issues/408) and ADRs
-0052 to 0060. Terms are used exactly as defined in `CONTEXT.md`.
+0052 to 0060. Terms are used exactly as defined in `GLOSSARY.md`.
 
 Additions to the [v1 core-engine map](./v1-core-engine.md) and the
 [pre-trade limits map](./pre-trade-limits.md), which stand unchanged:

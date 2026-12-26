@@ -19,7 +19,7 @@ after each green.
 | ----- | ---------- | ------------- |
 | Duplicated logic | The same rule is written in two places. A fix to one can miss the other. | Move the rule into one function and call it from both. |
 | Long function | One function does several jobs, so you must read all of it to change one. | Give each job its own private helper. Keep the tests on the public interface. |
-| Unclear name | You must read the body to learn what the name means. | Rename it, using a term from `CONTEXT.md`. If no name fits, split the thing. |
+| Unclear name | You must read the body to learn what the name means. | Rename it, using a term from `GLOSSARY.md`. If no name fits, split the thing. |
 | Feature envy | A function works mostly with another object's data. | Move the function to the object that owns the data. |
 | Data clump | The same few values always travel together. | Put them in one frozen dataclass. |
 | Primitive obsession | A plain `str` or `Decimal` carries a domain rule that each caller must remember. | Make a small value type that checks the rule once. |
