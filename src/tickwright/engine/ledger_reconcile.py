@@ -115,9 +115,9 @@ class ValuationBand:
     (ADR-0040 §6).
 
     A gate on the **alert** and never on the classification: a figure inside the
-    band is still counted in the pass's summary. Tier-2 needs a band because the
-    venue's mark is a median this engine does not replicate exactly (ADR-0034),
-    so the two sides never agree to the last digit.
+    band is still counted in the pass's summary. The venue's mark is a median
+    this engine does not replicate exactly (ADR-0034). So the two sides never
+    agree to the last digit, and Tier-2 needs a band.
     """
 
     atol: Decimal = Decimal("0.01")

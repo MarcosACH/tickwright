@@ -987,8 +987,11 @@ class PortfolioProjection:
         )
 
     def _mark_prices(self) -> dict[str, Decimal]:
-        """The price half of the mark cache, the one place that picks the field
-        a position is valued at."""
+        """The price half of the mark cache, for the account-grain folds.
+
+        ``_view`` reads the same field for its one symbol. Change both together,
+        or one view is valued at two prices.
+        """
         return {symbol: mark.price for symbol, mark in self._marks.by_symbol().items()}
 
     def _rows(self, positions: Iterable[Position] | None = None) -> dict[str, SymbolValuation]:
@@ -1025,8 +1028,8 @@ class PortfolioProjection:
         """Assemble one partition's view against the mark held for its symbol.
 
         The caller owes ``rows`` and ``account`` off **one** state of the book,
-        with no fill in between, and ``account`` must be built from these same
-        ``rows`` (ADR-0041 §1). The signature cannot enforce this.
+        with no fill in between (ADR-0041 §1). ``account`` must be built from
+        these same ``rows``. The signature cannot enforce this.
 
         The row lookup is strict on purpose. Every position has a row, flat ones
         included. A missing row means the rows came from another book, and a

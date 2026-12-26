@@ -80,8 +80,8 @@ def position_view(
 
     - ``row`` is the symbol's ``account_valuation`` row, folded over **every**
       partition. The venue holds one position per symbol, so the margin figures
-      describe that whole position (ADR-0041 §4, #520). Only ``unrealized_pnl``
-      is this partition's own.
+      describe that whole position (ADR-0041 §4, #520). The Tier-1
+      fields and ``unrealized_pnl`` are this partition's own.
     - ``account_equity`` and ``account_maintenance_margin`` are the whole
       pool's. Only the cross branches read them. Either is ``None`` when any
       symbol in the book has an unknown term.

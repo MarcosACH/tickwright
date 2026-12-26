@@ -144,9 +144,10 @@ class NamedEvent(StrEnum):
     # Carries what the pass *found* — ``tier_1``/``tier_2`` counts, as its two
     # order-grain siblings carry their ``resolution``. The heals and the alerts
     # have their own records below. ``unvalued`` is the third
-    # outcome those counts would hide: a Tier-2 figure whose mark is absent is
-    # dropped rather than reported (ADR-0041 §6), which is correct and would
-    # otherwise make a pass that never looked identical to one that agreed.
+    # outcome those counts would hide: a Tier-2 figure the ledger cannot compute.
+    # Its mark is absent, or its ``InstrumentSpec`` is. It is dropped and not
+    # reported (ADR-0041 §6). Without the count, a pass that never looked would
+    # read like one that agreed.
     # ``suppressed`` is the fourth, and the other half of that pair: a figure
     # that *was* computed, cleared the band, and was withheld anyway because the
     # mark behind it was too old to band (ADR-0040 §6). The two range over
@@ -163,6 +164,13 @@ class NamedEvent(StrEnum):
     # the size findings the venue posts no entry price for. It persists while
     # the venue does not price the symbol. Two counts and not one, because a
     # stuck symbol must not read like a busy one.
+    #
+    # ``unconfirmed`` counts the Tier-1 findings the last pass did not see. Each
+    # one heals on the next pass if the same gap is still there (#574).
+    #
+    # ``cleared`` counts the Tier-2 alerts dropped by the checks in the wait for
+    # new marks (#682). It is 0 or every alert, because one check must clear
+    # them all (#690).
     ACCOUNT_RECONCILED = "account.reconciled"
     # The same grain's failed read: the account anchor came back empty, so
     # nothing was inferred from it rather than reading an outage as a flat book
@@ -233,8 +241,12 @@ class NamedEvent(StrEnum):
     # Carries ``field``/``symbol``/``ledger``/``venue``, the shape
     # ``account.healed`` carries and for the same reason: a delta cannot tell a
     # mark the engine has not seen yet from a position it has mis-valued. It
-    # deliberately does **not** carry the band it broke — the band is config an
-    # operator already has, while the pair is the only thing the pass knows.
+    # deliberately does **not** carry the band it broke, because the band is
+    # config an operator already has.
+    #
+    # ``marks`` names the mark behind each term of the figure and its age (#682).
+    # ``rechecked`` is the number of checks made in the wait for new marks. Zero
+    # means no new mark was checked (#690).
     VALUATION_DIVERGENCE = "valuation.divergence"
     # The venue's stored leverage or margin mode for a held symbol no longer
     # equal to the pair config asked for (ADR-0044 §10). Its neighbour above
