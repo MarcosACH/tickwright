@@ -82,7 +82,7 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
 - **List issues**: `gh issue list -R MarcosACH/tickwright --state open --json number,title,body,labels --jq '[.[] | {number, title, labels: [.labels[].name]}]'`.
 - **Comment**: `gh issue comment <n> -R MarcosACH/tickwright --body "..."`.
 - **Apply / remove labels**: `gh issue edit <n> -R MarcosACH/tickwright --add-label "..."` / `--remove-label "..."`.
-- **Close**: never manually — the PR's `Closes #N` does it on merge. The exceptions are the issues that have **no merge event of their own**, so no `Closes #N` can ever reach them: a **parent PRD**, closed deliberately at release (see [Linking PRs to issues](#linking-prs-to-issues)), and a **wayfinder ticket**, closed on resolution, with its **map** closed on hand-off (see [Wayfinding operations](#wayfinding-operations)). Never a child slice issue.
+- **Close**: never manually — the PR's `Closes #N` does it on merge. The exceptions are the issues that have **no merge event of their own**, so no `Closes #N` can ever reach them: a **parent PRD**, closed deliberately at release (see [Linking PRs to issues](#linking-prs-to-issues)), and a **wayfinder ticket**, closed on resolution, with its **map** closed on hand-off (see [Wayfinding operations](#wayfinding-operations)). Never a child slice issue, with one exception: the [shared branch of a wide refactor](#closing-tickets-from-a-shared-refactor-branch).
 
 ## When a skill says "publish to the issue tracker"
 
@@ -119,7 +119,11 @@ Every implementation PR must include `Closes #<issue-number>` in its body. The `
 
 Every implementation PR targets **`main`**, and that is load-bearing rather than incidental: GitHub interprets these keywords only against the default branch, and against any other base the keywords are ignored, no PR↔issue link is created at all, and merging affects no issue — while `pr-policy`'s closes-an-issue check still passes, so the ceremony would report green with none of the effect. A PRD is therefore assembled on `main` slice by slice, with its verification carried by a closing `integrate-and-verify` child rather than by an integration branch ([ADR-0050](../adr/0050-trunk-based-delivery-and-prd-level-verification.md)).
 
-Each child PR's `Closes` clause references **its own child slice issue**, never the parent PRD — closing the parent on a child merge would kill the tracking issue while slices are still open. A **parent PRD** is an epic with no merge event of its own: its completion is an *aggregate* condition — every sub-issue Done **and** the release cut — that no `Closes #N` keyword can express. So a PRD is **not** auto-closed; it is closed **deliberately at release**, once every sub-issue is Done, by the maintainer (or a future close-parent automation), commenting the release URL. This is a sanctioned exception to "never close manually" — one of two, the other being a wayfinder map or ticket, which likewise has no merge event of its own (see [Wayfinding operations](#wayfinding-operations)). What the rule targets is **child slice issues**: those always close on their own PR's merge, never by hand. The release-time step and command live in [versioning.md → Parent PRD issues at release](../workflow/versioning.md#parent-prd-issues-at-release).
+Each child PR's `Closes` clause references **its own child slice issue**, never the parent PRD — closing the parent on a child merge would kill the tracking issue while slices are still open. A **parent PRD** is an epic with no merge event of its own: its completion is an *aggregate* condition — every sub-issue Done **and** the release cut — that no `Closes #N` keyword can express. So a PRD is **not** auto-closed; it is closed **deliberately at release**, once every sub-issue is Done, by the maintainer (or a future close-parent automation), commenting the release URL. This is a sanctioned exception to "never close manually". A wayfinder map or ticket is another, because it likewise has no merge event of its own (see [Wayfinding operations](#wayfinding-operations)). What the rule targets is **child slice issues**: those close on their own PR's merge, never by hand, except in the case below. The release-time step and command live in [versioning.md → Parent PRD issues at release](../workflow/versioning.md#parent-prd-issues-at-release).
+
+### Closing tickets from a shared refactor branch
+
+A wide refactor may need a shared integration branch when its batches cannot pass CI alone. It is the only integration branch [ADR-0050](../adr/0050-trunk-based-delivery-and-prd-level-verification.md) allows. GitHub ignores `Closes #N` in a PR that merges into that branch. After the merge, close that PR's issue by hand with `gh issue close <n>`.
 
 ## Issue lifecycle for agents
 
@@ -133,7 +137,7 @@ The project board has Status column `Backlog → Todo → In Progress → In Rev
 | Opening the PR (with `Closes #<n>`)    | Move Status to `In Review` — signals the ticket is awaiting review        |
 | Reviewer approves and merges PR        | Nothing manual. Issue auto-closes; Status auto-moves to `Done` on close   |
 
-`Backlog` is a human-only hold state. Ralph's picker filters for `Status == Todo`, so items in `Backlog` are intentionally skipped until promoted. Never manually close the issue; the merged PR does it.
+`Backlog` is a human-only hold state. Ralph's picker filters for `Status == Todo`, so items in `Backlog` are intentionally skipped until promoted. Never manually close the issue. The merged PR does it, except on a [shared refactor branch](#closing-tickets-from-a-shared-refactor-branch).
 
 ## Ralph PR lifecycle
 
