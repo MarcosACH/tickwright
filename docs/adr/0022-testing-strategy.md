@@ -7,6 +7,9 @@ real, all deterministic. **Mocking is confined to the one true process boundary:
 HTTP/WS** (and the Kafka client when exercising that path). This makes "never mock our own
 classes" structural rather than aspirational.
 
+**(Amended — databases and the file system are rare exceptions:** a test may fake them at the
+driver or OS call. Prefer `SQLiteStore` and `tmp_path`.**)**
+
 ## Layers
 
 - **Unit** — per component.

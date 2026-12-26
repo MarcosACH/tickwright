@@ -1,43 +1,24 @@
 ---
 name: to-spec
-description: Use when the user asks for a PRD or a spec issue after alignment is done. No interview. Run grill-with-docs first if questions remain.
+description: "Turn the current conversation into a spec and publish it to the project issue tracker: no interview, just synthesis of what you've already discussed."
+disable-model-invocation: true
 ---
 
-This skill turns the current conversation context and codebase understanding into a **PRD** (the produced artifact is still called a PRD, not a "spec" — only the skill's invocation name is `to-spec`). It is **synthesis-only: do NOT interview the user**. Alignment is `/grill-with-docs`'s job (Phase 0); by the time you invoke this skill the shared understanding already exists, and this skill just proves you can summarise it. If you find yourself needing to ask a load-bearing question, that is a signal to stop and run `/grill-with-docs` first, not to interview here.
+This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the user; just synthesize what you already know.
+
+The issue tracker is GitHub. Its conventions are in `docs/agents/issue-tracker.md`.
 
 ## Process
 
-1. **Explore the repo** to understand the current state of the codebase, if you have not already. Use the project's domain glossary vocabulary (`CONTEXT.md`) throughout the spec, and respect the ADRs in the area you're touching. Look up facts in the code rather than asking; the decisions are already settled.
+1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
-2. **Sketch the test seams.** Before writing the spec, write down the seams at which this feature will be tested. In this repo they are the ADR-0032 Protocols: `Strategy`, `MarketFeed`, `Exchange`, `EventBus`, `Store`, `Clock` and fill models. Call the Skill tool with "codebase-design" for what a **seam** is. Prefer **existing** seams to new ones, and place any new seam at the **highest** point you can. The fewer seams across the codebase, the better — the ideal is one. Feed these into the **Testing Decisions** section below.
+2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
-   Check with the user that these seams match their expectations. This is the one confirmation this skill makes — it is not a re-opening of the interview.
+Check with the user that these seams match their expectations.
 
-3. **Write the PRD** using the template below, then submit it as a GitHub issue with the `ai` and `prd` labels — no additional triage label. The `prd` kind label plus the board Status is the signal Ralph reads; this repo has no single "agent-ready" label (see `docs/agents/triage-labels.md`).
+3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `prd` label. Follow `docs/agents/issue-tracker.md` for the other metadata and the project board. Use the template below for the body.
 
-4. **File the issue** in `MarcosACH/tickwright` (the single repo for this project —
-  the parent PRD and all child implementation issues live here). Then, in order:
-
-  - **Add to the project board**: `gh project item-add 2 --owner MarcosACH --url <issue-url>`.
-    (The board number is canonical in `docs/agents/issue-tracker.md` — if these disagree,
-    that file wins.)
-  - **Set status to `Todo`**: via `gh project item-edit` (status field IDs in
-    `docs/agents/issue-tracker.md`).
-  - **Set assignee to `@me`**: `gh issue edit <n> -R MarcosACH/tickwright --add-assignee @me`.
-    (Or pass `--assignee @me` on the original `gh issue create` call.)
-
-  Do NOT set a GitHub Issue Type — this user-owned repo does not use them (org-only
-  feature); the `prd` label is what marks the issue kind. See
-  `docs/agents/issue-tracker.md` §Issue kind.
-
-  Confirm the project URL `https://github.com/users/MarcosACH/projects/2` in the
-  response.
-
-  See `docs/agents/issue-tracker.md` for the full gh CLI conventions (creation,
-  sub-issue linking via the REST API, status field IDs, assignee and issue-kind
-  conventions, and the `gh project item-edit` invocation).
-
-<prd-template>
+<spec-template>
 
 ## Problem Statement
 
@@ -49,61 +30,48 @@ The solution to the problem, from the user's perspective.
 
 ## User Stories
 
-A LONG, numbered list of user stories. Each user story should be in the format
-of:
+A LONG, numbered list of user stories. Each user story should be in the format of:
 
 1. As an <actor>, I want a <feature>, so that <benefit>
 
 <user-story-example>
-1. As a strategy author, I want the engine to deliver every market tick to my strategy in order, so that my signals are computed on a consistent view of the market
+1. As a strategy author, I want wake-ups to keep arriving when ticks stop, so that my strategy can still act in a quiet or broken market
 </user-story-example>
 
-This list of user stories should be extremely extensive and cover all aspects of
-the feature.
+This list of user stories should be extremely extensive and cover all aspects of the feature.
 
 ## Implementation Decisions
 
-A short bullet list (≤ ~10 bullets) of decisions and a pointer to where each
-one is recorded. PRDs are not the home for full rationale — ADRs are.
+A list of implementation decisions that were made. This can include:
 
-- For each load-bearing decision, write **one line** stating the choice and
-  link the ADR (`docs/adr/NNNN-<slug>.md`). If no ADR exists for a decision
-  the user/agent considers load-bearing, write the ADR first, then link.
-- May list module names from the matched module map. Do NOT restate the
-  module map's dependency graph, wire shapes, or gate ordering — link the
-  map instead.
-- Do NOT include file paths, function signatures, struct shapes, or code
-  snippets. Those rot fast and duplicate the codebase.
-- **Exception:** if a `/prototype` produced a snippet that encodes a decision
-  more precisely than prose can (a state machine, reducer, schema, or type
-  shape), inline the decision-rich bits within the relevant decision and note
-  briefly that it came from a prototype. Not a working demo — just the part
-  that pins the decision.
+- The modules that will be built/modified
+- The interfaces of those modules that will be modified
+- Technical clarifications from the developer
+- Architectural decisions
+- Schema changes
+- API contracts
+- Specific interactions
+
+If an ADR records the decision, state the choice in one line and link the ADR. Do not repeat its reasoning.
+
+Do NOT include specific file paths or code snippets. They may end up being outdated very quickly.
+
+Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it within the relevant decision and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
 
 ## Testing Decisions
 
-A short bullet list. Include:
+A list of testing decisions that were made. Include:
 
-- **The test seams** sketched in step 2 (which seam each behavior is
-  observed at), and whether each is existing or new.
-- The test scope (which package / which test file pattern).
-- Prior art (similar tests already in the codebase) by path.
-- Anti-scope: behaviors deliberately left untested at this layer.
-
-Do not enumerate every test case here — those land in the slice issue's
-acceptance criteria.
+- A description of what makes a good test (only test external behavior, not implementation details)
+- Which modules will be tested
+- Prior art for the tests (i.e. similar types of tests in the codebase)
 
 ## Out of Scope
 
-One bullet per category, not one bullet per SPEC sub-section. Lean toward
-"§N is out of scope except for <narrow carve-out>" over exhaustive
-enumeration. The PRD is read repeatedly; long Out-of-Scope sections age
-poorly as adjacent slices land.
+A description of the things that are out of scope for this spec.
 
 ## Further Notes
 
-Up to ~3 bullets. Reserve for facts that do not fit elsewhere (hard wire
-cuts, feature-flag posture, deliberate dependency choices). Anything that
-belongs in a commit message, PR body, or ADR goes there instead.
+Any further notes about the feature.
 
-</prd-template>
+</spec-template>

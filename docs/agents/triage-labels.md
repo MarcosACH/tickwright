@@ -6,25 +6,25 @@ Canonical role → label mapping for Tickwright. The full label catalog with col
 | ------------------------- | ---------------------------- | --------------------------------------------- |
 | `needs-triage`            | `needs-triage`               | Maintainer needs to evaluate this issue       |
 | `needs-info`              | `needs-info`                 | Waiting on reporter for more information      |
-| `ready-for-agent`         | `ai` + one priority label, **no** human-gate labels | Fully specified, ready for an AFK Ralph iteration |
+| `ready-for-agent`         | one priority label, **no** human-gate labels | Fully specified, ready for an agent to pick up |
 | `ready-for-human`         | `ready-for-human`            | Requires human implementation                 |
-| `needs-human-validation`  | `needs-human-validation`     | Maintainer must validate before Ralph starts  |
+| `needs-human-validation`  | `needs-human-validation`     | Maintainer must validate before work starts   |
 | `blocked`                 | `blocked`                    | Hard-blocked by an external dependency        |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table. Tickwright does **not** use a single `ready-for-agent` label — the absence of human-gate labels combined with `ai` + a priority label is the signal that Ralph treats as "ready."
+When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table. Tickwright does **not** use a single `ready-for-agent` label — the absence of human-gate labels combined with a priority label is the signal that an issue is ready.
 
-## Ralph PR State Labels
+## PR State Labels
 
-Each open Ralph PR must have exactly one state label. The transitions and commands are documented in [`issue-tracker.md`](./issue-tracker.md#ralph-pr-lifecycle).
+Each open PR must have exactly one state label. The transitions and commands are documented in [`issue-tracker.md`](./issue-tracker.md#pr-lifecycle).
 
 | Label                      | Owner              | Meaning                                      |
 | -------------------------- | ------------------ | -------------------------------------------- |
-| `ralph:needs-review`       | reviewer agent     | PR is waiting for `code-review`              |
-| `ralph:changes-requested`  | fixer agent        | Latest review blocks merge                   |
-| `ralph:review-addressed`   | reviewer agent     | Findings were fixed; re-review needed        |
-| `ralph:ready`              | human maintainer   | Merge gate passed; waiting for human merge   |
+| `review:needed`            | reviewer agent     | PR is waiting for `code-review`              |
+| `review:changes-requested` | fixer agent        | Latest review blocks merge                   |
+| `review:addressed`         | reviewer agent     | Findings were fixed; re-review needed        |
+| `review:passed`            | human maintainer   | Merge gate passed; waiting for human merge   |
 
-Set these with `gh pr edit` — exactly one at a time, clearing the others (see [issue-tracker.md](./issue-tracker.md#ralph-pr-lifecycle)).
+Set these with `gh pr edit` — exactly one at a time, clearing the others (see [issue-tracker.md](./issue-tracker.md#pr-lifecycle)).
 
 ## Priority Labels
 
@@ -37,9 +37,9 @@ Every AFK implementation issue created by `to-tickets` gets exactly one priority
 | `tracer`   | Normal vertical implementation slice                     |
 | `polish`   | Low-risk cleanup/refinement                              |
 
-## Domain Labels (drive Ralph model selection)
+## Domain Labels
 
-Issues carrying any of these "heavy" labels route to the strongest model (1M context); all others route to the default model. **Canonical source: `docs/workflow/labels.md`** — keep this list in sync with it.
+These "heavy" labels mark risky areas. Use the strongest model for an issue that carries one. **Canonical source: `docs/workflow/labels.md`** — keep this list in sync with it.
 
 Heavy:
 
@@ -50,20 +50,20 @@ Heavy:
 - `concurrency` — async ordering, races, delivery guarantees
 - `unsafe` — modifies an invariant flagged "unsafe" in `CONTEXT.md`
 
-## Picker order and intra-PRD ordering
+## Pick order and intra-PRD ordering
 
-Ralph picks the next `tdd-implementation` candidate as follows:
+To choose the next slice to implement:
 
 1. Walk open PRD issues (label `prd`) in the repo, sorted by issue number ascending.
 2. For each PRD, walk its open sub-issues in the order returned by GitHub (attachment order).
 3. Pick the first sub-issue whose Status is `Todo` and whose labels do **not** include any of `needs-human-validation`, `ready-for-human`, `needs-info`, or `blocked`.
 4. Stop at the first match across all PRDs.
 
-There is no priority-label sort within the picker. Priority labels still drive model selection (via the heavy-label set) and serve human triage, but they don't reorder the queue.
+Priority labels do not change this order. They serve human triage.
 
 ### Enforcing intra-PRD ordering
 
-To enforce "slice B must wait for slice A," apply the `blocked` label to slice B **and** create GitHub's real dependency relationship (`…/issues/B/dependencies/blocked_by` with A's database id — see *Link a blocker* in [`issue-tracker.md`](./issue-tracker.md)). The `blocked` label is what the picker filters on; the dependency is what makes the slice order machine-readable everywhere else. When slice A merges, remove `blocked` from slice B so the next iteration can pick it.
+To enforce "slice B must wait for slice A," apply the `blocked` label to slice B **and** create GitHub's real dependency relationship (`…/issues/B/dependencies/blocked_by` with A's database id — see *Link a blocker* in [`issue-tracker.md`](./issue-tracker.md)). The `blocked` label is what the pick order filters on; the dependency is what makes the slice order machine-readable everywhere else. When slice A merges, remove `blocked` from slice B so it can be picked next.
 
 Rule of thumb: when `to-tickets` opens slices for a new PRD, label every slice except the first as `blocked` and chain each slice's dependency to its predecessor. As each slice merges, unblock the next.
 
@@ -80,4 +80,4 @@ gh api repos/MarcosACH/tickwright/issues/<blocked>/dependencies/blocked_by \
   --jq '.[] | select(.state=="open") | "#\(.number)"'
 ```
 
-If that returns nothing (no open blockers remain), remove `blocked` from the issue so the picker can pull it.
+If that returns nothing (no open blockers remain), remove `blocked` from the issue so it can be picked.

@@ -1,114 +1,75 @@
-# Good and Bad Tests
+# Good and bad tests
 
-## Good Tests
+The examples are shortened from real tests. Helpers such as `_harness` and `_tick` live in the test
+file they come from.
 
-**Integration-style**: exercise real code paths through public interfaces. In this repo that
-means wiring the real lightweight implementations — `InMemoryBus`, `SQLiteStore(":memory:")`,
-`PaperExchange`, `ManualClock`, a seeded RNG, `ReplayFeed` — not mocks (ADR-0022). The default
-suite runs with no external services and no API keys.
+## Good tests
 
-```python
-# GOOD: observable behavior through the public interface
-async def test_market_signal_fills_against_latest_tick(harness):
-    # harness wires real bus + paper exchange + manual clock (module names illustrative —
-    # take real names from CONTEXT.md and the module map)
-    await harness.feed.emit(tick("BTC", price=Decimal("50000")))
-    await harness.strategy.emit(signal("BTC", side=Side.BUY, qty=Decimal("0.1")))
-
-    fill = await harness.next_event(OrderFilled)
-
-    assert fill.price == Decimal("50000")
-```
-
-Characteristics:
-
-- Tests behavior callers care about
-- Uses public API only (no reaching into `_private` attributes or importing leaf internals)
-- Survives internal refactors
-- Describes WHAT, not HOW
-- One logical assertion per test
-
-Project specifics:
-
-- **Tests never sleep.** Drive time with `ManualClock` (`clock.advance(...)`), never
-  `time.sleep` or wall-clock waits — all time flows through the injected `Clock` Protocol
-  (ADR-0005, ADR-0022).
-- **Money is `Decimal`** (ADR-0029). A float literal in a price/quantity assertion is a bug in
-  the test.
-- **Duplicate deliveries are actively injected.** The bus is at-least-once; a behavior isn't
-  green until it survives a replayed event (ADR-0002).
-- Use `hypothesis` for invariant properties — ADR-0022 lists the catalog (duplicate-delivery
-  convergence, legal-only saga transitions, reconcile freezes on a `VenueReadFailure`, …).
-- Parametrize with `pytest.mark.parametrize` instead of copy-pasted near-duplicates.
-
-## Bad Tests
-
-**Implementation-detail tests**: coupled to internal structure.
+Run real code through public interfaces. Wire the real lightweight implementations, not mocks:
+`InMemoryBus`, `SQLiteStore`, `PaperExchange`, `ManualClock` and `ReplayFeed`. See
+[mocking.md](mocking.md) for when a mock is right.
 
 ```python
-# BAD: asserts a method was called, not an outcome
-async def test_strategy_calls_place_order(mocker):
-    exchange = mocker.Mock(spec=PaperExchange)  # mocking our own class
-    strategy = MomentumStrategy(exchange=exchange)
+# GOOD: checks the outcome through the public interface
+def test_a_market_order_fills_at_the_latest_tick() -> None:
+    exchange, bus, clock, fills = _harness()  # real PaperExchange, InMemoryBus, ManualClock
 
-    await strategy.on_tick(tick("BTC", price=Decimal("50000")))
+    async def scenario() -> None:
+        clock.advance_to(1_000)
+        await bus.publish(_tick("42000"))
+        await exchange.place(_market_order(qty="0.5"))
 
-    exchange.place_order.assert_called_once()  # no observable outcome asserted
+    asyncio.run(scenario())
+
+    assert [fill.price for fill in fills] == [Decimal("42000")]
 ```
 
-Red flags:
+A good test uses the public API only, survives a refactor, and makes one logical assertion. Its name
+says what happens, not how.
 
-- `unittest.mock.Mock` / `patch` on our own classes or internal collaborators
-- `assert_called_once_with(...)` / call-count/order assertions on internal methods
-- Importing `_private` helpers or monkeypatching module internals so a test can poke inside
-- Test breaks when refactoring without behavior change
-- Test name describes HOW not WHAT
-- Verifying through external means (raw SQL against the store, log lines, file bytes) instead
-  of the interface
+Rules for this repo (ADR-0022):
+
+- **Never sleep.** Move time with `ManualClock.advance_to(...)`.
+- **Use `Decimal` for money.** A float in a price or quantity assertion is a bug in the test.
+- **Send duplicate events.** The bus delivers at least once. A behavior that handles events is not
+  green until it survives a repeated one.
+- **Use `hypothesis` for invariants.** ADR-0022 lists them.
+- **Use `pytest.mark.parametrize`** instead of near-identical tests.
+
+## Bad tests
+
+**Tied to the implementation.** Signs of this:
+
+- It mocks our own classes, or patches module internals.
+- It asserts on call counts or call order of internal methods.
+- It imports `_private` names from `src`.
+- It checks raw SQL, log lines or file bytes instead of the interface.
 
 ```python
-# BAD: bypasses the interface to verify
-async def test_checkpoint_writes_row(store):
-    await saga.checkpoint(order)
-
-    row = store._conn.execute(  # reaching into the store's connection
-        "SELECT state FROM orders WHERE cloid = ?", (order.cloid,)
-    ).fetchone()
-    assert row[0] == "PENDING"
+# BAD: reaches into the store's connection
+def test_checkpoint_writes_a_row(store: SQLiteStore) -> None:
+    store.checkpoint(order, ts_ns=1_000)
+    assert store._conn.execute("SELECT state FROM orders").fetchone()
 
 
-# GOOD: verifies through the interface
-async def test_checkpoint_is_recoverable(store):
-    await saga.checkpoint(order)
-
-    recovered = await store.load_order(order.cloid)
-
-    assert recovered.state is OrderState.PENDING
+# GOOD: reads it back through the interface
+def test_checkpointed_order_round_trips(store: SQLiteStore) -> None:
+    store.checkpoint(order, ts_ns=1_000)
+    loaded = store.get_order(order.cloid)
+    assert loaded is not None
+    assert loaded.state is OrderState.SUBMITTED
 ```
 
-## Tautological Tests
-
-The expected value restates the implementation, so the test passes by construction and can never disagree with the code — green the moment it's written, still green when the behavior breaks.
+**Tautological.** The expected value repeats the code's own formula, so the test can never fail.
 
 ```python
-# BAD: the expected value is recomputed the way the code computes it
-def test_notional_is_price_times_qty(order):
-    expected = order.price * order.qty  # the implementation IS price * qty
-    assert notional(order) == expected  # passes by construction
+# BAD: the same formula as the code
+assert fill_fee(price=price, quantity=qty, maker=False, spec=spec) == price * qty * spec.taker_fee
 
-
-# GOOD: expected value is an independent, known literal
-def test_notional_is_price_times_qty():
-    order = limit_order(price=Decimal("50000"), qty=Decimal("0.1"))
-    assert notional(order) == Decimal("5000")  # worked by hand, from the spec
+# GOOD: 0.045% of a 25,000 notional, worked out by hand
+fee = fill_fee(price=Decimal("50000"), quantity=Decimal("0.5"), maker=False, spec=spec)
+assert fee == Decimal("11.25")
 ```
 
-For a `hypothesis` property, the oracle must not be a copy of the function under test. Assert an **invariant** the code doesn't compute the same way — duplicate-delivery convergence, a saga never leaving a legal state, `reconcile` freezing on a `VenueReadFailure` and never on `[]` (ADR-0022) — not the function's own output re-derived from the same inputs.
-
-## Useful libraries
-
-- `pytest` + `pytest-asyncio` — async tests against the asyncio runtime (ADR-0001)
-- `hypothesis` — property-based tests; mandatory for the invariant catalog (ADR-0022)
-- `pytest.mark.parametrize` — table-driven cases and fixtures
-- `freezegun` is **not needed** here: time is injected via the `Clock` Protocol, so tests use
-  `ManualClock` instead of patching the interpreter's clock (ADR-0005)
+The same rule holds for `hypothesis`. Assert an invariant, such as "a duplicate fill changes
+nothing". Never compare against a copy of the function.
