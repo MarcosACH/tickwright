@@ -165,9 +165,9 @@ class LedgerReading:
     The counterpart of the venue's ``VenueAccountState``. ``account`` and
     ``rows`` are folds over **every** partition. The two mark maps cover every
     cached mark. All are taken at one instant. The pass must not mix two
-    readings: it writes, so a figure read again after the heal would differ from
-    the venue by exactly what the cycle just moved. The mode guard also awaits
-    between the classification and the write (ADR-0046 §4).
+    readings, because it writes. A figure read again after the heal would differ
+    from the venue by exactly what the cycle just moved. The mode guard also
+    awaits between the classification and the write (ADR-0046 §4).
 
     The checks in the wait for new marks do read again after the heal (#682,
     #690). They leave out every figure a Tier-1 finding explained. See
@@ -281,7 +281,7 @@ class PortfolioProjection:
         """The margin mode and leverage this run computes ``symbol`` against.
 
         Falls back to ADR-0040 §5's safest pair for a symbol the resolved map
-        does not carry, which only a reconcile heal can bring in.
+        does not carry. A reconcile heal or a restored position can bring one in.
         ``declares_leverage`` tells the two cases apart.
         """
         return self._leverage.for_symbol(symbol)

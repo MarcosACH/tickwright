@@ -485,7 +485,7 @@ def _reference(divergence: Divergence, reading: LedgerReading) -> Decimal | None
     - ``maintenance_margin`` uses the Σ it is compared on, the cross subset
       (ADR-0046 §2.1). The book's total would widen the band without bound.
 
-    ``None`` when a term is unknown. That is a guard and not a live path: a
+    ``None`` when a term is unknown. That is a guard and not a live path. A
     figure with an unknown term is dropped at classification, so every
     divergence that gets here has its reference.
     """

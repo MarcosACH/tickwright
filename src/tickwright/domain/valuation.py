@@ -93,7 +93,7 @@ def position_view(
       can hold.
     - ``liquidation`` says whether the price is ours or the venue's.
 
-    Nullability is **per-term, not per-field** (ADR-0041 §6): a Tier-2 field
+    Nullability is **per-term, not per-field** (ADR-0041 §6). A Tier-2 field
     reads ``None`` when one of its own terms is unknown, so a flat slice still
     reads a real ``0``. Two fields can also be ``None`` with every term known:
 
