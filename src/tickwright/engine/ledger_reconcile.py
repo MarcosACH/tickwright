@@ -838,7 +838,7 @@ class ReconcileFindings:
     suppressed: int
     """Findings that would have alerted but rest on a mark too old to band."""
     unvalued: int
-    """Tier-2 figures dropped at classification for want of a mark (ADR-0041 §6)."""
+    """Tier-2 figures dropped for want of a mark or an ``InstrumentSpec`` (ADR-0041 §6)."""
     heals: tuple[_SizeHeal, ...]
     """The Tier-1 size findings this pass heals, each with the fill that closes it."""
     cash: _CashHeal | None

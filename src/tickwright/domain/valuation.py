@@ -315,8 +315,10 @@ class SymbolValuation:
     position, folded over every partition, the grain the venue holds it at and
     the reconcile cadence compares (ADR-0035, ADR-0041 §4).
 
-    Every Tier-2 field follows the per-term rule (ADR-0041 §6). A flat net reads
-    real zeros with no mark. A held net without a mark reads ``None``. The
+    Every Tier-2 field follows the per-term rule (ADR-0041 §6). A held net
+    without a mark reads ``None``. A flat net without one reads a real zero
+    ``notional`` and ``maintenance_margin``. Its ``unrealized_pnl`` and isolated
+    ``margin_used`` still read ``None`` while offsetting legs are open. The
     leverage pair is what the margin was valued against.
     """
 
