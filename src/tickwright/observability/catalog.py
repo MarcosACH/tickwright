@@ -162,7 +162,9 @@ class NamedEvent(StrEnum):
     # stale (#700). It clears on the next pass. ``unpriced`` counts
     # the size findings the venue posts no entry price for. It persists while
     # the venue does not price the symbol. Two counts and not one, because a
-    # stuck symbol must not read like a busy one.
+    # stuck symbol must not read like a busy one. A cash finding can also wait
+    # for a size finding (#582). It is counted in ``unpriced`` when a size has no
+    # price, and in ``deferred`` when the sizes are only unconfirmed.
     #
     # ``unconfirmed`` counts the Tier-1 findings the last pass did not see. Each
     # one heals on the next pass if the same gap is still there (#574).

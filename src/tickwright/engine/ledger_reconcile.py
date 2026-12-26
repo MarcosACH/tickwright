@@ -220,9 +220,10 @@ class Standing:
     alerts clear only with each at the venue's mark (#695).
 
     ``rechecked`` counts the mark updates checked in the wait (#690). Zero
-    means no new mark arrived, or the pass did not wait (#694, #696, #698). It
-    tells that apart from several marks that all left the gap open. It can count
-    later checks than the one the alerts come from (#695).
+    means no new mark was checked. None came in time, a write ended the wait
+    first, or the pass did not wait (#694, #696, #698). It tells that apart from
+    several marks that all left the gap open. It can count later checks than the
+    one the alerts come from (#695).
     """
 
     alerts: tuple[Divergence, ...]
@@ -376,13 +377,13 @@ def _terms(reading: LedgerReading, *, field: DivergenceField, symbol: str | None
 def _counted(reading: LedgerReading, symbol: str, *, field: DivergenceField) -> bool:
     """Whether an account figure's Σ counts a symbol that is on the book.
 
-    The narrowing half of ``_terms``, on its own because rule (1) asks it
-    about a symbol the ledger may not hold (#322). Every account figure counts
-    every position, except ``maintenance_margin``, which counts the cross
-    subset alone (ADR-0046 §2.1). Cross-ness is read off the ledger's row and
-    nowhere else (#304). A symbol without a row has no mode to read, so it is
-    not counted there. That errs toward a maintenance alert, never toward
-    silencing one.
+    The narrowing half of ``_terms``. It stands alone because
+    ``_explained_by_tier_1`` asks it about a symbol the ledger may not hold
+    (#322). Every account figure counts every position, except
+    ``maintenance_margin``, which counts the cross subset alone (ADR-0046 §2.1).
+    Cross-ness is read off the ledger's row and nowhere else (#304). A symbol
+    without a row has no mode to read, so it is not counted there. That errs
+    toward a maintenance alert, never toward silencing one.
     """
     if field is not DivergenceField.MAINTENANCE_MARGIN:
         return True
@@ -1146,8 +1147,9 @@ class LedgerReconciliation:
         mode.
 
         ``None`` is a **frozen** cycle: the read failed, so nothing may be
-        inferred, least of all a flat book (ADR-0011 inv 1). An empty tuple is
-        the opposite answer, a book that agreed. The next deadline reads again.
+        inferred, least of all a flat book (ADR-0011 inv 1). The next deadline
+        reads again. An empty tuple means every figure the pass could compare
+        agreed. ``unvalued`` on the record counts the ones it could not.
 
         Each side is read once, at one instant. ``LedgerReading`` says why, and
         why the checks in the wait may read again.
