@@ -6,8 +6,8 @@ late: by the time the *Body closes an issue* step runs the PR exists, the check 
 and clearing it costs a `gh pr edit` and a re-run. Nothing is wrong with the check — the
 cost is entirely in *when* it speaks.
 
-**The refusal answers.** The branch is `ralph/issue-<N>`, so the missing line is derivable
-rather than merely detectable, and the block reason hands back `Closes #<N>` verbatim.
+**The refusal answers.** The branch is `<type>/issue-<N>-<short-name>`, so the missing line
+is derivable rather than merely detectable, and the block reason hands back `Closes #<N>` verbatim.
 That matters for the same reason it did in `no-unsliced-doc-reads`: the rule loses on
 economics if complying costs a lookup and ignoring it costs nothing.
 
@@ -23,7 +23,7 @@ cannot see, so they are allowed. So does the shell: nothing here expands, so `--
 text `gh` will send, and refusing them would refuse a PR whose real body closes its issue.
 Judging what is not there is guessing. The exception is a heredoc, whose text *is* in the
 token — `--body "$(cat <<'EOF' … EOF)"` is the shape this project writes bodies in, and
-waiving it would give the hook away on the one form the loop reaches for.
+waiving it would give the hook away on the one form an agent reaches for.
 
 That licence covers what is *hidden*, never a spelling. `gh` parses with `pflag`, so
 `--body value`, `--body=value`, `-b value`, `-b=value` and `-bvalue` are one flag with one
@@ -34,7 +34,7 @@ get to call fail-open — `_flag_value` is where all of them meet one reader.
 Two limits worth stating rather than working around:
 
 - `gh pr edit --body` can remove the reference afterwards. `pr-policy` re-evaluates on
-  `edited`, so the floor still catches it; this covers the form the loop reaches for.
+  `edited`, so the floor still catches it; this covers the form an agent reaches for.
 - A `PreToolUse` refusal blocks the **whole** call, not the offending segment. Keep a
   `git push` on a call of its own rather than chained ahead of `gh pr create`.
 """
@@ -52,7 +52,9 @@ from _shell import command_name, segments
 # the same way one stands in for `no-unsliced-doc-reads`'s corpus globs.
 _CLOSES = re.compile(r"(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]+", re.IGNORECASE)
 
-_BRANCH = re.compile(r"^ralph/issue-(\d+)$")
+# Any lowercase type matches. The real list lives in CONTRIBUTING.md, and only the number
+# matters here. `resume-from-plan` holds the same pattern.
+_BRANCH = re.compile(r"^[a-z]+/issue-(\d+)(?:-.+)?$")
 
 _BODY_FLAGS = ("--body", "-b")
 _BODY_FILE_FLAGS = ("--body-file", "-F")
@@ -142,7 +144,7 @@ def _visible(body: str) -> str | None:
     — the distinction `_flag_value` turns on, read the other way round.
 
     A heredoc is the one expansion whose text is present, so it is read rather than
-    waived. Waiving it would give the hook away on the form the loop actually reaches for.
+    waived. Waiving it would give the hook away on the form an agent actually reaches for.
     """
     heredoc = _heredoc_body(body)
     if heredoc is not None:
@@ -178,7 +180,7 @@ def _body(segment: list[str], cwd: str) -> str | None:
 
 
 def _issue(cwd: str) -> str | None:
-    """The issue number the current branch names, or None off a `ralph/issue-<N>` branch.
+    """The issue number the current branch names, or None off an issue branch.
 
     A fabricated number is worse than none: it would send a merge at an unrelated issue.
     """
@@ -200,7 +202,8 @@ def _refusal(cwd: str) -> str:
         "PR would leave its issue open, and `pr-policy` fails the check for it.\n"
         f"Add this line to the body{derived}:\n\n"
         f"    {line}\n\n"
-        "The merge is what closes an issue — never close one by hand (CLAUDE.md, PR policy)."
+        "The merge is what closes an issue. The few exceptions are in "
+        '`docs/agents/issue-tracker.md`, section "Linking PRs to issues".'
     )
 
 

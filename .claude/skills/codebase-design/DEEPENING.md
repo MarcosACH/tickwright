@@ -16,19 +16,19 @@ Dependencies that have local test stand-ins:
 
 - In-process SQLite for Postgres. SQLite is also this repo's default durable store (ADR-0019), so the stand-in runs in production too.
 - pytest's `tmp_path` for the filesystem.
-- `testcontainers` for a throwaway real Postgres.
+- The `postgres` service in `docker-compose.yml` for a throwaway real Postgres. Tests reach it through `STORE_POSTGRES_DSN` ([Test tiers](../../../CONTRIBUTING.md#test-tiers)).
 
 Deepenable if the stand-in exists. The deepened module is tested with the stand-in running in the test suite. The seam is internal, with no port at the module's external interface.
 
 ### 3. Remote but owned (ports & adapters)
 
-Your own services across a network boundary (microservices, internal APIs). Define a **port** (interface) at the seam. The deep module owns the logic. The transport is injected as an **adapter**. Tests use an in-memory adapter. Production uses an HTTP/gRPC/queue adapter.
+Your own services across a network boundary (here, the Kafka broker). Define a **port** (interface) at the seam. The deep module owns the logic. The transport is injected as an **adapter**. Tests use an in-memory adapter (`InMemoryBus`). The networked adapter is `KafkaBus`.
 
-Recommendation shape: *"Define a port at the seam. Implement an HTTP adapter for production and an in-memory adapter for testing. The logic then sits in one deep module even though it's deployed across a network."*
+Recommendation shape: *"Define a port at the seam. Implement a Kafka adapter for the network and an in-memory adapter for testing. The logic then sits in one deep module even though it's deployed across a network."*
 
 ### 4. True external (mock)
 
-Third-party services (Stripe, Twilio, etc.) you don't control. The deepened module takes the external dependency as an injected port. Tests provide a mock adapter.
+Third-party services you don't control (here, Hyperliquid or other venue). The deepened module takes the external dependency as an injected port. Tests provide a mock adapter.
 
 ## Seam discipline
 

@@ -17,14 +17,13 @@ REPO="${REPO:-MarcosACH/tickwright}"
 LABELS=(
   # Process
   "prd|5319e7|Parent PRD issue — sub-issues describe vertical slices"
-  "ai|bfd4f2|Created or executed by an AI agent"
   "soak|e99695|Bug found by the testnet soak. Links its journal day."
 
   # PR state — review state machine
-  "ralph:needs-review|1d76db|PR opened, awaiting code-review"
-  "ralph:changes-requested|fbca04|Code-review found BLOCKING/WARN issues; must fix"
-  "ralph:review-addressed|f9a825|Fixes pushed; awaiting re-review"
-  "ralph:ready|0e8a16|Clean review; eligible for merge"
+  "review:needed|1d76db|PR opened, awaiting code-review"
+  "review:changes-requested|fbca04|Code-review found BLOCKING/WARN issues; must fix"
+  "review:addressed|f9a825|Fixes pushed; awaiting re-review"
+  "review:passed|0e8a16|Clean review; eligible for merge"
 
   # Issue priority
   "tracer|5319e7|Vertical tracer-bullet slice — crosses all relevant layers"
@@ -39,7 +38,7 @@ LABELS=(
   "needs-info|fef2c0|Blocked on a question or external info"
   "blocked|000000|Hard-blocked by an external dependency"
 
-  # Issue domain — heavy labels route to the strongest model
+  # Issue domain. Heavy labels mark risky areas.
   "recovery|d93f0b|Crash/restart recovery, idempotency, sagas, checkpoints"
   "engine|d93f0b|Core event-bus, order-lifecycle state machine, runner"
   "exchange|d93f0b|Exchange adapter, order placement/cancel, reconciliation"

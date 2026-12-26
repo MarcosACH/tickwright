@@ -4,8 +4,7 @@ The cross-cutting behavioral invariants that reviews and refactors must not regr
 decided in an ADR — **the ADR is the source of truth**; this file is the checklist-shaped
 index. If an entry here disagrees with its ADR, the ADR wins: fix this file.
 
-Consumed by `/code-review` (any regression is BLOCKING) and `/python-codebase-mastering`
-(behavior lock during refactors). Do not copy this list into skills or issues — link it.
+Consumed by `/code-review` (any regression is BLOCKING) and `/tdd` (a refactor must not break one). Do not copy this list into skills or issues — link it.
 
 1. **Saga idempotency.** Delivery is at-least-once; replaying a delivered event must not
    double-place or double-cancel an order. Consumers are idempotent by construction.

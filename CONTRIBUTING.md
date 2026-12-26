@@ -71,6 +71,7 @@ them when you change a skill.
 - **Test first.** Write a failing test, make it pass, then refactor if the new code needs it. One
   behavior at a time.
 - **Mock at process boundaries only.** HTTP, WebSocket, the Kafka client, the clock, randomness.
+  Databases and the file system are rare exceptions. Prefer `SQLiteStore` and `tmp_path`.
   Never mock our own classes.
 - **Stay hermetic.** A test must not depend on a developer `.env` or an exported `TICKWRIGHT_*`
   variable. Build `AppConfig` directly, never `AppSettings`.
@@ -82,12 +83,17 @@ them when you change a skill.
 
 ## Branches, commits, and PRs
 
-- Every change starts as a GitHub issue. Work on `ralph/issue-<N>`.
+- Every change starts as a GitHub issue. Work on `<type>/issue-<N>-<short-name>`, for example
+  `fix/issue-346-keep-resting-orders`. The type is one of the commit types below. The short name is
+  a few lowercase words joined by hyphens. This follows
+  [Conventional Branch](https://conventionalbranch.org/), plus our extra types `docs`, `refactor`,
+  `test`, and `ci`.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
   `type(scope): subject`, with type one of `feat`, `fix`, `docs`, `refactor`, `test`, `chore`,
   `ci`. One logical change per commit.
 - One PR per issue, targeting `main`, with `Closes #<N>` in the body. Merging closes the issue.
-  Never close it by hand.
+  Never close it by hand. The one exception is a
+  [shared refactor branch](docs/agents/issue-tracker.md#closing-tickets-from-a-shared-refactor-branch).
 - Open with the problem, then the solution. Keep the diff focused.
   The full body shape is in [`.claude/skills/pr/SKILL.md`](.claude/skills/pr/SKILL.md).
 
