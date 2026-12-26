@@ -144,7 +144,7 @@ def _visible(body: str) -> str | None:
     — the distinction `_flag_value` turns on, read the other way round.
 
     A heredoc is the one expansion whose text is present, so it is read rather than
-    waived. Waiving it would give the hook away on the form the loop actually reaches for.
+    waived. Waiving it would give the hook away on the form an agent actually reaches for.
     """
     heredoc = _heredoc_body(body)
     if heredoc is not None:

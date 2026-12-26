@@ -9,6 +9,7 @@ The schema has six concerns: PR state machine, issue priority, issue domain (mar
 ## PR state — review state machine
 
 Exactly one `review:*` label is set on every PR. The transitions are: `review:needed` → `review:changes-requested` ⇄ `review:addressed` → `review:passed`. `review:passed` is the `/code-review` verdict. It is not a GitHub approval.
+
 **Dependabot PRs are exempt** from this label requirement (and from the `Closes #N` body rule): a bot can apply neither, so the `pr-policy` check skips both gates for `dependabot[bot]` (`.github/workflows/pr-policy.yml`). Conventional-commit subjects are still enforced for Dependabot.
 
 | Name | Color | Description |

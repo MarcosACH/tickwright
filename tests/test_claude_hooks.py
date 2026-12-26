@@ -1300,7 +1300,7 @@ class TestNoUnlinkedPrs:
         ``--body "$(cat <<'EOF' … EOF)"`` is how this project writes a PR body, and the
         text sits right there in the token: the substitution is opaque, the heredoc it
         feeds is not. Waiving it along with the rest would give the hook away on the one
-        form the loop actually reaches for.
+        form an agent actually reaches for.
         """
         command = f'gh pr create --title "t" --body "$(cat <<\'EOF\'\n{body}\nEOF\n)"'
         assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == expected
