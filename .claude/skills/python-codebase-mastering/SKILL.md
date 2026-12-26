@@ -55,7 +55,7 @@ High-impact mastering candidates:
 - Domain logic split across folders by technical layer instead of domain concept.
 - Public items exposed only because folder structure made privacy inconvenient: symbols not in any `__all__` but imported from across the package.
 - Duplicated validation, parsing, conversion, or error mapping (e.g. quantity quantization repeated in the exchange adapter and the strategy).
-- Primitive-heavy signatures where a small type would make invalid states unrepresentable (e.g. an `order_side: str` that should be a `Literal`/`Enum`, or a raw `int` venue id that should be a `NewType`).
+- Primitive-heavy signatures where a small type would make invalid states unrepresentable (e.g. `LeverageSpec` holds margin mode and leverage as one value, not two separate maps).
 - Long `if/elif` chains on a string discriminator where a dispatch dict or polymorphism would simplify.
 - `__main__.py`, `app/cli.py` or other entrypoint scripts containing business logic instead of wiring.
 - Tests coupled to private implementation, brittle import paths, or incidental helpers.
@@ -70,7 +70,7 @@ Folder-structure signals:
 - Keep module names aligned with `CONTEXT.md` terms.
 - Prefer privacy over convention: prefix internals with `_`, export only what callers need.
 - Follow existing layout (per-feature subpackage vs single module) unless the refactor is explicitly about layout.
-- Colocate tests with the package when existing style does; use integration tests when testing public package behavior.
+- Tests live in `tests/<area>/`, in folders that follow the packages in `src/tickwright/`. Never put them in `src`.
 
 Python-specific quality checks:
 

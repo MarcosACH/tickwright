@@ -9,7 +9,7 @@ Actively build and sharpen the project's domain model as you design. This is the
 
 ## File structure
 
-Most repos have a single [bounded context](https://martinfowler.com/bliki/BoundedContext.html), in the DDD sense:
+This repo has one glossary and one ADR folder:
 
 ```
 /
@@ -20,24 +20,6 @@ Most repos have a single [bounded context](https://martinfowler.com/bliki/Bounde
 │       └── 0003-per-symbol-ordering.md
 └── src/
 ```
-
-If a `CONTEXT-MAP.md` exists at the root, the repo has multiple contexts. The map points to where each one lives:
-
-```
-/
-├── CONTEXT-MAP.md
-├── docs/
-│   └── adr/                          ← system-wide decisions
-├── src/
-│   ├── execution/
-│   │   ├── CONTEXT.md
-│   │   └── docs/adr/                 ← context-specific decisions
-│   └── accounting/
-│       ├── CONTEXT.md
-│       └── docs/adr/
-```
-
-Create files lazily: only when you have something to write. If no `CONTEXT.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
 
 ## During the session
 
@@ -51,7 +33,7 @@ When the user uses vague or overloaded terms, propose a precise canonical term. 
 
 ### Qualify generic nouns
 
-When a generic noun (action, event, state, type) would mean two things in one context, **qualify** it with the concept that owns it: **Order state**, not **State**. Across contexts, leave it bare: the context already **qualifies** it.
+When a generic noun (action, event, state, type) could mean two things, **qualify** it with the concept that owns it: **Order state**, not **State**.
 
 ### Discuss concrete scenarios
 
