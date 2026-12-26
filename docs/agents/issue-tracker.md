@@ -94,6 +94,14 @@ Run `gh issue view <number> -R MarcosACH/tickwright --comments`.
 
 ## Creating PRs
 
+When a skill says to open the PR, follow these steps:
+
+1. **Ask the user which base branch the PR should merge into.** Never pick one silently. Wait for the answer, then pass it with `--base <branch>`.
+2. Call the Skill tool with "pr" to write the body. Open the PR with `gh pr create`. Put `Closes #<n>` on the first line of the body, and pass `--assignee @me` and `--label ralph:needs-review`.
+3. Check that the PR is linked to the issue. Then move the issue to `In Review`.
+
+These rules apply to every PR:
+
 - **Assignee**: **every** PR — opened by any workflow skill (e.g. `/improve-codebase-architecture` — see [skill section 4](../../.claude/skills/improve-codebase-architecture/SKILL.md)), by `/tdd`, or by hand for a one-off chore/fix — must set `--assignee @me`. There is no "manual PR" exemption. Same convention as issue creation: the assignee resolves to the GitHub user whose token the `gh` CLI is authenticated as (the project owner running the workflow). Unassigned PRs are treated as drive-by; Ralph and the review pipeline expect a named owner.
   ```sh
   gh pr create -R MarcosACH/tickwright --assignee @me --title "..." --body "..."

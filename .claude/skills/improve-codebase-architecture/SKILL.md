@@ -90,6 +90,4 @@ Side effects happen inline as decisions crystallize:
 
 When the review is settled and the branch is pushed, open the PR as the last step. If the branch already has a PR, for example from `/tdd`, do not open another one.
 
-1. **Ask the user which base branch the PR should merge into.** Never pick one silently. Wait for the answer, then pass it with `--base <branch>`.
-2. Call the Skill tool with "pr" to write the body. Open the PR with `gh pr create`, `Closes #<n>` on the first line of the body, `--assignee @me` and `--label ralph:needs-review`. See [docs/agents/issue-tracker.md](../../../docs/agents/issue-tracker.md) for the conventions.
-3. Check that the PR is linked to the issue, then move the issue to `In Review`.
+Follow [Creating PRs](../../../docs/agents/issue-tracker.md#creating-prs).

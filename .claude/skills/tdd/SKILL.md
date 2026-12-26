@@ -68,8 +68,4 @@ When every behavior in the plan is done, the full suite is green, and the branch
 
 If no, stop here. Leave the branch pushed and the issue in `In Progress`. The user may want `/improve-codebase-architecture` first, which can open the PR later.
 
-If yes:
-
-1. **Ask the user which base branch the PR should merge into.** Never pick one silently. Wait for the answer, then pass it with `--base <branch>`.
-2. Call the Skill tool with "pr" to write the body. Open the PR with `gh pr create`, `Closes #<n>` on the first line of the body, `--assignee @me` and `--label ralph:needs-review`. See [docs/agents/issue-tracker.md](../../../docs/agents/issue-tracker.md) for the conventions.
-3. Check that the PR is linked to the issue, then move the issue to `In Review`.
+If yes, follow [Creating PRs](../../../docs/agents/issue-tracker.md#creating-prs).
