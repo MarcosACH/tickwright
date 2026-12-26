@@ -144,5 +144,3 @@ A version bump uses another shape. Keep `Closes #<N>` on the first line. Then sa
 needed now. Then add `## Why MAJOR`, `## Why MINOR` or `## Why PATCH`, then `## Changes` and
 `## Checks` (#752). Add Merge danger when the release carries a one-way door. The release procedure
 is in [`docs/workflow/versioning.md`](../../../docs/workflow/versioning.md).
-
-The idea for this skill comes from the `pr` skill in `mattpocock/skills`.
