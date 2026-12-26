@@ -16,8 +16,8 @@ Most repos have a single [bounded context](https://martinfowler.com/bliki/Bounde
 ├── CONTEXT.md
 ├── docs/
 │   └── adr/
-│       ├── 0001-event-sourced-orders.md
-│       └── 0002-postgres-for-write-model.md
+│       ├── 0001-single-process-asyncio-runtime.md
+│       └── 0003-per-symbol-ordering.md
 └── src/
 ```
 
@@ -29,10 +29,10 @@ If a `CONTEXT-MAP.md` exists at the root, the repo has multiple contexts. The ma
 ├── docs/
 │   └── adr/                          ← system-wide decisions
 ├── src/
-│   ├── ordering/
+│   ├── execution/
 │   │   ├── CONTEXT.md
 │   │   └── docs/adr/                 ← context-specific decisions
-│   └── billing/
+│   └── accounting/
 │       ├── CONTEXT.md
 │       └── docs/adr/
 ```
@@ -47,11 +47,11 @@ When the user uses a term that conflicts with the existing language in `CONTEXT.
 
 ### Sharpen fuzzy language
 
-When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account': do you mean the Customer or the User? Those are different things."
+When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'order id': do you mean our `cloid` or the venue's `oid`? Those are different things."
 
 ### Qualify generic nouns
 
-When a generic noun (action, event, status, type) would mean two things in one context, **qualify** it with the concept that owns it: **Message Action**, not **Action**. Across contexts, leave it bare: the context already **qualifies** it.
+When a generic noun (action, event, state, type) would mean two things in one context, **qualify** it with the concept that owns it: **Order state**, not **State**. Across contexts, leave it bare: the context already **qualifies** it.
 
 ### Discuss concrete scenarios
 

@@ -35,7 +35,7 @@ A LONG, numbered list of user stories. Each user story should be in the format o
 1. As an <actor>, I want a <feature>, so that <benefit>
 
 <user-story-example>
-1. As a mobile bank customer, I want to see balance on my accounts, so that I can make better informed decisions about my spending
+1. As a strategy author, I want wake-ups to keep arriving when ticks stop, so that my strategy can still act in a quiet or broken market
 </user-story-example>
 
 This list of user stories should be extremely extensive and cover all aspects of the feature.
