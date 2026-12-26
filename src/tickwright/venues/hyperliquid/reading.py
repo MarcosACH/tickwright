@@ -94,10 +94,10 @@ async def read[T](
     because a caller reading a *worklist* acts on the difference. It needs to
     know whether its next read can still succeed (ADR-0049, ADR-0056). A caller
     reading a single grain can ignore the distinction and collapse them. What
-    deliberately does *not* stop here is ``VenueFactUnsupported`` — a fact the venue reported and this engine cannot
-    represent, which a retry re-reads identically forever, so it escalates past
-    every guard here rather than being answered as something time could fix
-    (ADR-0048).
+    deliberately does *not* stop here is ``VenueFactUnsupported`` — a fact the
+    venue reported and this engine cannot represent, which a retry re-reads
+    identically forever, so it escalates past every guard here rather than being
+    answered as something time could fix (ADR-0048).
 
     Splitting the two ``try`` blocks is what lets the unreadable branch quote the
     body it could not read; splitting them *this* way is what keeps ``normalize``
