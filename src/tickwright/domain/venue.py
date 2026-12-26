@@ -23,14 +23,13 @@ from .order import Order
 
 
 class VenueReadFailure(Enum):
-    """How an in-flight venue read failed — the two transient outcomes of
-    ADR-0048's taxonomy, told apart (ADR-0049).
+    """How an in-flight venue read failed: the transient outcomes of ADR-0048's
+    taxonomy, told apart (ADR-0049, ADR-0056).
 
-    Both are still "not venue truth", which is the whole of ADR-0011 inv 1: a
-    failed read is never a view and never an empty book. What they differ on is
-    **whether the venue answered at all**, and that is the only thing a caller
-    needs to know to decide how much of its worklist a single failure should
-    cost:
+    Each is still "not venue truth", which is the whole of ADR-0011 inv 1: a
+    failed read is never a view and never an empty book. They differ on
+    **whether the next read in the pass can still succeed**. A caller needs
+    that to decide how much of its worklist a single failure should cost:
 
     - ``SEND_FAILED`` — no body arrived. The venue may be unreachable, so every
       other order in the pass would pay a full request timeout to learn the

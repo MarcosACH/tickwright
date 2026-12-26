@@ -1,6 +1,6 @@
 """One SQL body for both ``Store`` adapters (ADR-0019).
 
-``SQLiteStore`` and ``PostgresStore`` hold the same six tables, write the same
+``SQLiteStore`` and ``PostgresStore`` hold the same tables, write the same
 rows and answer the same reads. ``_records`` fixes what a row is. This module
 fixes what a member does, once, so a new member is written one time and the
 two backends cannot drift on it. The contract suite still proves the parity

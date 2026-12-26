@@ -552,8 +552,8 @@ class OrderAnchor(Protocol):
     ``ExecutionManager`` places and cancels, and the ``Reconciler`` reads back
     and cancels a stray order (ADR-0063). Both are constructed against this
     rather than the composite, so what each must know is what it uses, and a
-    double standing in for the venue in their suites implements three members
-    rather than ten. The ``Reconciler`` also takes the ``AccountAnchor``, for
+    double standing in for the venue in their suites implements this anchor and
+    not the whole ``Exchange``. The ``Reconciler`` also takes the ``AccountAnchor``, for
     one read only: the open-order list.
 
     Commands and a query together, against the instinct to split them: the
@@ -640,13 +640,13 @@ class AccountAnchor(Protocol):
     **One live-only caller for the account cycle**, and that is the point: the cycle is
     live-only (paper has no second account to compare against), and this is the
     only seam it holds. Separating it is what lets that be visible — the class
-    that writes a venue number to disk declares the two members it reads and no
+    that writes a venue number to disk is given the account reads and no
     ability to place an order, which is a claim its constructor now makes and
     its docstring used to have to.
 
-    Operator cancel all and flatten are two more callers, on both paths. They read
+    Operator cancel all and flatten also use this seam, on both paths. They read
     ``fetch_open_orders`` and ``fetch_positions``, which answer for the whole
-    account (ADR-0052, ADR-0054). The ``Reconciler`` is a fourth, on both paths.
+    account (ADR-0052, ADR-0054). So does the ``Reconciler``, on both paths.
     It reads ``fetch_open_orders`` on each open-order pass to find a stray order
     (ADR-0063).
 
@@ -827,12 +827,12 @@ class Exchange(OrderAnchor, AccountAnchor, Protocol):
         way has **no fault channel at all** — it dies alone while the engine runs
         on, which is the containment hole this member closes ([#226]).
 
-        **Returning immediately is a legitimate implementation**, and the common
-        one: an adapter that runs no loop of its own has nothing to supervise,
-        and its task simply completes. ``HyperliquidExchange`` is that case —
-        every request it makes is scoped to the call that made it — while
-        ``PaperExchange`` runs ADR-0037's funding boundary generator here,
-        because a venue that has nobody to ask for funding must settle it itself.
+        **Returning immediately is a legitimate implementation**: an adapter
+        that runs no loop of its own has nothing to supervise, and its task
+        simply completes. Both venues run ADR-0037's funding here.
+        ``HyperliquidExchange`` ingests the payments the venue reports.
+        ``PaperExchange`` runs the funding boundary generator, because a venue
+        that has nobody to ask for funding must settle it itself.
 
         **Started behind the barrier, not at step 4.** The ``TaskGroup`` opens
         once the start sequence has returned, so anything this produces is

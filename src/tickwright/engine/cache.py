@@ -56,9 +56,9 @@ class Cache:
         path: there the order row is made durable *with the ledger rows* in one
         ``Store.checkpoint_ledger`` transaction (ADR-0043 §4), so the caller has
         already paid for durability and needs only the projection. Store-first
-        is unchanged by the split — it is the ``ExecutionManager`` that now
-        sequences the two halves on that one path, and it calls this only after
-        its write returned.
+        is unchanged by the split. ``Checkpointer.checkpoint_fill`` sequences the
+        two halves on that one path, and it calls this only after its write
+        returned.
 
         A finished order leaves memory here. The ghost cycle reads recency only
         for working orders, so its recency goes too.

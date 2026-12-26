@@ -70,11 +70,11 @@ async def read[T](
     normalize: Callable[[object], T],
     cloids: Sequence[str] = (),
 ) -> T | VenueReadFailure:
-    """One in-flight venue read: send ``query``, and answer the three ways it
-    can come back other than an answer.
+    """One in-flight venue read: send ``query``, and return the answer or how
+    the read failed.
 
     A ``VenueReadFailure`` means the read **failed** — never "the venue said
-    nothing" (ADR-0011 inv 1). Two disjoint causes reach it, and both are named
+    nothing" (ADR-0011 inv 1). Its causes are disjoint, and each is named
     before it is returned, because a freeze an operator cannot attribute is the
     quiet outage that guard exists to prevent:
 
@@ -90,11 +90,11 @@ async def read[T](
       known cause: ``RATE_LIMITED_IP`` (ADR-0056).
 
     All are transient by assumption: the caller retries at its next deadline
-    and nothing was guessed in the meantime. They are **two members and not
-    one** because a caller reading a *worklist* needs to know whether the venue
-    answered at all before deciding how many of its other orders one failure
-    should cost (ADR-0049); a caller reading a single grain ignores the
-    distinction and collapses both. What deliberately does *not* stop here is
+    and nothing was guessed in the meantime. They are **separate members**
+    because a caller reading a *worklist* needs to know whether its next read
+    can still succeed before deciding how many of its other orders one failure
+    should cost (ADR-0049, ADR-0056). A caller reading a single grain can ignore
+    the distinction and collapse them. What deliberately does *not* stop here is
     ``VenueFactUnsupported`` — a fact the venue reported and this engine cannot
     represent, which a retry re-reads identically forever, so it escalates past
     every guard here rather than being answered as something time could fix

@@ -254,7 +254,7 @@ class Position:
     ``isolated_collateral`` is ``None`` for an unposted bucket. That is a live
     isolated bucket the venue has not posted since our last open, add or partial
     close, so we do not know it (#522). It is a different ``None`` from the one
-    on ``VenuePosition``, which means the venue holds the symbol cross.
+    on ``VenuePositionState``, which means the venue holds the symbol cross.
     """
 
     strategy_id: str | None
