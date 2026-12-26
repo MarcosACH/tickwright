@@ -24,19 +24,18 @@ Pass external dependencies in rather than creating them internally:
 
 ```python
 # Easy to mock
-async def submit_order(order: Order, venue_client: VenueClient) -> object:
-    return await venue_client.place(order)
+async def fetch_fills(url: str, user: str, *, post: PostJson) -> object:
+    return await post(url, {"type": "userFills", "user": user})
 
 
 # Hard to mock
-async def submit_order(order: Order) -> object:
-    client = HyperliquidClient(os.environ["SIGNING_KEY"])
-    return await client.place(order)
+async def fetch_fills(url: str, user: str) -> object:
+    return await transport.post_json(url, {"type": "userFills", "user": user})
 ```
 
 **2. Prefer SDK-style interfaces over generic fetchers**
 
-Create specific functions for each external operation instead of one generic function with conditional logic:
+Create specific functions for each external operation instead of one generic function with conditional logic. `VenueClient` is a made-up name, not a class in this repo:
 
 ```python
 # GOOD: Each function is independently mockable

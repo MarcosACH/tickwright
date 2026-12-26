@@ -34,7 +34,7 @@ One refactor slice at a time:
 
 Before changing code:
 
-- Read `CONTEXT.md` (root) and any per-module `CONTEXT.md` for domain vocabulary.
+- Read `CONTEXT.md` (root) for domain vocabulary.
 - Check relevant ADRs in `docs/adr/`.
 - Use `.agents/tools/doc-slice` for `docs/module-maps/*.md` and any large doc.
 - Inspect module trees with `git ls-files` or `rg --files`, not broad directory dumps.
@@ -57,7 +57,7 @@ High-impact mastering candidates:
 - Duplicated validation, parsing, conversion, or error mapping (e.g. quantity quantization repeated in the exchange adapter and the strategy).
 - Primitive-heavy signatures where a small type would make invalid states unrepresentable (e.g. an `order_side: str` that should be a `Literal`/`Enum`, or a raw `int` venue id that should be a `NewType`).
 - Long `if/elif` chains on a string discriminator where a dispatch dict or polymorphism would simplify.
-- `main.py` / entrypoint scripts containing business logic instead of wiring.
+- `__main__.py`, `app/cli.py` or other entrypoint scripts containing business logic instead of wiring.
 - Tests coupled to private implementation, brittle import paths, or incidental helpers.
 - Modules named after actions like `utils`, `helpers`, `manager`, `processor`, `common`, unless the name carries real domain meaning.
 - Mutable module-level state mutated at import time or by hot paths. It is hard to test and hard to reason about under asyncio.
