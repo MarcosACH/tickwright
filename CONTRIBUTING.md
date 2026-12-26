@@ -88,7 +88,8 @@ them when you change a skill.
   `type(scope): subject`, with type one of `feat`, `fix`, `docs`, `refactor`, `test`, `chore`,
   `ci`. One logical change per commit.
 - One PR per issue, targeting `main`, with `Closes #<N>` in the body. Merging closes the issue.
-  Never close it by hand.
+  Never close it by hand. The one exception is a
+  [shared refactor branch](docs/agents/issue-tracker.md#closing-tickets-from-a-shared-refactor-branch).
 - Open with the problem, then the solution. Keep the diff focused.
   The full body shape is in [`.claude/skills/pr/SKILL.md`](.claude/skills/pr/SKILL.md).
 
