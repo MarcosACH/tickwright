@@ -117,11 +117,11 @@ triggers.
 3. `/module-map` writes the architecture anchor at `docs/module-maps/<slug>.md`.
 4. `/to-tickets` splits the PRD into vertical-slice child issues, each declaring what blocks it. The
    last child is always `integrate-and-verify`, blocked by all its siblings (ADR-0050).
-5. `/tdd` runs red-green-refactor on `ralph/issue-<N>`. The confirmed plan goes in
+5. `/tdd` runs red-green-refactor on `<type>/issue-<N>-<short-name>`. The confirmed plan goes in
    `.agents/plans/issue-<N>.md`. The `resume-from-plan` hook reprints its open behaviors at session
    start. Recorded shas are hand-written, so check them against `git log`.
 6. One PR per issue, with `Closes #<N>` in the body.
-7. `/code-review` reports BLOCKING, WARN, and NIT. Label `ralph:ready` when it is clean.
+7. `/code-review` reports BLOCKING, WARN, and NIT. Label `review:passed` when it is clean.
 8. `/verify-tickwright` drives the real engine process the way an operator does and keeps the
    proof in `.agents/verify/<run-id>/evidence/`. Each run ends in a `REPORT.md` with a PASS or
    FAIL verdict. A new FAIL becomes a bug you file from its `ISSUE.md` draft, and the fix is a

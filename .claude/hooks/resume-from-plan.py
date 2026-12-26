@@ -6,7 +6,7 @@ or restarted session resumes without re-exploring. That only works if the agent 
 look, and knowing to look was prose in `CLAUDE.md` competing with everything else in a
 fresh window — the failure `no-unsliced-doc-reads` was written for, one layer up.
 
-The path is not a judgement call. It is `ralph/issue-<N>` read off `git branch`, so there
+The path is not a judgement call. It is the issue number read off `git branch`, so there
 is nothing here to decide and nothing to refuse: the file the session was going to need is
 simply already in the window. `SessionStart` stdout becomes context, which is the whole
 mechanism.
@@ -33,7 +33,9 @@ import re
 import subprocess
 import sys
 
-_BRANCH = re.compile(r"^ralph/issue-(\d+)$")
+# Any lowercase type matches. The real list lives in CONTRIBUTING.md, and only the number
+# matters here. `no-unlinked-prs` holds the same pattern.
+_BRANCH = re.compile(r"^[a-z]+/issue-(\d+)(?:-.+)?$")
 _OPEN = re.compile(r"^\s*[-*] \[ \] ")
 _TICKED = re.compile(r"^\s*[-*] \[[xX]\] ")
 
@@ -49,7 +51,7 @@ def _repo_root(cwd: str) -> str | None:
 
 
 def _issue(cwd: str) -> str | None:
-    """The issue the current branch names, or None off a `ralph/issue-<N>` branch."""
+    """The issue the current branch names, or None off an issue branch."""
     result = subprocess.run(
         ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd, capture_output=True, text=True
     )

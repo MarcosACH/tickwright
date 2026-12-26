@@ -83,7 +83,11 @@ them when you change a skill.
 
 ## Branches, commits, and PRs
 
-- Every change starts as a GitHub issue. Work on `ralph/issue-<N>`.
+- Every change starts as a GitHub issue. Work on `<type>/issue-<N>-<short-name>`, for example
+  `fix/issue-346-keep-resting-orders`. The type is one of the commit types below. The short name is
+  a few lowercase words joined by hyphens. This follows
+  [Conventional Branch](https://conventionalbranch.org/), plus our extra types `docs`, `refactor`,
+  `test`, and `ci`.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
   `type(scope): subject`, with type one of `feat`, `fix`, `docs`, `refactor`, `test`, `chore`,
   `ci`. One logical change per commit.

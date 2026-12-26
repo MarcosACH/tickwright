@@ -2,22 +2,22 @@
 
 This is the canonical label set for the grill-with-docs workflow in this **single repo**. Provision it with `.agents/tools/ensure-labels.sh` (idempotent) or `gh label create` directly.
 
-The schema has six concerns: PR state machine, issue priority, issue domain (drives model selection if the AFK loop is used), human gates, process, and wayfinding (decision-ticket maps, only if the `wayfinder` skill is used).
+The schema has six concerns: PR state machine, issue priority, issue domain (marks risky areas), human gates, process, and wayfinding (decision-ticket maps, only if the `wayfinder` skill is used).
 
 > Single-repo project — there is **no** `repo:*` routing dimension. The parent PRD issue and all child vertical-slice issues live in this one repo.
 
 ## PR state — review state machine
 
-Exactly one `ralph:*` label is set on every PR. The transitions are: `ralph:needs-review` → `ralph:changes-requested` ⇄ `ralph:review-addressed` → `ralph:ready`. (The `ralph:` prefix is kept as the conventional review-state namespace even if the AFK loop is not run.)
+Exactly one `review:*` label is set on every PR. The transitions are: `review:needed` → `review:changes-requested` ⇄ `review:addressed` → `review:passed`. `review:passed` is the `/code-review` verdict. It is not a GitHub approval.
 
 **Dependabot PRs are exempt** from this label requirement (and from the `Closes #N` body rule): a bot can apply neither, so the `pr-policy` check skips both gates for `dependabot[bot]` (`.github/workflows/pr-policy.yml`). Conventional-commit subjects are still enforced for Dependabot.
 
 | Name | Color | Description |
 |---|---|---|
-| `ralph:needs-review` | `#1d76db` (blue) | PR opened, awaiting code-review |
-| `ralph:changes-requested` | `#fbca04` (yellow) | Code-review found BLOCKING/WARN issues; must fix |
-| `ralph:review-addressed` | `#f9a825` (orange) | Fixes pushed; awaiting re-review |
-| `ralph:ready` | `#0e8a16` (green) | Clean review; eligible for merge |
+| `review:needed` | `#1d76db` (blue) | PR opened, awaiting code-review |
+| `review:changes-requested` | `#fbca04` (yellow) | Code-review found BLOCKING/WARN issues; must fix |
+| `review:addressed` | `#f9a825` (orange) | Fixes pushed; awaiting re-review |
+| `review:passed` | `#0e8a16` (green) | Clean review; eligible for merge |
 
 ## Issue priority
 
@@ -28,9 +28,9 @@ Exactly one `ralph:*` label is set on every PR. The transitions are: `ralph:need
 | `infra` | `#0052cc` (deep blue) | Infrastructure / tooling / scripts / CI |
 | `polish` | `#c5def5` (light blue) | Code-quality polish, lowest priority |
 
-## Issue domain — drives model selection (only if the AFK loop is adopted)
+## Issue domain
 
-Issues carrying any **heavy** label route to the strongest model with 1M context. All others route to the default model. The heavy set is the domain labels listed below.
+A **heavy** label marks a risky area. Use the strongest model for an issue that carries one. The heavy set is the domain labels listed below.
 
 Heavy:
 
@@ -43,7 +43,7 @@ Heavy:
 | `concurrency` | `#d93f0b` | Async ordering, races, delivery guarantees |
 | `unsafe` | `#d93f0b` | Modifies an invariant flagged "unsafe" in CONTEXT.md |
 
-Light — no label needed; default routing.
+Any other issue needs no domain label.
 
 ## Human gates — pause autonomous work
 

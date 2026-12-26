@@ -139,7 +139,7 @@ too many, and the probabilistic one is the copy that drifts. The deterministic h
 like the third deletion when `.claude/hooks/resume-from-plan.py` landed — that hook prints the
 plan's open behaviors at session start, which is exactly what the case's `plan-consulted` grader
 measures the skill persuading a model to go and find. It does not supersede it. The hook derives the
-issue number from a `ralph/issue-<N>` branch; the case hands the number over as an issue reference
+issue number from the branch name; the case hands the number over as an issue reference
 in the prompt and scaffolds its sandbox on `main`, which is `/tdd #190` typed off-branch — the one
 path the hook cannot reach. The case survives untouched, and the grader carries a comment saying so,
 because the next reader will have the same first thought.

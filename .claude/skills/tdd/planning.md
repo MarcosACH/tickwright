@@ -5,8 +5,8 @@ the map sections for the modules in scope. Leave everything else to the behavior
 
 ## 1. Look for a saved plan
 
-Get the issue number `N` from the user's message or from the `ralph/issue-<N>` branch. Then look for
-`.agents/plans/issue-<N>.md`. On that branch, the `resume-from-plan` hook has already printed the open
+Get the issue number `N` from the user's message or from the branch name. Then look for
+`.agents/plans/issue-<N>.md`. On an issue branch, the `resume-from-plan` hook has already printed the open
 behaviors.
 
 If there is a plan:
@@ -26,14 +26,15 @@ If there is no issue number, there is no plan file. Skip steps 2 and 3, and keep
 ## 3. Create the branch
 
 **Ask the user which base branch to use.** Never branch from whatever is checked out. Show the
-candidates: `main`, a feature branch, or the branch of a parent slice. After the user confirms:
+candidates: `main`, a feature branch, or the branch of a parent slice. After the user confirms,
+name the branch as [CONTRIBUTING.md](../../../CONTRIBUTING.md#branches-commits-and-prs) says:
 
-- **Default:** `git checkout -b ralph/issue-<N> <base>`.
+- **Default:** `git checkout -b <type>/issue-<N>-<short-name> <base>`.
 - **Worktree:** use one only when the tree is dirty or a second issue is in progress. Put it outside
   the repo, or ruff and pytest will pick it up.
 
 ```bash
-git worktree add ../tickwright-issue-<N> -b ralph/issue-<N> <base>
+git worktree add ../tickwright-issue-<N> -b <type>/issue-<N>-<short-name> <base>
 cd ../tickwright-issue-<N>
 uv venv && uv sync          # a worktree has no .venv, so tests cannot run without this
 cp ../tickwright/.env .     # ignored by git, so it is not copied. Skip if there is none
