@@ -86,7 +86,7 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue in `MarcosACH/tickwright`, then add it to the project board. See [`to-tickets`](../../.claude/skills/to-tickets/SKILL.md) for the full creation flow.
+Create a GitHub issue in `MarcosACH/tickwright`, then add it to the project board. Follow [Conventions](#conventions) for the full creation flow.
 
 ## When a skill says "fetch the relevant ticket"
 
@@ -133,7 +133,7 @@ Ralph uses PR labels as the deterministic state machine.
 
 | Event                           | New state label            |
 | ------------------------------- | -------------------------- |
-| PR opened after architecture    | `ralph:needs-review`       |
+| PR opened                       | `ralph:needs-review`       |
 | Code review blocks merge        | `ralph:changes-requested`  |
 | Fixer addresses review findings | `ralph:review-addressed`   |
 | Re-review passes merge gate     | `ralph:ready`              |
