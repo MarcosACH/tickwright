@@ -616,12 +616,12 @@ class OrderAnchor(Protocol):
         oid. The ``OrderRef`` docstring says how to read it (ADR-0063, #652).
 
         The failure carries **which way** it failed, and the caller acts on the
-        difference: the reconciler drives a worklist, so it must know whether
-        the venue answered at all before deciding whether one order's failure
-        should cost the orders behind it (ADR-0049). The reconciler reads
+        difference. The reconciler drives a worklist, so it must know whether
+        its next read can still succeed. If not, one order's failure stops the
+        pass (ADR-0049, ADR-0056). The reconciler reads
         ``AccountAnchor.fetch_open_orders`` the same way (ADR-0063).
         ``AccountAnchor.fetch_account_state`` reads a single grain and collapses
-        the two."""
+        the failures."""
         ...
 
 

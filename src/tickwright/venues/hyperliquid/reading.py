@@ -91,11 +91,10 @@ async def read[T](
 
     All are transient by assumption: the caller retries at its next deadline
     and nothing was guessed in the meantime. They are **separate members**
-    because a caller reading a *worklist* needs to know whether its next read
-    can still succeed before deciding how many of its other orders one failure
-    should cost (ADR-0049, ADR-0056). A caller reading a single grain can ignore
-    the distinction and collapse them. What deliberately does *not* stop here is
-    ``VenueFactUnsupported`` — a fact the venue reported and this engine cannot
+    because a caller reading a *worklist* acts on the difference. It needs to
+    know whether its next read can still succeed (ADR-0049, ADR-0056). A caller
+    reading a single grain can ignore the distinction and collapse them. What
+    deliberately does *not* stop here is ``VenueFactUnsupported`` — a fact the venue reported and this engine cannot
     represent, which a retry re-reads identically forever, so it escalates past
     every guard here rather than being answered as something time could fix
     (ADR-0048).
@@ -186,9 +185,9 @@ def _unreadable_body(
 
 
 def _failed_read(request: str, cloids: Sequence[str], error: str) -> None:
-    """Name a read that yielded no usable answer, either way it failed.
+    """Name a read that yielded no usable answer, however it failed.
 
-    One event for both causes because the caller's verdict is one verdict — a
+    One event for every cause because the caller's verdict is one verdict — a
     frozen cycle, nothing healed — and ``error`` carries which it was. ``cloid``
     is ``None`` on the account grain, which has no order. The key stays so the
     record has one shape (#338).
@@ -197,7 +196,7 @@ def _failed_read(request: str, cloids: Sequence[str], error: str) -> None:
     reconciliation never resends a saga's cancel, so the operator needs every
     cloid (ADR-0055). Only a stray's cancel is sent again (ADR-0063).
 
-    Private, and so are the two causes above since #237: ``read`` is the one way
+    Private, and so are the helpers above since #237: ``read`` is the one way
     in. A caller that reached any of them directly would be choosing its own
     words for a failure the taxonomy already has words for, which is how the
     write path drifted from the read path in the first place.
