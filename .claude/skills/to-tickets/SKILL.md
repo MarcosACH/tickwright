@@ -52,18 +52,25 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 - **Title**: short descriptive name
 - **Blocked by**: which other tickets (if any) must complete first
 - **What it delivers**: the end-to-end behaviour this ticket makes work
+- **Needs a human**: yes or no. Say yes when the ticket needs a human decision, review or action. Prefer tickets an agent can finish alone
 
 Ask the user:
 
 - Does the granularity feel right? (too coarse / too fine)
 - Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
 - Should any tickets be merged or split further?
+- Are the right tickets marked as needing a human?
 
 Iterate until the user approves the breakdown.
 
 ### 5. Publish the tickets to GitHub
 
-Publish one issue per approved ticket in dependency order (blockers first) so each ticket's blocking edges can reference real identifiers. If the source was an existing issue, make each ticket its sub-issue. Apply one priority label (`tracer` by default).
+Publish one issue per approved ticket in dependency order (blockers first) so each ticket's blocking edges can reference real identifiers. If the source was an existing issue, make each ticket its sub-issue.
+
+Label each ticket by who can do it:
+
+- **An agent can finish it alone**: one priority label (`tracer` by default).
+- **It needs a human**: `needs-human-validation` if a human must check it before an agent starts, or `ready-for-human` if a human must do the work. Do not add a priority label, because an agent reads that as ready to pick up.
 
 Follow `docs/agents/issue-tracker.md` for the other metadata, the project board, and sub-issue links. Use the template below for the body.
 

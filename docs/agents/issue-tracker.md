@@ -17,7 +17,7 @@ Comprehensiveness is not optional. An issue missing metadata is invisible to tri
 | Field | PRD (`to-spec`) | Slice (`to-tickets`) | Bug |
 | --- | --- | --- | --- |
 | **Title** | imperative capability name (e.g. "Crash-safe order-lifecycle saga") | the single vertical behavior (e.g. "Reject limit order when price crosses band") | observed defect (e.g. "Paper exchange double-fills on restart") |
-| **Kind label** | `prd` | one priority label — `tracer` (default) / `critical` / `infra` / `polish` | `bug` |
+| **Kind label** | `prd` | one priority label — `tracer` (default) / `critical` / `infra` / `polish`. If it needs a human, `ready-for-human` or `needs-human-validation` instead | `bug` |
 | **Domain label(s)** | every heavy label that applies (`engine`, `exchange`, `recovery`, `chain`, `concurrency`, `unsafe`) | same | same |
 | **Assignee** | `@me` | `@me` | `@me` |
 | **Project + Status** | added to project 2, Status `Todo` (or `Backlog` if deferred) | same | same |
@@ -33,10 +33,10 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
 - **Assignee**: every newly-filed issue (parent PRDs and child slices) must have an assignee set immediately after creation. The convention is `@me` — the GitHub user whose token the `gh` CLI is authenticated as (the project owner running the workflow). `gh issue create --assignee @me` works for the create step; for issues already created, use `gh issue edit <n> -R MarcosACH/tickwright --add-assignee @me`. Unassigned issues are treated as triage-pending and Ralph will not pick them up.
 - **Issue kind (by label, not GitHub Issue Type)**: this repo is user-owned, and GitHub custom Issue Types are an organization-only feature, so they are **not** used here. Distinguish kind by label instead — every newly-filed issue must carry exactly one kind:
   - **PRDs** (filed by `to-spec`) → `prd`
-  - **Child slice issues** (filed by `to-tickets`) → one priority label (`tracer` by default; `critical` / `infra` / `polish` as appropriate) and **never** `prd`
+  - **Child slice issues** (filed by `to-tickets`) → one priority label (`tracer` by default; `critical` / `infra` / `polish` as appropriate) and **never** `prd`. A slice that needs a human gets `ready-for-human` or `needs-human-validation` instead of a priority label
   - **Bug reports** → `bug`
 
-  Apply at creation with `gh issue create --label prd ...`, or afterward with `gh issue edit <n> -R MarcosACH/tickwright --add-label prd`. The parent-vs-child distinction is thus `prd` (parent) versus a priority label (child slice).
+  Apply at creation with `gh issue create --label prd ...`, or afterward with `gh issue edit <n> -R MarcosACH/tickwright --add-label prd`. The parent-vs-child distinction is thus `prd` (parent) versus a priority label or a human label (child slice).
 - **Link as a sub-issue of a parent**: when an issue has a parent (e.g. a slice ticket under its PRD), make it a real GitHub sub-issue, not just a `## Parent` text reference. The CLI has no `gh sub-issue` shorthand; use the REST API:
   ```sh
   CHILD_DB_ID=$(gh api repos/MarcosACH/tickwright/issues/<child-number> --jq '.id')
