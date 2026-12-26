@@ -126,10 +126,10 @@ Optimization axis: <correctness | performance | maintainability>
 - NIT: N open
 - Merge: BLOCKED | READY
 
-Ralph-State: changes-requested | ready
+Review-State: changes-requested | passed
 ```
 
-`Ralph-State` is `ready`, and Merge is `READY`, only when every BLOCKING and WARN is resolved or
+`Review-State` is `passed`, and Merge is `READY`, only when every BLOCKING and WARN is resolved or
 waived and nothing is regressed. Otherwise use `changes-requested` and `BLOCKED`.
 
 Put the review in one place only:
@@ -152,8 +152,8 @@ If the diff is a one-way door with a wide blast radius, suggest in your reply th
    `regressed` still stops the merge.
 4. Add new findings, then post the full updated review.
 
-The PR can merge only when the latest review says `Ralph-State: ready` and the PR has the
-`ralph:ready` label.
+The PR can merge only when the latest review says `Review-State: passed` and the PR has the
+`review:passed` label.
 
 Only the user can waive a WARN: `**Status**: waived, <reason>`. An agent may record the user's
 words, but it never waives a finding itself.

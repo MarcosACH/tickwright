@@ -10,7 +10,7 @@ Find what a change breaks somewhere else, before it ships. Use for "blast radius
 
 Listing the callers is not the job. The agent can grep those in a second. The job is the breakage grep won't show you.
 
-This is not `/code-review`. That skill is the merge gate and hands back ID'd BLOCKING/WARN/NIT comments the implementing agent has to resolve. This one issues no IDs, gates nothing, and never labels `ralph:ready`. Run it on a diff you don't trust, whether or not the gate has already run.
+This is not `/code-review`. That skill is the merge gate and hands back ID'd BLOCKING/WARN/NIT comments the implementing agent has to resolve. This one issues no IDs, gates nothing, and never labels `review:passed`. Run it on a diff you don't trust, whether or not the gate has already run.
 
 ## Don't trust your own writeup
 

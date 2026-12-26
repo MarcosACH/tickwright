@@ -45,17 +45,17 @@ Write the body to a file outside the repo, then post it:
 
 ## Set the label
 
-Every open PR has exactly one `ralph:*` label. The `pr-policy` check enforces it. Set the new label and
+Every open PR has exactly one `review:*` label. The `pr-policy` check enforces it. Set the new label and
 clear the others in one edit:
 
 ```bash
-# Ralph-State: changes-requested
-gh pr edit <PR#> -R MarcosACH/tickwright --add-label ralph:changes-requested \
-  --remove-label ralph:needs-review,ralph:review-addressed,ralph:ready
-# Ralph-State: ready
-gh pr edit <PR#> -R MarcosACH/tickwright --add-label ralph:ready \
-  --remove-label ralph:needs-review,ralph:changes-requested,ralph:review-addressed
+# Review-State: changes-requested
+gh pr edit <PR#> -R MarcosACH/tickwright --add-label review:changes-requested \
+  --remove-label review:needed,review:addressed,review:passed
+# Review-State: passed
+gh pr edit <PR#> -R MarcosACH/tickwright --add-label review:passed \
+  --remove-label review:needed,review:changes-requested,review:addressed
 ```
 
 The state machine is in [`docs/agents/issue-tracker.md`](../../../docs/agents/issue-tracker.md) →
-"Ralph PR lifecycle".
+"PR lifecycle".

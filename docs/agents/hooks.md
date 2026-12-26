@@ -69,7 +69,7 @@ the body does not cut it short and drop the `Closes #N` after it.
 Two guards answer as well as refuse. `no-unsliced-doc-reads` returns the file's table of contents
 from `doc-slice`, with each section marked `(+N)` for its amendment blocks. For `CONTEXT.md` it
 returns the bold terms and their line numbers instead, since that file's units are not headings.
-`no-unlinked-prs` returns the `Closes #<N>` line the `ralph/issue-<N>` branch implies. Before
+`no-unlinked-prs` returns the `Closes #<N>` line the branch name implies. Before
 that, the wrong path was the cheap one. Answering makes both paths cost the same.
 
 ### Two hooks answer
@@ -79,7 +79,7 @@ They run on events with no veto.
 | Hook | Event | Does |
 | ---- | ----- | ---- |
 | `ruff-on-write` | `PostToolUse` on `Edit` and `Write` | Runs `ruff check --fix`, then `ruff format`, on the one `.py` file just written. Reports the rewrite and anything it could not fix. |
-| `resume-from-plan` | `SessionStart` | Prints the open behaviors of the current slice, read from `ralph/issue-<N>` and `.agents/plans/issue-<N>.md`. |
+| `resume-from-plan` | `SessionStart` | Prints the open behaviors of the current slice, read from the branch name and `.agents/plans/issue-<N>.md`. |
 
 `ruff-on-write` fixes before it formats. That is ruff's documented order. A fix applied after
 formatting is never formatted. Findings are re-read after the format, so line numbers point at

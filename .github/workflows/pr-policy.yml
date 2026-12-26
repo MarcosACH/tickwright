@@ -1,11 +1,11 @@
 # Enforces the PR invariants that docs/agents/issue-tracker.md and
-# docs/workflow/labels.md define as convention: exactly one ralph:* state
+# docs/workflow/labels.md define as convention: exactly one review:* state
 # label on every open PR, an issue-closing reference in the body, and
 # Conventional Commit subjects (CONTRIBUTING.md types). Label and body edits
 # re-trigger evaluation, so a red check turns green without a new push.
 #
-# Dependabot exemption: the ralph:* label and closes-issue gates are for
-# ralph/human PRs — a bot can apply neither, so those two steps are skipped for
+# Dependabot exemption: the review:* label and closes-issue gates are for
+# issue-backed PRs — a bot can apply neither, so those two steps are skipped for
 # dependabot[bot] (the job still runs and reports success). The exemption keys
 # off the PR author (github.event.pull_request.user.login), not github.actor —
 # a human editing/labeling a dependabot PR re-triggers this workflow as
@@ -31,7 +31,7 @@ jobs:
   pr-policy:
     runs-on: ubuntu-latest
     steps:
-      - name: Exactly one ralph:* state label
+      - name: Exactly one review:* state label
         if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,14 +49,14 @@ jobs:
           n=0
           for _ in 1 2 3 4 5; do
             n=$(gh api "repos/$REPO/pulls/$PR" \
-                  --jq '[.labels[].name | select(startswith("ralph:"))] | length')
+                  --jq '[.labels[].name | select(startswith("review:"))] | length')
             if [ "$n" -ne 0 ]; then
               break
             fi
             sleep 2
           done
           if [ "$n" -ne 1 ]; then
-            echo "::error::PR carries $n 'ralph:*' state labels; exactly one is required" \
+            echo "::error::PR carries $n 'review:*' state labels; exactly one is required" \
                  "(see docs/workflow/labels.md — PR state machine)."
             exit 1
           fi

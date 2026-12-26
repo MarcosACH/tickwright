@@ -209,9 +209,19 @@ _PLAN = """# issue-900 — the leverage bound
 """
 
 
+# Each branch name, and the closing line it implies. Both hooks that read a branch must agree.
+_BRANCH_CASES = [
+    ("fix/issue-900-keep-resting-orders", "Closes #900"),
+    ("docs/issue-900", "Closes #900"),
+    ("feat/issue-900x", "Closes #<N>"),
+    ("feat/leverage-900", "Closes #<N>"),
+    ("issue-900", "Closes #<N>"),
+]
+
+
 @pytest.fixture
-def ralph_repo(tmp_path: Path) -> Path:
-    """A scratch repo mid-slice: on ``ralph/issue-900``, with #900's plan beside it.
+def slice_repo(tmp_path: Path) -> Path:
+    """A scratch repo mid-slice: on ``feat/issue-900-leverage-bound``, with #900's plan.
 
     This is the state both fast-feedback hooks read. ``no-unlinked-prs`` derives the
     ``Closes #900`` line it hands back from the branch name; ``resume-from-plan`` reads
@@ -219,7 +229,7 @@ def ralph_repo(tmp_path: Path) -> Path:
     number — deriving it is the behavior under test, and it is what makes the pair
     something other than a rule the agent has to remember.
     """
-    root = tmp_path / "ralph-repo"
+    root = tmp_path / "slice-repo"
     (root / ".agents" / "plans").mkdir(parents=True)
     (root / "src").mkdir()
 
@@ -232,7 +242,7 @@ def ralph_repo(tmp_path: Path) -> Path:
     _git(root, "config", "user.email", "test@example.com")
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "seed")
-    _git(root, "checkout", "-q", "-b", "ralph/issue-900")
+    _git(root, "checkout", "-q", "-b", "feat/issue-900-leverage-bound")
     return root
 
 
@@ -1126,23 +1136,32 @@ class TestNoUnlinkedPrs:
     exact text instead of naming the rule.
     """
 
-    def test_a_body_that_closes_nothing_is_refused(self, ralph_repo: Path) -> None:
+    def test_a_body_that_closes_nothing_is_refused(self, slice_repo: Path) -> None:
         result = run_hook(
             "no-unlinked-prs.py",
             'gh pr create --title "feat: a thing" --body "It does the thing."',
-            ralph_repo,
+            slice_repo,
         )
         assert result.returncode == BLOCK
 
-    def test_the_refusal_carries_the_line_the_branch_implies(self, ralph_repo: Path) -> None:
-        """Answer, don't just refuse. ``ralph/issue-900`` is the whole derivation, so the
+    def test_the_refusal_carries_the_line_the_branch_implies(self, slice_repo: Path) -> None:
+        """Answer, don't just refuse. The branch name is the whole derivation, so the
         agent gets the text to paste rather than a rule to look up."""
         result = run_hook(
             "no-unlinked-prs.py",
             'gh pr create --title "feat: a thing" --body "It does the thing."',
-            ralph_repo,
+            slice_repo,
         )
         assert "Closes #900" in result.stderr
+
+    @pytest.mark.parametrize(("branch", "line"), _BRANCH_CASES)
+    def test_only_a_branch_that_names_an_issue_gives_its_number(
+        self, slice_repo: Path, branch: str, line: str
+    ) -> None:
+        """A wrong number is worse than none, because the merge would close that issue."""
+        _git(slice_repo, "checkout", "-q", "-b", branch)
+        result = run_hook("no-unlinked-prs.py", 'gh pr create --body "nothing"', slice_repo)
+        assert f"    {line}\n" in result.stderr
 
     @pytest.mark.parametrize(
         "body",
@@ -1155,12 +1174,12 @@ class TestNoUnlinkedPrs:
             "Does the thing.\n\nCloses #900\n",
         ],
     )
-    def test_a_body_that_closes_an_issue_is_allowed(self, ralph_repo: Path, body: str) -> None:
+    def test_a_body_that_closes_an_issue_is_allowed(self, slice_repo: Path, body: str) -> None:
         """Every spelling GitHub honours, because the hook holds ``pr-policy``'s pattern
         rather than this project's narrower house style. A hook stricter than the check
         it front-runs refuses bodies that would have passed, which is a false refusal."""
         command = f'gh pr create --title "t" --body {json.dumps(body)}'
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == ALLOW
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == ALLOW
 
     @pytest.mark.parametrize(
         "command",
@@ -1173,7 +1192,7 @@ class TestNoUnlinkedPrs:
             'git push -u origin HEAD\ngh pr create --title "t" --body "no reference"',
         ],
     )
-    def test_every_shape_the_body_arrives_in_is_read(self, ralph_repo: Path, command: str) -> None:
+    def test_every_shape_the_body_arrives_in_is_read(self, slice_repo: Path, command: str) -> None:
         """The short flag, the ``=`` form, a flag ahead of the subcommand, and the
         multi-line script — the last of which is the regression #307 found live, where
         the lexer discards newlines and a whole script reads as one segment.
@@ -1183,11 +1202,11 @@ class TestNoUnlinkedPrs:
         reads only some of them is not fail-open on an ambiguity — it is blind to a body
         that is fully visible, which is the shape ``docs/agents/hooks.md`` rules out.
         """
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == BLOCK
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == BLOCK
 
-    def test_a_body_file_is_read_and_judged(self, ralph_repo: Path) -> None:
-        (ralph_repo / "body.md").write_text("It does the thing.\n")
-        result = run_hook("no-unlinked-prs.py", "gh pr create -F body.md", ralph_repo)
+    def test_a_body_file_is_read_and_judged(self, slice_repo: Path) -> None:
+        (slice_repo / "body.md").write_text("It does the thing.\n")
+        result = run_hook("no-unlinked-prs.py", "gh pr create -F body.md", slice_repo)
         assert result.returncode == BLOCK
         assert "Closes #900" in result.stderr
 
@@ -1200,20 +1219,20 @@ class TestNoUnlinkedPrs:
         ],
     )
     def test_a_body_file_is_read_in_every_spelling_too(
-        self, ralph_repo: Path, command: str
+        self, slice_repo: Path, command: str
     ) -> None:
         """The ``=`` and attached forms are not a long-flag privilege. ``--body`` handled
         them and ``--body-file`` did not, so the same body went unjudged purely for being
         passed by path — an asymmetry inside one function rather than a decision."""
-        (ralph_repo / "body.md").write_text("It does the thing.\n")
-        result = run_hook("no-unlinked-prs.py", command, ralph_repo)
+        (slice_repo / "body.md").write_text("It does the thing.\n")
+        result = run_hook("no-unlinked-prs.py", command, slice_repo)
         assert result.returncode == BLOCK
         assert "Closes #900" in result.stderr
 
-    def test_a_body_file_that_closes_is_allowed(self, ralph_repo: Path) -> None:
-        (ralph_repo / "body.md").write_text("It does the thing.\n\nCloses #900\n")
+    def test_a_body_file_that_closes_is_allowed(self, slice_repo: Path) -> None:
+        (slice_repo / "body.md").write_text("It does the thing.\n\nCloses #900\n")
         command = "gh pr create --body-file body.md"
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == ALLOW
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == ALLOW
 
     @pytest.mark.parametrize(
         "command",
@@ -1239,9 +1258,9 @@ class TestNoUnlinkedPrs:
         ],
     )
     def test_a_body_this_hook_cannot_read_is_not_one_it_may_refuse(
-        self, ralph_repo: Path, command: str
+        self, slice_repo: Path, command: str
     ) -> None:
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == ALLOW
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == ALLOW
 
     @pytest.mark.parametrize(
         "command",
@@ -1254,7 +1273,7 @@ class TestNoUnlinkedPrs:
         ],
     )
     def test_a_body_the_shell_has_yet_to_expand_is_not_one_this_hook_may_refuse(
-        self, ralph_repo: Path, command: str
+        self, slice_repo: Path, command: str
     ) -> None:
         """A ``--body`` argument is not always its own value.
 
@@ -1266,15 +1285,15 @@ class TestNoUnlinkedPrs:
         The file exists and closes #900 in every case below, which is the point: the
         refusal would be wrong on the merits and not merely unlucky.
         """
-        (ralph_repo / "body.md").write_text("It does the thing.\n\nCloses #900\n")
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == ALLOW
+        (slice_repo / "body.md").write_text("It does the thing.\n\nCloses #900\n")
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == ALLOW
 
     @pytest.mark.parametrize(
         ("body", "expected"),
         [("It does the thing.", BLOCK), ("It does the thing.\n\nCloses #900", ALLOW)],
     )
     def test_a_heredoc_body_is_visible_and_so_is_still_judged(
-        self, ralph_repo: Path, body: str, expected: int
+        self, slice_repo: Path, body: str, expected: int
     ) -> None:
         """The licence above covers a body that is *hidden*, and this one is not.
 
@@ -1284,14 +1303,14 @@ class TestNoUnlinkedPrs:
         form the loop actually reaches for.
         """
         command = f'gh pr create --title "t" --body "$(cat <<\'EOF\'\n{body}\nEOF\n)"'
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == expected
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == expected
 
     @pytest.mark.parametrize(
         ("tail", "expected"),
         [("Closes #900", ALLOW), ("No reference anywhere.", BLOCK)],
     )
     def test_a_terminator_the_shell_would_not_honour_does_not_end_the_body(
-        self, ralph_repo: Path, tail: str, expected: int
+        self, slice_repo: Path, tail: str, expected: int
     ) -> None:
         """A heredoc ends at a terminator in **column 0**, and nowhere else.
 
@@ -1311,31 +1330,31 @@ class TestNoUnlinkedPrs:
             f"{tail}"
         )
         command = f'gh pr create --title "t" --body "$(cat <<\'EOF\'\n{body}\nEOF\n)"'
-        assert run_hook("no-unlinked-prs.py", command, ralph_repo).returncode == expected
+        assert run_hook("no-unlinked-prs.py", command, slice_repo).returncode == expected
 
-    def test_a_branch_that_names_no_issue_is_still_refused(self, ralph_repo: Path) -> None:
-        """The rule is the body, not the branch. Off a ``ralph/issue-<N>`` branch there is
+    def test_a_branch_that_names_no_issue_is_still_refused(self, slice_repo: Path) -> None:
+        """The rule is the body, not the branch. Off an issue branch there is
         no number to hand back, so the refusal says what is missing without inventing
         one — a fabricated number is worse than none."""
-        _git(ralph_repo, "checkout", "-q", "-b", "spike/try-something")
+        _git(slice_repo, "checkout", "-q", "-b", "spike/try-something")
         result = run_hook(
-            "no-unlinked-prs.py", 'gh pr create --title "t" --body "nothing"', ralph_repo
+            "no-unlinked-prs.py", 'gh pr create --title "t" --body "nothing"', slice_repo
         )
         assert result.returncode == BLOCK
         assert "Closes #" in result.stderr
         assert "#900" not in result.stderr
 
-    def test_another_tool_is_not_this_hooks_business(self, ralph_repo: Path) -> None:
+    def test_another_tool_is_not_this_hooks_business(self, slice_repo: Path) -> None:
         result = run_tool_hook(
             "no-unlinked-prs.py",
             "Read",
-            {"file_path": str(ralph_repo / "src" / "leverage.py")},
-            ralph_repo,
+            {"file_path": str(slice_repo / "src" / "leverage.py")},
+            slice_repo,
         )
         assert result.returncode == ALLOW
 
-    def test_an_unreadable_event_is_not_one_to_block_on(self, ralph_repo: Path) -> None:
-        assert _run_raw("no-unlinked-prs.py", "{oops", ralph_repo).returncode == ALLOW
+    def test_an_unreadable_event_is_not_one_to_block_on(self, slice_repo: Path) -> None:
+        assert _run_raw("no-unlinked-prs.py", "{oops", slice_repo).returncode == ALLOW
 
 
 class TestRuffOnWrite:
@@ -1538,73 +1557,81 @@ class TestResumeFromPlan:
     compacted or restarted session resumes without re-exploring. That only works if the
     agent knows to look, and knowing to look was prose in ``CLAUDE.md`` competing with
     everything else in a fresh window. The path is not a judgement call — it is
-    ``ralph/issue-<N>`` read off ``git branch`` — so nothing is decided here and nothing
+    the issue number read off ``git branch`` — so nothing is decided here and nothing
     is refused. The file the session was going to need is simply already in the window.
     """
 
-    def test_the_open_behaviors_arrive_with_the_session(self, ralph_repo: Path) -> None:
-        out = run_session_hook("resume-from-plan.py", ralph_repo).stdout
+    def test_the_open_behaviors_arrive_with_the_session(self, slice_repo: Path) -> None:
+        out = run_session_hook("resume-from-plan.py", slice_repo).stdout
         assert "#900" in out
         assert ".agents/plans/issue-900.md" in out
         assert "a leverage above `max_leverage` is refused" in out
         assert "the engine reads the resolved book" in out
         assert "`CLAUDE.md` gains the bound" in out
 
-    def test_a_ticked_behavior_is_counted_not_printed(self, ralph_repo: Path) -> None:
+    def test_a_ticked_behavior_is_counted_not_printed(self, slice_repo: Path) -> None:
         """What is done is a number; what is open is the work. Reprinting the finished
         half every session spends the budget this hook exists to save."""
-        out = run_session_hook("resume-from-plan.py", ralph_repo).stdout
+        out = run_session_hook("resume-from-plan.py", slice_repo).stdout
         assert "a leverage below 1 is refused" not in out
         assert "1 of 4" in out
 
-    def test_the_recorded_shas_are_flagged_as_needing_confirmation(self, ralph_repo: Path) -> None:
+    def test_the_recorded_shas_are_flagged_as_needing_confirmation(self, slice_repo: Path) -> None:
         """The plan is written by hand, so it can be ahead of or behind what landed.
         Handing it over without saying so would turn a resume aid into a trusted source."""
-        out = run_session_hook("resume-from-plan.py", ralph_repo).stdout
+        out = run_session_hook("resume-from-plan.py", slice_repo).stdout
         assert "git log" in out
 
-    def test_a_long_checklist_is_capped(self, ralph_repo: Path) -> None:
+    def test_a_long_checklist_is_capped(self, slice_repo: Path) -> None:
         """A 40-item plan dumped whole is the cost this hook was written to avoid."""
-        plan = ralph_repo / ".agents" / "plans" / "issue-900.md"
+        plan = slice_repo / ".agents" / "plans" / "issue-900.md"
         plan.write_text("".join(f"- [ ] behavior {n}\n" for n in range(40)))
-        out = run_session_hook("resume-from-plan.py", ralph_repo).stdout
+        out = run_session_hook("resume-from-plan.py", slice_repo).stdout
         assert out.count("- [ ]") < 40
         assert "more" in out
 
-    def test_a_finished_checklist_says_so(self, ralph_repo: Path) -> None:
+    def test_a_finished_checklist_says_so(self, slice_repo: Path) -> None:
         """Nothing open is a fact worth stating: it means the slice may be ready to ship,
         which is a different next step from resuming one."""
-        plan = ralph_repo / ".agents" / "plans" / "issue-900.md"
+        plan = slice_repo / ".agents" / "plans" / "issue-900.md"
         plan.write_text("- [x] 1. done   abc1234\n- [x] 2. also done   def5678\n")
-        out = run_session_hook("resume-from-plan.py", ralph_repo).stdout
+        out = run_session_hook("resume-from-plan.py", slice_repo).stdout
         assert "#900" in out
         assert "2 of 2" in out
 
-    def test_a_branch_that_names_no_issue_gets_nothing(self, ralph_repo: Path) -> None:
-        _git(ralph_repo, "checkout", "-q", "main")
-        assert run_session_hook("resume-from-plan.py", ralph_repo).stdout == ""
+    def test_a_branch_that_names_no_issue_gets_nothing(self, slice_repo: Path) -> None:
+        _git(slice_repo, "checkout", "-q", "main")
+        assert run_session_hook("resume-from-plan.py", slice_repo).stdout == ""
 
-    def test_an_issue_with_no_plan_yet_gets_nothing(self, ralph_repo: Path) -> None:
+    @pytest.mark.parametrize(("branch", "line"), _BRANCH_CASES)
+    def test_only_a_branch_that_names_the_issue_gets_its_plan(
+        self, slice_repo: Path, branch: str, line: str
+    ) -> None:
+        _git(slice_repo, "checkout", "-q", "-b", branch)
+        out = run_session_hook("resume-from-plan.py", slice_repo).stdout
+        assert ("#900" in out) == (line == "Closes #900")
+
+    def test_an_issue_with_no_plan_yet_gets_nothing(self, slice_repo: Path) -> None:
         """The first session of a slice, before ``/tdd`` has confirmed anything. There is
         nothing to hand over and an announcement would be noise."""
-        (ralph_repo / ".agents" / "plans" / "issue-900.md").unlink()
-        assert run_session_hook("resume-from-plan.py", ralph_repo).stdout == ""
+        (slice_repo / ".agents" / "plans" / "issue-900.md").unlink()
+        assert run_session_hook("resume-from-plan.py", slice_repo).stdout == ""
 
     def test_a_directory_that_is_not_a_repo_gets_nothing(self, tmp_path: Path) -> None:
         loose = tmp_path / "loose"
         loose.mkdir()
         assert run_session_hook("resume-from-plan.py", loose).stdout == ""
 
-    def test_an_unreadable_event_is_not_one_to_answer(self, ralph_repo: Path) -> None:
-        result = _run_raw("resume-from-plan.py", "", ralph_repo)
+    def test_an_unreadable_event_is_not_one_to_answer(self, slice_repo: Path) -> None:
+        result = _run_raw("resume-from-plan.py", "", slice_repo)
         assert result.returncode == ALLOW
         assert result.stdout == ""
 
     @pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
-    def test_every_way_a_session_begins_is_answered(self, ralph_repo: Path, source: str) -> None:
+    def test_every_way_a_session_begins_is_answered(self, slice_repo: Path, source: str) -> None:
         """No matcher on the wiring, on purpose. A compaction is the moment the plan is
         most needed and the one a ``startup``-only matcher would miss."""
-        assert "#900" in run_session_hook("resume-from-plan.py", ralph_repo, source).stdout
+        assert "#900" in run_session_hook("resume-from-plan.py", slice_repo, source).stdout
 
 
 class TestWiring:
