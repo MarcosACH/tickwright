@@ -94,8 +94,12 @@ def position_view(
     - ``liquidation`` says whether the price is ours or the venue's.
 
     Nullability is **per-term, not per-field** (ADR-0041 §6): a Tier-2 field
-    reads ``None`` only when one of its own terms is unknown, so a flat slice
-    still reads a real ``0``.
+    reads ``None`` when one of its own terms is unknown, so a flat slice still
+    reads a real ``0``. Two fields can also be ``None`` with every term known:
+
+    - ``effective_leverage``, when the backing is zero or negative.
+    - ``liquidation_price``, when the position has no such price. See
+      ``_liquidation_price`` and ``LiquidationSource``.
     """
     if row.symbol != position.symbol:
         # Every margin figure below comes off the row. Another symbol's row

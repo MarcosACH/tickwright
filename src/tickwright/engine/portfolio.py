@@ -70,8 +70,8 @@ def _mismatch_report(disagreements: list[tuple[str, str, str]]) -> str:
     """Lay every disagreeing field out as a two-column diff (ADR-0042 §3).
 
     One line per field, both sides on it, remedy last. The store path in
-    ADR-0042 §3's example is left out, because the check holds a ``Store`` and
-    the path or DSN is the adapter's own fact (ADR-0019).
+    ADR-0042 §3's example is left out. The check holds a ``Store``, and the path
+    or DSN is the adapter's own fact (ADR-0019).
     """
     label_width = max(len(label) for label, _, _ in disagreements) + 1
     stored_width = max(len(stored) for _, stored, _ in disagreements)
@@ -162,8 +162,9 @@ class FundingChange:
 class LedgerReading:
     """The ledger's whole side of one reconcile pass, folded once.
 
-    The counterpart of the venue's ``VenueAccountState``. Every member is a fold
-    over **every** partition, taken at one instant. The pass must not mix two
+    The counterpart of the venue's ``VenueAccountState``. ``account`` and
+    ``rows`` are folds over **every** partition. The two mark maps cover every
+    cached mark. All are taken at one instant. The pass must not mix two
     readings: it writes, so a figure read again after the heal would differ from
     the venue by exactly what the cycle just moved. The mode guard also awaits
     between the classification and the write (ADR-0046 §4).

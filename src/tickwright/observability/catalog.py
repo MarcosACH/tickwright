@@ -4,9 +4,8 @@ lifecycle event the engine may emit (ADR-0020).
 Membership is the contract. ``named_event`` accepts only a ``NamedEvent`` (or a
 string equal to one), so a typo or an undocumented name raises at the call site
 rather than shipping a silent, un-asserted log record. The catalog is
-deliberately *closed*: a later slice that adds a state-affecting path (the live
-feed's ``feed.lagged``, say) adds its name here as part of its own acceptance —
-the catalog-walk test then forces a path and a test to exist for it.
+deliberately *closed*: a change that adds a state-affecting path adds its name
+here too. The catalog-walk test then forces a path and a test to exist for it.
 
 Only names whose emitting path already ships live here; the ADR-0020 vocabulary
 is the roadmap, this enum is what is wired today.

@@ -1119,8 +1119,8 @@ class LedgerReconciliation:
         only decides whether a read is owed.
 
         ``False`` is a failed venue read. The barrier retries it inside the
-        startup budget and then faults, because the barrier must never clear on
-        an account the venue did not answer for (ADR-0011).
+        startup budget and then faults. It must never clear on an account the
+        venue did not answer for (ADR-0011).
         """
         if self._portfolio.is_opened():
             return True
