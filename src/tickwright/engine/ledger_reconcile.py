@@ -52,8 +52,8 @@ class _FreezeCaller(Enum):
     """Which of the account anchor's two readers a failed read froze — the
     ``scope`` field on ``account.reconcile_frozen``.
 
-    The two differ in **cost**: ``CADENCE`` loses this pass and the next
-    deadline reads again, while ``BARRIER`` spends the startup budget and then
+    The two differ in **cost**. ``CADENCE`` loses this pass, and the next
+    deadline reads again. ``BARRIER`` spends the startup budget and then
     faults the process (``invariants.md`` inv 3).
     """
 

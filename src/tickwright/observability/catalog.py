@@ -207,7 +207,8 @@ class NamedEvent(StrEnum):
     # Divergence on the pass's own count — because a record of a heal that never
     # landed is worse than the silence: it would close the audit question it
     # exists to answer with the wrong answer. What it was held back for is
-    # counted on ``account.reconciled`` (``deferred``, ``unpriced``) instead.
+    # counted on ``account.reconciled`` (``deferred``, ``unconfirmed``,
+    # ``unpriced``) instead.
     ACCOUNT_HEALED = "account.healed"
     # The cash heal the cycle refused because the venue's account abstraction
     # mode could no longer be verified (ADR-0046 §4). The account grain's

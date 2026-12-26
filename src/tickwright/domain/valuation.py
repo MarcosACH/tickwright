@@ -352,7 +352,7 @@ def account_view(account: Account, rows: Mapping[str, SymbolValuation]) -> Accou
     unattributed partition included.
 
     The Σs range over **symbols, not partitions**. Two strategies with offsetting
-    legs net to no exposure, and a sum over partitions would report collateral
+    legs net to no exposure. A sum over partitions would report collateral
     against a position the venue does not have (ADR-0035).
 
     A row with an unknown term makes its Σ unknown (ADR-0041 §6).
