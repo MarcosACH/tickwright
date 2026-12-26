@@ -23,27 +23,9 @@ Comprehensiveness is not optional. An issue missing metadata is invisible to tri
 | **Project + Status** | added to project 2, Status `Todo` (or `Backlog` if deferred) | same | same |
 | **Parent link** | — | real GitHub sub-issue of its PRD | — |
 | **Blocker links** | — | GitHub blocking link to every blocker, plus the `blocked` label (see *Link a blocker*) | same, if blocked |
-| **Body** | PRD structure below | slice structure below | `bug_report.md` template |
+| **Body** | template in [`to-spec`](../../.claude/skills/to-spec/SKILL.md) | template in [`to-tickets`](../../.claude/skills/to-tickets/SKILL.md) | [`bug_report.md`](../../.github/ISSUE_TEMPLATE/bug_report.md) template |
 
 Milestones are **not** used; sequencing comes from Status plus the `blocked` label (see picker order in [`triage-labels.md`](./triage-labels.md)).
-
-**PRD body** (parent `prd` issue):
-
-- **Problem / motivation** — what is missing or broken, and why it matters now.
-- **Goal & scope** — the target outcome, with an explicit **Out of scope** list.
-- **Vertical slices** — the child issues this decomposes into (linked as sub-issues by `to-tickets`).
-- **Acceptance criteria** — observable, testable conditions for "done".
-- **Affected layers** — the feed → strategy → exchange → engine touch-points.
-- **References** — ADRs (`docs/adr/…`), CONTEXT.md terms, the module map.
-- **Non-goals / risks** — anything deliberately excluded, and any `unsafe` invariant it touches.
-
-**Slice body** (child implementation issue):
-
-- **Context** — one line of why, plus a `## Parent` link to the PRD.
-- **Behavior** — the one vertical behavior as Given/When/Then acceptance criteria.
-- **Layers touched** — which of feed → strategy → exchange → engine this slice crosses (it must cross every relevant one — vertical-slice policy).
-- **Test plan** — the failing test to write first (TDD red), plus property/edge cases.
-- **References** — the parent PRD, relevant ADRs, CONTEXT.md terms.
 
 ## Conventions
 
