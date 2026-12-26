@@ -83,7 +83,7 @@ Before you publish a finding, open the cited line and confirm the claim. Then:
 Use one block per finding. The implementing agent reads these blocks, so keep the format exact.
 
 ```
-### [SEVERITY] R### — path/to/file.py:LINE — Short title
+### [SEVERITY] R### | path/to/file.py:LINE | Short title
 **Category**: spec | errors | typing | async | concurrency | performance | api | testing | tooling | docs | security | smell
 **Why**: One sentence on what goes wrong.
 **Fix**: One sentence with the change to make. Add a snippet if it is not obvious.
@@ -138,7 +138,7 @@ Put the review in one place only:
 
 ## 6. Merge gate
 
-1. The implementing agent fixes a finding, commits, and records `**Status**: resolved — <commit-sha>`
+1. The implementing agent fixes a finding, commits, and records `**Status**: resolved, <commit-sha>`
    under its ID. On a PR it adds a reply and never edits an old comment. In a local file it edits in
    place.
 2. Run this skill again on the new HEAD. The latest status for each ID wins.
@@ -150,5 +150,5 @@ Put the review in one place only:
 The PR can merge only when the latest review says `Ralph-State: ready` and the PR has the
 `ralph:ready` label.
 
-Only the user can waive a WARN: `**Status**: waived — <reason>`. An agent may record the user's
+Only the user can waive a WARN: `**Status**: waived, <reason>`. An agent may record the user's
 words, but it never waives a finding itself.

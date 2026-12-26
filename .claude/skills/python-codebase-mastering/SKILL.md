@@ -52,14 +52,14 @@ High-impact mastering candidates:
 - Shallow modules whose interface is nearly as complex as their implementation.
 - Cross-package calls that force callers to understand private workflow steps (e.g. importing from a leaf module deep inside `tickwright.strategy.*`).
 - Domain logic split across folders by technical layer instead of domain concept.
-- Public items exposed only because folder structure made privacy inconvenient — symbols not in any `__all__` but imported from across the package.
+- Public items exposed only because folder structure made privacy inconvenient: symbols not in any `__all__` but imported from across the package.
 - Duplicated validation, parsing, conversion, or error mapping (e.g. quantity quantization repeated in the exchange adapter and the strategy).
 - Primitive-heavy signatures where a small type would make invalid states unrepresentable (e.g. an `order_side: str` that should be a `Literal`/`Enum`, or a raw `int` venue id that should be a `NewType`).
 - Long `if/elif` chains on a string discriminator where a dispatch dict or polymorphism would simplify.
 - `main.py` / entrypoint scripts containing business logic instead of wiring.
 - Tests coupled to private implementation, brittle import paths, or incidental helpers.
 - Modules named after actions like `utils`, `helpers`, `manager`, `processor`, `common`, unless the name carries real domain meaning.
-- Mutable module-level state mutated at import time or by hot paths — hard to test, hard to reason about under asyncio.
+- Mutable module-level state mutated at import time or by hot paths. It is hard to test and hard to reason about under asyncio.
 
 Folder-structure signals:
 
@@ -73,7 +73,7 @@ Folder-structure signals:
 
 Python-specific quality checks:
 
-- Prefer owned domain types over loosely-related primitives when it reduces caller knowledge — use `NewType`, frozen `dataclass`, or `pydantic.BaseModel` for value objects.
+- Prefer owned domain types over loosely-related primitives when it reduces caller knowledge. Use `NewType`, frozen `dataclass`, or `pydantic.BaseModel` for value objects.
 - Use `__init_subclass__`, `Protocol`, or `ABC` to make interfaces explicit at boundaries.
 - Avoid silent fallback conversions (`int(some_str)` without a try/except contract; `float(decimal)` in money paths).
 - Keep error messages actionable and include causative values at boundaries (but never log secrets).
@@ -126,7 +126,7 @@ Use the narrowest meaningful checks while iterating:
 - `uv run pytest <module>/tests -v`
 - Broaden to the full suite only when the refactor crosses packages.
 
-For this repo, open and respect the canonical invariants in `docs/agents/invariants.md` — the single source, never copied here, since a copy that falls behind it silently narrows the behavior lock. Each entry cites its ADR; read the ADR before touching that area. A refactor that regresses one of them is not a mastering pass — it is a behavior change and goes back to design.
+For this repo, open and respect the canonical invariants in `docs/agents/invariants.md`. That file is the single source and is never copied here, since a copy that falls behind it silently narrows the behavior lock. Each entry cites its ADR; read the ADR before touching that area. A refactor that regresses one of them is not a mastering pass. It is a behavior change and goes back to design.
 
 Done means:
 

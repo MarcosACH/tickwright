@@ -24,7 +24,7 @@ This command is _informed_ by the project's domain model and built on a shared d
 
 Read the project's domain glossary (`CONTEXT.md`) and any ADRs in the area you're touching first.
 
-Also pull the **open issues** on the tracker (`gh issue list --state open`, then `gh issue view <N>` for anything on-topic). The backlog is design context, not noise: a "deepening" that a planned slice already owns is not a finding — it's duplicate work, and the deferred stubs it touches are deliberate, not friction. Keep the on-topic issues in hand so you can validate every candidate against them in step 2.
+Also pull the **open issues** on the tracker (`gh issue list --state open`, then `gh issue view <N>` for anything on-topic). The backlog is design context, not noise: a "deepening" that a planned slice already owns is not a finding. It's duplicate work, and the deferred stubs it touches are deliberate, not friction. Keep the on-topic issues in hand so you can validate every candidate against them in step 2.
 
 Then spawn a sub-agent with a fresh context window to walk the codebase. Don't follow rigid heuristics; explore organically and note where you experience friction:
 
@@ -38,11 +38,11 @@ Apply the **deletion test** to anything you suspect is shallow: would deleting i
 
 ### 1b. Verify every lead against the code
 
-**A subagent's report is a lead, not a finding.** It returns *characterizations* — "N duplicated call sites", "a shallow wrapper", "public only for tests" — and a characterization is a claim about code, not evidence of it. Open the files it cites and read them before a lead becomes a candidate. **A count is not a reading**: N call sites that each vary the thing under test are N specifications, not N duplications, and only opening them tells you which.
+**A subagent's report is a lead, not a finding.** It returns *characterizations*, such as "N duplicated call sites", "a shallow wrapper", or "public only for tests". A characterization is a claim about code, not evidence of it. Open the files it cites and read them before a lead becomes a candidate. **A count is not a reading**: N call sites that each vary the thing under test are N specifications, not N duplications, and only opening them tells you which.
 
-Present only what you read yourself, and cite the lines you opened — not the lines you were told about. A lead that dissolves on inspection is this step working; presenting it would have been the skill failing.
+Present only what you read yourself, and cite the lines you opened, not the lines you were told about. A lead that dissolves on inspection is this step working; presenting it would have been the skill failing.
 
-Do not look for a confidence signal to trigger this check. A false lead arrives specific, plausible, and correctly `file:line`-cited — indistinguishable from a true one until you open the file. That is why this is a step and not a disposition.
+Do not look for a confidence signal to trigger this check. A false lead arrives specific, plausible, and correctly `file:line`-cited. You cannot tell it from a true one until you open the file. That is why this is a step and not a disposition.
 
 Three questions retire most bad leads:
 
@@ -59,15 +59,15 @@ Present a numbered list of deepening opportunities in the session. For each cand
 - **Solution**: plain English description of what would change
 - **Benefits**: explained in terms of locality and payoff, and how tests would improve
 - **Recommendation strength**: one of `Strong`, `Worth exploring`, `Speculative`
-- **Issue check** — the candidate's standing against the open issues (see below)
+- **Issue check**: the candidate's standing against the open issues (see below)
 
 End the list with a **Top recommendation**: which candidate you'd tackle first and why.
 
-**Validate every candidate against the open issues before presenting it.** This gates a candidate's **novelty**; step 1b gates its **truth**. Both are required and neither substitutes for the other — a false finding is exactly as novel as a true one, so a clean "No collision" says nothing about whether the friction is real. For each, cite the relevant issue number(s) and give one verdict:
+**Validate every candidate against the open issues before presenting it.** This gates a candidate's **novelty**; step 1b gates its **truth**. Both are required and neither substitutes for the other. A false finding is exactly as novel as a true one, so a clean "No collision" says nothing about whether the friction is real. For each, cite the relevant issue number(s) and give one verdict:
 
-- **No collision** — no open issue owns or overlaps it. Surface it as new work.
-- **Collides with #N** — a planned slice already builds this. Drop it; it is that issue's work, not a finding. Only keep it if the friction is bad enough that #N's stated approach should change — mark that clearly and say why, same discipline as the ADR-conflict rule below.
-- **Adjacent to #N** — no issue owns the extraction, but a planned slice will grow or exercise the same code. Surface it, but flag the **timing** question: pre-factor now, or fold it into #N when that slice brings the justifying complexity into view? Apply the deletion test against *present* complexity — if the two-plus instances that justify the deepening only arrive with #N, the honest recommendation is usually to defer.
+- **No collision**: no open issue owns or overlaps it. Surface it as new work.
+- **Collides with #N**: a planned slice already builds this. Drop it; it is that issue's work, not a finding. Only keep it if the friction is bad enough that #N's stated approach should change. Mark that clearly and say why, same discipline as the ADR-conflict rule below.
+- **Adjacent to #N**: no issue owns the extraction, but a planned slice will grow or exercise the same code. Surface it, but flag the **timing** question: pre-factor now, or fold it into #N when that slice brings the justifying complexity into view? Apply the deletion test against *present* complexity. If the two-plus instances that justify the deepening only arrive with #N, the honest recommendation is usually to defer.
 
 **Use CONTEXT.md vocabulary for the domain, and the `codebase-design` skill's vocabulary for the architecture.** If `CONTEXT.md` defines "Order," talk about "the Order intake module," not "the FooBarHandler," and not "the Order service."
 

@@ -23,8 +23,8 @@ This skill runs before the code exists, so it uses its own variant of one princi
 
 Read in this order:
 - The PRD (passed as argument or in conversation context)
-- `CONTEXT.md` (domain glossary) — module names MUST come from here
-- `docs/adr/` — respect existing architectural decisions
+- `CONTEXT.md` (domain glossary): module names MUST come from here
+- `docs/adr/`: respect existing architectural decisions
 
 For `CONTEXT.md` and ADRs, use `.agents/tools/doc-slice <file> [heading-substr]` (TOC first, then the sections relevant to the feature) rather than whole-file reads.
 
@@ -34,11 +34,11 @@ Walk the PRD's user stories. For each unit of behaviour, ask: *what module owns 
 
 Propose a numbered list of modules. For each:
 
-- **Name** — from the domain glossary in `CONTEXT.md`
-- **Interface** — what callers need to know (types, invariants, error modes)
-- **Responsibilities** — what behaviour lives inside
-- **Seams** — where adapters might plug in (only if 2+ real adapters exist)
-- **Depth signal** — apply the deletion test; what concentrates here?
+- **Name**: from the domain glossary in `CONTEXT.md`
+- **Interface**: what callers need to know (types, invariants, error modes)
+- **Responsibilities**: what behaviour lives inside
+- **Seams**: where adapters might plug in (only if 2+ real adapters exist)
+- **Depth signal**: apply the deletion test; what concentrates here?
 
 Do NOT propose interfaces yet. The shape comes first.
 
@@ -52,7 +52,7 @@ For each module, ask:
 - Are the responsibilities cohesive, or is this two modules wearing one hat?
 - Where are the real seams? (two adapters, not one)
 - What sits behind the seam vs. inline?
-- Does the deletion test pass — would removing this module scatter complexity?
+- Does the deletion test pass? Would removing this module scatter complexity?
 - Are there modules missing from the map?
 
 Side effects happen inline as decisions crystallize:
@@ -78,7 +78,7 @@ Reference to the PRD this map implements.
 
 ### <Module Name>
 
-**Interface:** What callers must know — types, invariants, error modes, ordering.
+**Interface:** What callers must know: types, invariants, error modes, ordering.
 
 **Responsibilities:** What behaviour lives inside this module.
 
@@ -97,11 +97,11 @@ ModuleA → ModuleB
 ModuleB → ModuleC
 ```
 
-A plain ASCII or mermaid graph showing which modules depend on which. Cycles are a smell — call them out.
+A plain ASCII or mermaid graph showing which modules depend on which. Cycles are a smell. Call them out.
 
 ## Out of scope
 
 Modules considered and rejected, with one-line reason. Prevents re-litigation.
 </module-map-template>
 
-The module map is an **architectural anchor**: agents reference it during implementation to stay inside the shape. Do NOT prescribe internal implementation — only the interface, responsibilities, and seams.
+The module map is an **architectural anchor**: agents reference it during implementation to stay inside the shape. Do NOT prescribe internal implementation. Prescribe only the interface, responsibilities, and seams.
