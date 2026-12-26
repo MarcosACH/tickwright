@@ -820,9 +820,10 @@ def _alerting(
 class ReconcileFindings:
     """What one pass concluded about one snapshot: the cycle's pure core.
 
-    Built by ``classify`` and by nothing else. It emits nothing and reads
-    nothing, so tests can reach arms that a real projection cannot produce.
-    ``LedgerReconciliation`` owns the records and the write between them.
+    Built by ``classify``. ``deferring`` returns a copy without the stale heals
+    (#700). This class emits nothing and reads nothing, so tests can reach arms
+    that a real projection cannot produce. ``LedgerReconciliation`` owns the
+    records and the write between them.
 
     ``divergences`` is **everything measured**, and the counts on
     ``account.reconciled`` come off it. ``alerts`` is the subset an operator is

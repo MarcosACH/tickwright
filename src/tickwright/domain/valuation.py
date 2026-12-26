@@ -247,7 +247,9 @@ def _maintenance_margin(notional: Decimal | None, *, spec: InstrumentSpec | None
 
     Deliberately **flat**. Above the venue's first margin tier the true rate
     steps up, so a position there under-reports, by 9.3 % on #152's crossing.
-    ADR-0040 §6's divergence alert is left to report that gap.
+    On live, ADR-0040 §6's divergence alert reports that gap for cross positions
+    only. An isolated position under-reports with no alert (ADR-0046 §2.1). Paper
+    has no alert at all.
 
     A symbol with no spec has no known rate, so the answer is ``None`` and never
     ``0``. A zero notional is still a real ``0`` at every rate (ADR-0041 §6).

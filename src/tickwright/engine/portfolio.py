@@ -296,11 +296,11 @@ class PortfolioProjection:
         return self._leverage.declares(symbol)
 
     def observe_mark(self, mark: MarkTick) -> None:
-        """Take the latest mark for a symbol — the Tier-2 write verb (ADR-0039).
+        """Take a mark the bus delivered. The Tier-2 write verb (ADR-0039).
 
-        Last value wins, with no history and deliberately **no store write**. A
-        restart must recompute a valuation, never recover one. A late or
-        superseded mark is harmless, so this half can be fed from the bus.
+        It never replaces a mark the feed published for the symbol (#714). There
+        is no history and deliberately **no store write**. A restart must
+        recompute a valuation, never recover one.
         """
         self._marks.observe_mark(mark)
 
