@@ -143,7 +143,7 @@ def docs_repo(tmp_path: Path) -> Path:
         "**(Amended by ADR-0002:** the answer is now the second one.**)**\n\n"
         "## Consequences\n\nThey follow.\n"
     )
-    (root / "CONTEXT.md").write_text(
+    (root / "GLOSSARY.md").write_text(
         "# Glossary\n\n## Language\n\n"
         "**Engine**:\nThe process that hosts the pipeline.\n\n"
         "**EventBus**:\nThe transport everything couples through.\n\n"
@@ -750,7 +750,7 @@ class TestNoUnslicedDocReads:
         "path",
         [
             "docs/adr/0001-a-decision.md",
-            "CONTEXT.md",
+            "GLOSSARY.md",
             "docs/module-maps/surface.md",
             "docs/research/note.md",
         ],
@@ -892,17 +892,17 @@ class TestNoUnslicedDocReads:
         assert "(+" not in result.stderr
 
     def test_the_glossary_is_indexed_by_term_rather_than_by_heading(self, docs_repo: Path) -> None:
-        """``CONTEXT.md``'s units are bold terms, not headings — its ``Language`` section
+        """``GLOSSARY.md``'s units are bold terms, not headings — its ``Language`` section
         is one h2 running 770 of the real file's 810 lines. A table of contents of it is
         therefore not an index of it, and a refusal offering one would send the agent to
-        ``doc-slice CONTEXT.md Language``, which returns the file it was just refused.
+        ``doc-slice GLOSSARY.md Language``, which returns the file it was just refused.
 
         The term lines are the index: 45 of them, 1,086 characters against 61,122. Each
         carries its line number, so the follow-up is the ``offset``/``limit`` Read this
         guard already allows.
         """
         result = run_tool_hook(
-            "no-unsliced-doc-reads.py", "Read", {"file_path": "CONTEXT.md"}, docs_repo
+            "no-unsliced-doc-reads.py", "Read", {"file_path": "GLOSSARY.md"}, docs_repo
         )
         assert result.returncode == BLOCK
         assert "Engine" in result.stderr
@@ -937,7 +937,7 @@ class TestNoUnslicedDocReads:
         "command",
         [
             "cat docs/adr/0001-a-decision.md",
-            "bat CONTEXT.md",
+            "bat GLOSSARY.md",
             "less docs/module-maps/surface.md",
             "more docs/research/note.md",
             "nl docs/adr/0001-a-decision.md",
@@ -958,7 +958,7 @@ class TestNoUnslicedDocReads:
         [
             # Already the slice the rule asks for. Bounding a read is compliance, not evasion.
             "head -40 docs/adr/0001-a-decision.md",
-            "tail -20 CONTEXT.md",
+            "tail -20 GLOSSARY.md",
             "sed -n '1,40p' docs/adr/0001-a-decision.md",
             "grep -n 'leverage' docs/adr/0001-a-decision.md",
             "rg 'leverage' docs/module-maps/surface.md",
@@ -1013,7 +1013,7 @@ class TestNoUnslicedDocReads:
         "command",
         [
             "2>/dev/null cat docs/adr/0001-a-decision.md",
-            "> /tmp/dump.log cat CONTEXT.md",
+            "> /tmp/dump.log cat GLOSSARY.md",
             "&> /tmp/dump.log cat docs/module-maps/surface.md",
         ],
     )
@@ -1034,7 +1034,7 @@ class TestNoUnslicedDocReads:
         "command",
         [
             "cat README.md > docs/adr/0001-a-decision.md",
-            "cat README.md >> CONTEXT.md",
+            "cat README.md >> GLOSSARY.md",
             "cat README.md &> docs/module-maps/surface.md",
             "cat README.md 2> docs/research/note.md",
         ],
@@ -1078,7 +1078,7 @@ class TestNoUnslicedDocReads:
         corpus-file kind is what decides."""
         result = run_hook("no-unsliced-doc-reads.py", "cat *.md docs/adr/*.md", docs_repo)
         assert result.returncode == BLOCK
-        assert "CONTEXT.md" in result.stderr
+        assert "GLOSSARY.md" in result.stderr
         assert "docs/adr/0001-a-decision.md" in result.stderr
         assert "Consequences" not in result.stderr  # no table of contents was printed
 
@@ -1740,7 +1740,7 @@ class TestWiring:
     def test_the_glossary_still_matches_the_shape_its_index_is_built_from(self) -> None:
         """The third way this guard can be disarmed from outside its own file.
 
-        ``CONTEXT.md`` is the one corpus file indexed by term rather than by heading, and
+        ``GLOSSARY.md`` is the one corpus file indexed by term rather than by heading, and
         ``_refusal_for`` **allows** the whole read when that index comes back empty — a
         refusal with nothing to offer is an obstacle, not a guard. So reformatting the
         glossary to ``**Term** — …`` would leave the largest file in the corpus unguarded
@@ -1755,8 +1755,8 @@ class TestWiring:
         root = _HOOKS.parent.parent
         guard = _load_guard("no-unsliced-doc-reads.py")
 
-        index = guard._term_index(str(root / "CONTEXT.md"))
-        assert index is not None, "CONTEXT.md yields no terms; the guard now allows it whole"
+        index = guard._term_index(str(root / "GLOSSARY.md"))
+        assert index is not None, "GLOSSARY.md yields no terms; the guard now allows it whole"
 
         source = (_HOOKS / "no-unsliced-doc-reads.py").read_text()
         claimed = re.search(r"Its (\d+) bold terms", source)

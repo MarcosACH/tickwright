@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/MarcosACH/tickwright/blob/main/CONTRIBUTING.md
     about: Features begin with a grilling session (/grill-with-docs) → PRD, not a bare issue. Read CONTRIBUTING.md first.
   - name: Question or clarification
-    url: https://github.com/MarcosACH/tickwright/blob/main/CONTEXT.md
-    about: Check CONTEXT.md (vocabulary) and docs/adr/ (past decisions) before opening a question.
+    url: https://github.com/MarcosACH/tickwright/blob/main/GLOSSARY.md
+    about: Check GLOSSARY.md (vocabulary) and docs/adr/ (past decisions) before opening a question.

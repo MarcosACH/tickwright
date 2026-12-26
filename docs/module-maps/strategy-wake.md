@@ -5,7 +5,7 @@
 PRD: [#553: Let a strategy wake on a clock schedule, even when ticks stop](https://github.com/MarcosACH/tickwright/issues/553).
 Decisions: [ADR-0062](../adr/0062-strategies-wake-on-a-clock-aligned-interval.md). Timing reuses
 `Clock.sleep_until` (ADR-0033). The duplicate rule extends the tick gate of ADR-0025. Terms are
-used exactly as defined in `CONTEXT.md`, where **Wake** is the new one.
+used exactly as defined in `GLOSSARY.md`, where **Wake** is the new one.
 
 Additions to the [v1 core-engine map](./v1-core-engine.md), which stands unchanged.
 
@@ -148,7 +148,7 @@ process.
 ## Docs that move with the change
 
 - `docs/extending.md`, where it describes the `Strategy` seam.
-- The `Strategy` entry in `CONTEXT.md`.
+- The `Strategy` entry in `GLOSSARY.md`.
 - Every test fake that implements `Strategy` gains the two members in the same PR as the
   protocol change. A fake that never wakes gets both from `NeverWakes` in
   `tests/_support/never_wakes.py`. A fake that wakes overrides both. The strategies in

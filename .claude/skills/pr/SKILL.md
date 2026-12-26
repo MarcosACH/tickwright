@@ -36,7 +36,7 @@ Closes #<N>
 
 ## Docs
 
-- <each doc, ADR, CONTEXT.md entry or module map this PR changed>
+- <each doc, ADR, GLOSSARY.md entry or module map this PR changed>
 
 ## Checks
 

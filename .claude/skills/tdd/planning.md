@@ -43,7 +43,7 @@ mkdir -p .agents/plans      # also ignored. Copy the issue's plan here if one ex
 
 ## 4. Agree on the plan
 
-Use the terms in `CONTEXT.md` for names, and respect the ADRs in the area. For a new or changed
+Use the terms in `GLOSSARY.md` for names, and respect the ADRs in the area. For a new or changed
 interface, call the Skill tool with "codebase-design" and look for a deep module. Then confirm with
 the user:
 

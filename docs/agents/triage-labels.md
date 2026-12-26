@@ -48,7 +48,7 @@ Heavy:
 - `exchange` — exchange adapter, order placement/cancel, reconciliation
 - `chain` — live Hyperliquid integration, signing, key material
 - `concurrency` — async ordering, races, delivery guarantees
-- `unsafe` — modifies an invariant flagged "unsafe" in `CONTEXT.md`
+- `unsafe` — modifies an invariant flagged "unsafe" in `GLOSSARY.md`
 
 ## Pick order and intra-PRD ordering
 

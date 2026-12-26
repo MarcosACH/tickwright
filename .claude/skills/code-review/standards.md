@@ -19,7 +19,7 @@ at once.
 Past reviews found more problems here than in any other category. Check docs-only diffs too.
 
 - If the diff makes a doc wrong, the same PR fixes that doc. Search for every copy of the old claim in
-  `CLAUDE.md`, `CONTEXT.md`, `docs/`, `.claude/skills/`, docstrings, comments and CI workflows.
+  `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `.claude/skills/`, docstrings, comments and CI workflows.
 - A stale doc is WARN. A contradicted canonical source, like an ADR or `issue-tracker.md`, is BLOCKING.
 - A claim in a comment, a docstring or the PR body must be true of the code. Check it.
 - The first sentence of a public docstring is one line of about 15 words.

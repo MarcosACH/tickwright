@@ -11,7 +11,7 @@ labels: needs-triage
 
 ## What should happen
 
-<!-- Expected behavior, and the CONTEXT.md term / ADR / spec that says so, if any. -->
+<!-- Expected behavior, and the GLOSSARY.md term / ADR / spec that says so, if any. -->
 
 ## Reproduction
 

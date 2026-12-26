@@ -41,7 +41,7 @@ Heavy:
 | `exchange` | `#d93f0b` | Exchange adapter, order placement/cancel, reconciliation |
 | `chain` | `#d93f0b` | Live Hyperliquid integration, signing, key material |
 | `concurrency` | `#d93f0b` | Async ordering, races, delivery guarantees |
-| `unsafe` | `#d93f0b` | Modifies an invariant flagged "unsafe" in CONTEXT.md |
+| `unsafe` | `#d93f0b` | Modifies an invariant flagged "unsafe" in GLOSSARY.md |
 
 Any other issue needs no domain label.
 

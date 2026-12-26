@@ -25,6 +25,9 @@ file is what a *reader* still has to know and what an *author* has to do — bot
 cannot supply. Decided in [#266](https://github.com/MarcosACH/tickwright/issues/266); enforced from
 [#309](https://github.com/MarcosACH/tickwright/issues/309).
 
+**`CONTEXT.md` in an ADR now means `GLOSSARY.md`.** The file was renamed in
+[#768](https://github.com/MarcosACH/tickwright/issues/768). Old ADR text keeps the old name.
+
 ## Why the inversion, and not a stop-reading rule
 
 The rule this replaces was "read the section, stop at the first amendment marker". Measured against

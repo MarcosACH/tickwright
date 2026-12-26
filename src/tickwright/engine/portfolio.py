@@ -248,7 +248,7 @@ class LedgerReading:
 
     A *reading* rather than a snapshot or a view: ``AccountView`` and
     ``PositionView`` are the ``Portfolio`` seam's words for what a strategy is
-    handed (``CONTEXT.md``), and this is the engine concrete's wider surface,
+    handed (``GLOSSARY.md``), and this is the engine concrete's wider surface,
     read by one caller for one comparison.
 
     The folds are ``Mapping`` and not ``dict``, because ``frozen`` is

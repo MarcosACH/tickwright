@@ -59,7 +59,7 @@ They run on `PreToolUse`. Exit `0` allows. Exit `2` blocks, with the reason on s
 | `no-tracked-writes` | `Bash` | `sed -i`, a redirect, or `tee` aimed at a git-tracked file, or at a glob that matches one | creating a new file, `2>&1` and `>&2`, `tee` as a grep pattern, a heredoc body that quotes a write, a directory, anything outside the repo |
 | `no-excluded-reads` | `Bash` | reading a path that `git check-ignore` matches | `.agents/plans/`, `.agents/verify/`, `prototypes/`, a program in the executable position such as `.venv/bin/ruff`, a grep pattern, a redirect target |
 | `no-global-installs` | `Bash` | `pip install`, `uv pip install --system`, `uv tool install`, `pipx`, `brew`, `npm -g`, also behind `sudo` or inside a loop | `uv add`, `uv sync`, `uvx`, `uv tool run`, `uv pip install` without `--system` |
-| `no-unsliced-doc-reads` | `Read`, `Bash` | a whole read of `CONTEXT.md`, an ADR, a module map, or a research note, including through a glob | `head`, `tail`, `sed -n`, `grep`, `doc-slice`, a `Read` with `offset` and `limit`, a redirect target |
+| `no-unsliced-doc-reads` | `Read`, `Bash` | a whole read of `GLOSSARY.md`, an ADR, a module map, or a research note, including through a glob | `head`, `tail`, `sed -n`, `grep`, `doc-slice`, a `Read` with `offset` and `limit`, a redirect target |
 | `no-unlinked-prs` | `Bash` | a `gh pr create` whose `--body` or `--body-file` has no `Closes #N` | any body it cannot see: `--fill`, `--web`, an editor, `-F -`, or an unexpanded `"$BODY"` |
 
 A heredoc body is visible, so `no-unlinked-prs` judges it. It reads the body the way the shell
@@ -67,7 +67,7 @@ does: a terminator counts only in column 0, and the last one ends the body. A qu
 the body does not cut it short and drop the `Closes #N` after it.
 
 Two guards answer as well as refuse. `no-unsliced-doc-reads` returns the file's table of contents
-from `doc-slice`, with each section marked `(+N)` for its amendment blocks. For `CONTEXT.md` it
+from `doc-slice`, with each section marked `(+N)` for its amendment blocks. For `GLOSSARY.md` it
 returns the bold terms and their line numbers instead, since that file's units are not headings.
 `no-unlinked-prs` returns the `Closes #<N>` line the branch name implies. Before
 that, the wrong path was the cheap one. Answering makes both paths cost the same.
@@ -108,8 +108,8 @@ edit is one the agent learns to skim. CI keeps mypy.
 These are whole-file reads or writes that go through today. They are listed so nobody
 rediscovers them one at a time.
 
-- A value the shell has not expanded: `sed -i s/a/b/ $f`, `$HOME/repo/CONTEXT.md`.
-- A leading input redirect: `< CONTEXT.md cat`.
+- A value the shell has not expanded: `sed -i s/a/b/ $f`, `$HOME/repo/GLOSSARY.md`.
+- A leading input redirect: `< GLOSSARY.md cat`.
 - Brace expansion: `docs/{adr,module-maps}/*.md`.
 - A `cd` in an earlier segment of the same command.
 

@@ -3,7 +3,7 @@
 ## Source
 
 PRD: [#9 — Tickwright v1 core engine: crash-safe event-driven pipeline (Hyperliquid + paper exchange)](https://github.com/MarcosACH/tickwright/issues/9).
-Constraints inherited from ADR-0032 (dependency direction, venue-as-extension-unit, composition root) and ADR-0015 (execution topology). Terms are used exactly as defined in `CONTEXT.md`.
+Constraints inherited from ADR-0032 (dependency direction, venue-as-extension-unit, composition root) and ADR-0015 (execution topology). Terms are used exactly as defined in `GLOSSARY.md`.
 
 Top-level layout (fixed by this map; the folder tree is this map's artifact per ADR-0032):
 

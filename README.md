@@ -341,7 +341,7 @@ flowchart TD
 
 ## Learn more
 
-- [`CONTEXT.md`](CONTEXT.md): the domain glossary. Start here.
+- [`GLOSSARY.md`](GLOSSARY.md): the domain glossary. Start here.
 - [`docs/module-maps/v1-core-engine.md`](docs/module-maps/v1-core-engine.md): each module, its
   interface, and why it exists.
 - [`docs/extending.md`](docs/extending.md): how to add a strategy, a venue, or a backend.
