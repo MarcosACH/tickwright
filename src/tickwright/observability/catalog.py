@@ -142,9 +142,8 @@ class NamedEvent(StrEnum):
     # cadence that stopped running.
     #
     # Carries what the pass *found* — ``tier_1``/``tier_2`` counts, as its two
-    # order-grain siblings carry their ``resolution`` — because the heal and the
-    # alert that will act on the classification land in later slices, so until
-    # then this record is the only thing reading it. ``unvalued`` is the third
+    # order-grain siblings carry their ``resolution``. The heals and the alerts
+    # have their own records below. ``unvalued`` is the third
     # outcome those counts would hide: a Tier-2 figure whose mark is absent is
     # dropped rather than reported (ADR-0041 §6), which is correct and would
     # otherwise make a pass that never looked identical to one that agreed.
