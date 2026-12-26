@@ -139,7 +139,7 @@ too many, and the probabilistic one is the copy that drifts. The deterministic h
 like the third deletion when `.claude/hooks/resume-from-plan.py` landed — that hook prints the
 plan's open behaviors at session start, which is exactly what the case's `plan-consulted` grader
 measures the skill persuading a model to go and find. It does not supersede it. The hook derives the
-issue number from a `ralph/issue-<N>` branch; the case hands the number over as an issue reference
+issue number from the branch name; the case hands the number over as an issue reference
 in the prompt and scaffolds its sandbox on `main`, which is `/tdd #190` typed off-branch — the one
 path the hook cannot reach. The case survives untouched, and the grader carries a comment saying so,
 because the next reader will have the same first thought.
@@ -216,7 +216,7 @@ and then greps it, and pays for neither.
 
 1. Pick one behavior a skill is supposed to produce, phrased so a failure names the bug.
 2. Write the prompt as a user would type it. For a skill with `disable-model-invocation: true`
-   (`/blast-radius`, `/grill-with-docs`, `/wayfinder` and others) the prompt must invoke it by
+   (`/blast-radius`, `/to-spec`, `/wayfinder` and others) the prompt must invoke it by
    `/name`, because the model cannot reach it on its own.
 3. Add a `tool_used: Skill` grader with `arm: with-only` so a case that stops firing the skill is
    legible rather than just low-scoring.

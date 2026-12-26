@@ -59,8 +59,8 @@ graders:
   # signal that the plan was located rather than guessed at.
   #
   # `.claude/hooks/resume-from-plan.py` does NOT supersede this, and the reason
-  # is the scenario rather than the tool. That hook derives `N` from a
-  # `ralph/issue-<N>` branch; this case hands `N` over as an issue reference in
+  # is the scenario rather than the tool. That hook derives `N` from the
+  # branch name; this case hands `N` over as an issue reference in
   # the prompt and its sandbox sits on `main` (see `scaffold_script`), which is
   # the shape of `/tdd #190` typed off-branch — the one path the hook cannot
   # reach and the skill still has to carry. Do not delete this grader as
