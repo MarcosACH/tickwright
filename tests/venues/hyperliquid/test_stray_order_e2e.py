@@ -12,6 +12,7 @@ open-order cycle finds it and cancels it, and the saga stays terminal
 
 import asyncio
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from hyperliquid_fakes import (
@@ -177,7 +178,7 @@ def _open_order_passes(
     interval_seconds: int = 0,
     booked_trade_id: str | None = None,
     saga_oid: int | None = None,
-) -> tuple[Order | None, list[PassResult], list[dict]]:
+) -> tuple[Order | None, list[PassResult], list[Any]]:
     """Open-order passes over a saga in ``state`` while the venue lists one order.
 
     ``status`` and ``placed_ms`` shape the record the confirm read by the
