@@ -139,7 +139,7 @@ Put the review in one place only:
 
 If the diff is a one-way door with a wide blast radius, suggest in your reply that the user runs
 `/blast-radius` before merge. The `pr` skill defines both terms under
-[Merge danger](../pr/SKILL.md#merge-danger-1). This is not a finding and does not block the merge.
+[Merge danger](../pr/SKILL.md#merge-danger). This is not a finding and does not block the merge.
 
 ## 6. Merge gate
 
