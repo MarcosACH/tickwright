@@ -137,6 +137,10 @@ Put the review in one place only:
 - **PR**: post it as `pr-target.md` says. Write no local review file in the repo.
 - **Local branch with no PR**: write `review-<short-sha>.md` at the repo root.
 
+If the diff is a one-way door with a wide blast radius, suggest in your reply that the user runs
+`/blast-radius` before merge. The `pr` skill defines both terms under
+[Merge danger](../pr/SKILL.md#merge-danger-1). This is not a finding and does not block the merge.
+
 ## 6. Merge gate
 
 1. The implementing agent fixes a finding, commits, and records `**Status**: resolved, <commit-sha>`
