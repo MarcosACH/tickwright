@@ -1,6 +1,7 @@
 ---
 name: module-map
 description: Use when the user asks for a module map, or for a feature's architecture to be settled before code. Runs after the PRD, before tickets.
+disable-model-invocation: true
 ---
 
 # Module Map

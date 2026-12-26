@@ -1,6 +1,7 @@
 ---
 name: python-codebase-mastering
 description: Use when the user asks to carry out a refactor without changing behavior, tighten a public API, or fix folder structure. Use improve-codebase-architecture to find what needs changing.
+disable-model-invocation: true
 ---
 
 # Python Codebase Mastering
