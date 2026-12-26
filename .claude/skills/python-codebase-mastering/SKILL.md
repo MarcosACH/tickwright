@@ -50,7 +50,7 @@ Restate the work as a verifiable goal:
 High-impact mastering candidates:
 
 - Shallow modules whose interface is nearly as complex as their implementation.
-- Cross-package calls that force callers to understand private workflow steps (e.g. importing from a leaf module deep inside `tickwright.strategy.*`).
+- Cross-package calls that force callers to understand private workflow steps (e.g. importing from a leaf module deep inside `tickwright.strategies.*`).
 - Domain logic split across folders by technical layer instead of domain concept.
 - Public items exposed only because folder structure made privacy inconvenient: symbols not in any `__all__` but imported from across the package.
 - Duplicated validation, parsing, conversion, or error mapping (e.g. quantity quantization repeated in the exchange adapter and the strategy).
@@ -123,7 +123,7 @@ Use the narrowest meaningful checks while iterating:
 - `uv run ruff format .`
 - `uv run ruff check .`
 - `uv run mypy <module>` for the touched module
-- `uv run pytest <module>/tests -v`
+- `uv run pytest tests/<area> -v`
 - Broaden to the full suite only when the refactor crosses packages.
 
 For this repo, open and respect the canonical invariants in `docs/agents/invariants.md`. That file is the single source and is never copied here, since a copy that falls behind it silently narrows the behavior lock. Each entry cites its ADR; read the ADR before touching that area. A refactor that regresses one of them is not a mastering pass. It is a behavior change and goes back to design.
