@@ -208,7 +208,7 @@ class RealGuard:
     def check(self, signal: PlaceSignal, reading: PreTradeReading) -> GuardDecision:
         kind = _order_kind(signal)
         if self._tripped and kind is not _OrderKind.FLATTEN:
-            # Halt-only: every new placement is DENIED while resting LIVE orders
+            # Halt-only: every new strategy order is DENIED while resting LIVE orders
             # are left untouched (ADR-0026). Checked first — a halt overrides all.
             # Flatten is the operator's exit from a halt, so it passes (ADR-0054).
             return Denied(reason="kill switch tripped")
