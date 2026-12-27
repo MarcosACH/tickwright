@@ -36,6 +36,10 @@ step 4 awaits that one inline and it must return. `PaperExchange.run()` is the g
 adapter holding no connection should be. `state` and `health()` stay undeclared, on the original
 condition — `run()` earns its place by carrying a fault, which is exactly what those two do not.**)**
 
+**(Corrected by [#192](https://github.com/MarcosACH/tickwright/issues/192):** the live adapter is no
+longer empty. `HyperliquidExchange.run()` ingests the venue's funding payments for the whole run
+(ADR-0037). Its `stop()` closes the funding socket.**)**
+
 ## Error model (crash-only, two classes)
 
 - **Recoverable handler error** — a `Strategy`/`Feed` handler raises on a single event. Caught,
