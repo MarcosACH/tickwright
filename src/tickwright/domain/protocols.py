@@ -739,9 +739,12 @@ class PreTradeGuard(Protocol):
         ...
 
     def trip_kill_switch(self, reason: str) -> None:
-        """Halt new placements globally and durably (ADR-0026). Every subsequent
-        ``check`` returns ``DENIED``; resting ``LIVE`` orders are untouched. The
-        halt is persisted, so it outlives a crash."""
+        """Halt new strategy orders globally and durably (ADR-0026).
+
+        While tripped, ``check`` returns ``DENIED`` for every strategy order,
+        reduce-only included. The halt must not deny a flatten order, because
+        flatten is the operator's exit (ADR-0053, ADR-0054). Resting ``LIVE``
+        orders are untouched. The halt is persisted, so it outlives a crash."""
         ...
 
     def reset_kill_switch(self) -> None:

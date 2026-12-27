@@ -875,7 +875,7 @@ def test_a_market_order_that_closes_a_long_needs_no_mark_under_a_max_order_value
 
 def test_a_tripped_kill_switch_still_denies_an_order_that_closes_a_long() -> None:
     # The exemption skips only the size and value caps. A halt stops every new
-    # order, closes included (ADR-0026).
+    # strategy order, closes included (ADR-0026).
     limits = PreTradeLimits(symbols={"BTC": SymbolLimits(max_order_size=Decimal("0.01"))})
     engine = _holding("0.03", side=Side.BUY, limits=limits)
     engine.guard.trip_kill_switch("operator halt")
