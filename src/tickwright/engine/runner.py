@@ -214,8 +214,8 @@ class Engine:
     def fault(self) -> Exception | None:
         """The exception that faulted the run, or ``None`` while it has not.
 
-        Code cannot act on the exit code or the log, because neither gives it the
-        exception. So it is kept here for whoever holds the engine.
+        The exit code and the log do not carry the exception itself. It is kept
+        here for whoever holds the engine.
         """
         return self._fault
 
