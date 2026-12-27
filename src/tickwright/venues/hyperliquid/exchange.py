@@ -1,17 +1,18 @@
-"""``HyperliquidExchange`` — the live ``Exchange``: signed placement over
+"""``HyperliquidExchange``: the live ``Exchange``, with signed placement over
 async HTTP.
 
-A thin venue boundary (ADR-0015): translate and send, own no saga. Every
-venue quirk stays here, never in the engine (ADR-0030): MARKET becomes an
-aggressive IOC limit at ``latest × (1 ± slippage_bound)``, capped by
-``mark × (1 ± slippage_bound)`` (ADR-0059) and quantized per the ADR-0017
-price rule, ``post_only`` becomes ALO, LIMIT passes through as GTC/IOC.
-Signing borrows the SDK's utilities only (ADR-0021) — the HTTP call is our own
-async client, and the nonce comes from the injected ``Clock`` (ADR-0005),
-never the SDK's wall-time helper. The trade a MARKET is bounded against comes
-from the market data stream, which the adapter subscribes to itself. The mark
-comes from the engine's latest-mark view. The bus can hold a fresh mark behind
-a slow venue call, and the view has it already (#714).
+A thin venue boundary (ADR-0015): it translates and sends, and owns no saga. Every
+venue quirk stays here, never in the engine (ADR-0030):
+
+- MARKET becomes an aggressive IOC limit at ``latest × (1 ± slippage_bound)``,
+  capped by ``mark × (1 ± slippage_bound)`` (ADR-0059). It is quantized by the
+  ADR-0017 price rule.
+- ``post_only`` becomes ALO. LIMIT passes through as GTC or IOC.
+
+Only the SDK's signing utilities are used (ADR-0021). The HTTP client is ours, and
+the nonce comes from the injected ``Clock`` (ADR-0005). The last trade comes from
+the market data stream. The mark comes from the engine's latest-mark view, because
+the bus can hold a fresh mark behind a slow venue call (#714).
 """
 
 import functools
@@ -106,8 +107,7 @@ class _MissingPrice(Exception):
 class _BoundPrices:
     """The last trade and the mark a MARKET's bound was taken from (ADR-0059).
 
-    The bound needs both, so they travel as one value. Two optional fields
-    could hold a trade with no mark, which no order is ever priced from.
+    One value, because the bound always needs both.
     """
 
     last_trade: Decimal
@@ -153,49 +153,37 @@ class HyperliquidExchange:
         self._bus = bus
         self._clock = clock
         self._universe = universe
-        # Late-bound default, exactly as ``fetch_instrument_specs`` resolves its
-        # own: on the composition root's arm nothing injects this seam, so a
-        # def-time-bound default argument would capture the real client and stay
-        # captured — leaving the one HTTP boundary of the built adapter, and so
-        # everything ``start()`` reads through it, unreachable from a test.
+        # Resolved at call time, as in ``fetch_instrument_specs``. A default
+        # argument would capture the real client, and a test could not patch it.
         self._post = post if post is not None else transport.post_json
-        # ADR-0024's barrier budget, handed down rather than minted again
-        # (ADR-0044 §6): the boot guards run *before* the barrier, so they
-        # cannot be barrier steps, but a boot-time venue read they bound
-        # separately would be a second timeout free to disagree with the first.
+        # ADR-0024's barrier budget, handed down. The boot guards run before the
+        # barrier but must not get a second timeout of their own (ADR-0044 §6).
         self._startup_timeout_seconds = startup_timeout_seconds
-        # The resolved per-symbol map, complete over the strategy-traded set and
-        # the *same* one the margin model holds (ADR-0044 §2) — the composition
-        # root resolves it once because an ``Exchange`` knows nothing of
-        # strategies and could not resolve it for itself.
+        # The resolved per-symbol map, complete over the strategy-traded set. It is
+        # the *same* one the margin model holds (ADR-0044 §2).
         self._leverage = leverage
         self._wallet = Account.from_key(config.signing_key.get_secret_value())
         # /info queries ask about the account, which is the key's own address
         # unless the key is an API/agent wallet acting for a master account.
         self._user_address = config.account_address or self._wallet.address
-        # Read once at composition, like the instrument specs beside it: the
-        # account is a deployment fact, not something that moves at runtime.
+        # Read once: the account is a deployment fact and does not move at runtime.
         self._account_spec = account_spec(config, address=self._user_address)
         self._latest_price: dict[str, Decimal] = {}
         # A stale trade can sit far from the market. The mark keeps a MARKET
         # within the bound of where the venue values the coin (ADR-0059).
         self._marks = marks
-        # The last nonce sent: the venue requires per-address nonces to be
-        # strictly increasing, and the ms-truncated clock would collide on two
-        # sends inside one millisecond — this floor keeps them monotonic.
+        # The last nonce sent. The venue refuses a reused one, and two sends inside
+        # one millisecond would collide on the clock alone.
         self._last_nonce = 0
         # The wait is the engine's open-order interval, handed down by the
         # composition root (#478).
         self._cut_part_wait = CutPartWait(
             clock=clock, wait_ns=duration_ns(cut_part_wait_seconds, name="cut_part_wait_seconds")
         )
-        # The MARKET slippage bound needs the latest traded price, and the tick
-        # stream is where prices live (ADR-0027) — subscribe like any consumer.
+        # The MARKET slippage bound needs the latest traded price (ADR-0027).
         bus.subscribe(MarketTick, self.on_tick)
-        # The live half of ADR-0037: the venue pays funding at its own
-        # boundaries and this ingests it. Built here rather than in ``run()`` so
-        # that ``stop()`` has something to close even if the runner never got as
-        # far as starting the loop.
+        # Live funding (ADR-0037). Built here, so ``stop()`` has something to close
+        # even if the runner never started ``run()``.
         self._funding = FundingIngest(
             config=config,
             bus=bus,
@@ -208,22 +196,15 @@ class HyperliquidExchange:
     async def start(self) -> None:
         """Align the venue, in order, then open the funding socket.
 
-        Placement is request-scoped HTTP and the tick subscription is wired at
-        construction, so the one thing to connect here is ``userFundings``.
+        1. The account-mode gate. A wrong mode breaks the margin model that every
+           later check assumes (ADR-0046 §3).
+        2. The leverage bound check, then the leverage push (ADR-0044 §7, §9).
+        3. The ``userFundings`` connect.
 
-        The ``userAbstraction`` mode gate is first and gates everything after it
-        (ADR-0046 §3, which opens ADR-0024 step 4): a wrong mode invalidates the
-        premise the leverage push's own check reasons from, so reporting
-        mismatches computed against a margin model that does not apply would be
-        noise on top of an error. The leverage push (ADR-0044 §7) lands behind
-        it. Both refusals precede the barrier, so neither can let an order out.
+        Any refusal faults the boot before the barrier, so no order can go out.
 
-        The three share **one** deadline, opened here and spent between them
-        (ADR-0044 §6): they run in the same boot window against the same venue,
-        so a budget each would let a boot the operator sized at one
-        ``startup_reconciliation_timeout`` take three before the barrier gets
-        its own. Whatever the gate spends retrying is gone from what the push
-        and the funding connect have left.
+        All the venue calls share **one** deadline, opened here (ADR-0044 §6). Time
+        one step spends retrying is gone from what the next steps have left.
         """
         deadline = Deadline.opening(clock=self._clock, budget_seconds=self._startup_timeout_seconds)
         await verify_account_mode(
@@ -232,15 +213,10 @@ class HyperliquidExchange:
             clock=self._clock,
             deadline=deadline,
         )
-        # The same ``domain`` check paper runs, against specs this adapter
-        # sourced from the meta endpoint rather than from config (ADR-0044 §9).
-        # Behind the mode gate on purpose: under a pooled mode the margin model
-        # this bound protects does not apply, so complaining about a leverage
-        # would be noise on top of an error.
+        # The same ``domain`` check paper runs, against the venue's own specs
+        # (ADR-0044 §9). It runs before the push, so a leverage above the cap is
+        # refused as a config bug before anything reaches the venue.
         self._leverage.validate_against(self._universe.specs)
-        # Ahead of the push on purpose: §6 classifies the venue's own
-        # ``"Invalid leverage value"`` as a config bug §9 should already have
-        # caught, so the bound clears before anything reaches the venue.
         await push_leverage(
             info=self._info,
             send=self._send_action,
@@ -250,37 +226,26 @@ class HyperliquidExchange:
             clock=self._clock,
             deadline=deadline,
         )
-        # Last, once the venue is aligned. Inside ``run()`` a refused connect
-        # would be paced and retried forever behind a ``RUNNING`` engine,
-        # ingesting nothing (#300). Here it is retried on the same deadline as
-        # the two guards above, then faults the boot.
+        # Here, not inside ``run()``. There a refused connect would be retried
+        # forever behind a ``RUNNING`` engine, ingesting nothing (#300).
         await self._funding.start(deadline=deadline)
 
     async def run(self) -> None:
-        """Ingest the venue's funding payments for as long as the run lives.
+        """Ingest the venue's funding payments for as long as the run lives
+        (ADR-0037).
 
-        The half of ADR-0037 that is live's: the venue pays at its own
-        boundaries and this reads them off `userFundings`, where paper has
-        nobody to ask and generates the same keyed event off its `Clock`. Both
-        reach the projection as one `FundingAccrual` on one bus, so the apply
-        path carries no `if live:`.
-
-        Supervised in the runner's `TaskGroup` for the fault channel, exactly as
-        paper's generator is: this loop's failure mode is a payment the engine
-        cannot represent (`VenueFactUnsupported`), and an ingest the adapter had
-        spawned for itself would die of that alone — the engine running on
-        `RUNNING`, accruing nothing for the rest of the process, which is this
-        ADR's whole economic line failing silently. Supervised, it faults the run
-        at the payment it happened on and exits non-zero.
+        The runner supervises this in its `TaskGroup`. A payment the engine cannot
+        represent (`VenueFactUnsupported`) must fault the run. In a task of the
+        adapter's own, the ingest would die alone, and the engine would keep
+        running and accrue nothing.
         """
         await self._funding.run()
 
     async def stop(self) -> None:
         """Close the funding socket, which is what ends `run()`.
 
-        Everything else this adapter does is scoped to the call that made it:
-        placement, cancellation and every read are request-scoped HTTP, so the
-        subscription is the one thing it holds open.
+        It is the only thing this adapter holds open. Everything else is
+        request-scoped HTTP.
         """
         await self._funding.stop()
 
@@ -307,10 +272,9 @@ class HyperliquidExchange:
             "orders": [self._order_wire(order, pricing.price)],
             "grouping": "na",
         }
-        # The signed action goes through the same read as every query: ``read``
-        # guards the send and the pure parse, and nothing else. What sits above
-        # this line is our own construction (an unknown symbol, an unsigned
-        # action), where a raise is a bug in this process and keeps faulting.
+        # ``read`` guards the send and the pure parse, and nothing else. What sits
+        # above this line is our own construction, where a raise is a bug and must
+        # keep faulting.
         adjudication = await read(
             request="place",
             query=action,
@@ -343,25 +307,16 @@ class HyperliquidExchange:
         """Carry out an adjudication that has already been read (ADR-0015): the
         raw venue facts onto the bus, and on a fill the follow-up fills read.
 
-        Outside the unreadable-body guard **by construction**, and that is the
-        whole reason it is a separate step. ``publish`` dispatches subscribers
-        inline and re-raises (ADR-0023), so a guard spanning this would span the
-        entire cascade a report sets off — the saga, the checkpoint, the
-        portfolio fold — and every member of ``UNREADABLE`` is a shape an engine
-        bug takes too. Catching one here would file a bug in this process as a
-        venue that answered badly, and leave the engine running against
-        ``runner.py``'s guarantee that a raw handler's failure faults it.
-
-        The same split ``read`` makes for the same reason (ADR-0048 §4): what
-        the guard covers is a *pure* reading of the body, and nothing else.
+        This must stay outside ``read``'s unreadable-body guard. ``publish`` runs
+        every subscriber inline and re-raises (ADR-0023). A guard here would catch
+        an engine bug and log it as a bad venue answer, and the engine would keep
+        running (ADR-0048 §4.1).
         """
         match adjudication:
             case _ActionError(message=message, address_limited=address_limited):
-                # The venue refused the whole action (bad nonce/signature/
-                # rate-limit) — the order never entered the book. Name it,
-                # emitting no terminal: a transient refusal must leave the order
-                # resendable, and reconcile-by-cloid resolves it (ADR-0008
-                # rule 2).
+                # The venue refused the whole action, so the order never entered the
+                # book. Emit no terminal: a transient refusal must leave the order
+                # resendable, and reconcile-by-cloid resolves it (ADR-0008 rule 2).
                 self._action_rejected("place", message, cloid=order.cloid, oid=None)
                 if address_limited:
                     await self._refused(order, OrderRefusal.RATE_LIMITED_ADDRESS)
@@ -379,10 +334,9 @@ class HyperliquidExchange:
                     )
                 )
             case _Rejected(reason=reason, price_band=price_band):
-                # Venue-adjudicated refusal: REJECTED, never DENIED (ADR-0010) —
-                # the order was sent and judged, and the venue's reason rides along.
-                # The reason alone cannot say why a price was refused, so the
-                # prices go in the log beside it (#601).
+                # REJECTED, never DENIED (ADR-0010): the venue judged the order. Its
+                # reason alone cannot say why a price was refused, so the prices go
+                # in the log beside it (#601).
                 _log_priced(NamedEvent.EXCHANGE_ORDER_REJECTED, order, reason, pricing)
                 # Flatten waits out an oracle reject instead of counting it (ADR-0056).
                 # The engine never reads venue text, so the kind goes in a report.
@@ -397,26 +351,16 @@ class HyperliquidExchange:
                     )
                 )
             case _Filled(oid=oid, total_sz=total_sz):
-                # The placement response carries no trade ids, and a synthetic one
-                # would double-count against reconciliation's venue-tid fills under
-                # {cloid}:fill:{tid} dedup — so fetch the venue's own fill records
-                # and emit those. This is the read right after placement: the fills
-                # are the newest, so the whole-history read cannot page past them.
-                # The venue can still list them late, so a short read is retried.
-                # A `filled` answer is an ack, the same as `resting`: it carries
-                # the venue's oid. The saga keeps the oid from the LIVE ack, and
-                # that oid is the only key the fill history answers to once the
-                # venue drops the order record (ADR-0011 inv 2). So the ack goes
-                # out before the fills read. A read that fails then still leaves
-                # the oid on the saga for reconcile to heal by (#328).
+                # The ack goes out before the fills read. The saga keeps the oid from
+                # the LIVE ack, and the fill history answers to nothing else once the
+                # venue drops the order record (ADR-0011 inv 2). So if the fills read
+                # fails, reconcile can still heal by the oid (#328).
                 await self._ack(order, oid=oid)
-                # A failed fills read is already named as a *fills* read, never
-                # as this placement: the placement succeeded, and calling it a
-                # place failure would point triage at the wrong request. Emit
-                # nothing more and let reconcile's fetch_order re-read the fills
-                # and heal them (ADR-0011). Which way it failed changes nothing
-                # here — there is no worklist behind this read to spare
-                # (ADR-0049).
+                # The answer carries no trade ids. A made-up one would double-count
+                # against reconciliation under the {cloid}:fill:{tid} dedup, so the
+                # venue's own fill records are read and published. A failed read is
+                # already named as a *fills* read. Emit nothing more, and let
+                # reconcile's fetch_order heal the fills (ADR-0011).
                 filled = await self._publish_placement_fills(order, oid=oid, total_sz=total_sz)
                 if filled is None:
                     return
@@ -440,10 +384,8 @@ class HyperliquidExchange:
                         )
                     )
             case unreachable:
-                # An adjudication the reader can produce and this cannot carry
-                # out would otherwise be a silent no-op — the exact shape of the
-                # defect ADR-0048 §4 catalogues. Checked by the type checker, so
-                # growing the union fails the build rather than a live order.
+                # A new adjudication fails the type check here, instead of becoming
+                # a silent no-op (ADR-0048 §4.1).
                 assert_never(unreachable)
 
     async def _publish_placement_fills(
@@ -452,16 +394,17 @@ class HyperliquidExchange:
         """Publish the fills of an order the venue answered ``filled``. Return
         their total, or ``None`` if a read failed.
 
-        The venue can list a fill only after the first read (#575). So a short
-        read is read again a few times. Otherwise the missing fill waits for the
-        open-order cycle, and the account reconcile meanwhile sees a position
-        the saga does not hold (#574). This runs inside the bus cascade, so the
-        whole bus waits during the retries, not only this placement. So they
-        are few and short. Each fill is published once.
+        The venue can list a fill only after the first read (#575), so a short read
+        is retried a few times. Without that, the account reconcile sees a position
+        the saga does not hold until the next open-order cycle (#574).
+
+        This runs inside the bus cascade, so the whole bus waits during the
+        retries. Keep them few and short. Each fill is published once.
         """
         published: dict[str, FillReport] = {}
         retries = iter(_SHORT_FILLS_RETRY_SECONDS)
         while True:
+            # No window is needed. Right after placement these fills are the newest.
             fills = await self._fetch_fills(cloid=order.cloid, symbol=order.symbol, oid=oid)
             # Checked explicitly, not by truthiness. A ``VenueReadFailure`` is
             # truthy and would otherwise be iterated.
@@ -506,10 +449,8 @@ class HyperliquidExchange:
     def _action_rejected(
         self, request: str, reason: str, *, cloid: str | None, oid: str | None
     ) -> None:
-        # The venue refused the whole action (bad nonce/signature, an action
-        # rate-limit): a 200-OK `err` envelope, not a transport failure and not
-        # a per-order REJECTED. Name it and stop — reconcile-by-cloid owns the
-        # in-flight order (a place never landed, so a later resend is safe).
+        # The venue refused the whole action, in a 200-OK `err` envelope. It is not
+        # a transport failure and not a per-order REJECTED, so it is only named.
         # A hand-placed order has no cloid, so its oid is what names it.
         named_event(
             NamedEvent.EXCHANGE_ACTION_REJECTED,
@@ -549,12 +490,9 @@ class HyperliquidExchange:
             cloids=[ref.cloid for ref in refs if isinstance(ref, OrderRef)],
         )
         if isinstance(adjudications, VenueReadFailure):
-            # An ack-lost cancel and an adjudication we cannot read prove the
-            # same nothing, and get the same verdict: ``read`` named it, and
-            # nothing is emitted. The cancel_requested marker was durable before
-            # the send (ADR-0026), so reconciliation resolves these orders either
-            # way. Faulting the engine over the *shape* of the answer would
-            # discard a run that was covered regardless.
+            # Nothing is proved, so nothing is emitted. ``read`` named the failure.
+            # A saga's cancel_requested marker was durable before the send, so
+            # reconciliation resolves the order either way (ADR-0026).
             return
         # A refused action refuses every order in it.
         per_order: Sequence[_CancelAdjudication] = (
@@ -568,9 +506,8 @@ class HyperliquidExchange:
     async def _apply_cancellation(
         self, ref: OrderRef | ExternalOrderRef, adjudication: "_CancelAdjudication"
     ) -> None:
-        """Carry out a cancel adjudication that has already been read — the peer
-        of ``_apply_placement`` on the other write verb, outside the
-        unreadable-body guard for the same reason.
+        """Carry out a cancel adjudication that has already been read. It stays
+        outside the unreadable-body guard, for ``_apply_placement``'s reason.
 
         The one place that decides what each outcome emits, for both kinds of ref."""
         match adjudication:
@@ -592,13 +529,9 @@ class HyperliquidExchange:
                 # all trusts its next read, not this status (ADR-0060).
                 return
             case _CancelVerdict.ALREADY_GONE:
-                # The order is filled, cancelled, or never landed: positive venue
-                # truth, not an unreadable body — nothing to name, and nothing to
-                # emit, since its real state arrives as its own report or through
-                # reconciliation (ADR-0026). Silent *by decision*, which is why it
-                # is a named verdict rather than the branch that falls off the end:
-                # the accidental silence on the place verb read identically from
-                # the outside and was a defect (ADR-0048 §4).
+                # Silent on purpose. The venue says the order is filled, cancelled,
+                # or never landed. Its real state arrives as its own report or
+                # through reconciliation (ADR-0026).
                 return
             case unreachable:
                 assert_never(unreachable)
@@ -606,18 +539,19 @@ class HyperliquidExchange:
     async def fetch_order(self, ref: OrderRef) -> VenueOrderView | VenueReadFailure:
         """Venue truth for ``ref``: the order record plus its fill history,
         the ADR-0011 cross-check in one read. ``unknownOid`` is positive proof
-        of no record (an empty view); a read that *failed* is a
-        ``VenueReadFailure`` — an outage must never look like "no record"
+        of no record (an empty view). A read that *failed* is a
+        ``VenueReadFailure``, because an outage must never look like "no record"
         (inv 1).
 
-        The fills read is bounded to this order's own lifetime, so a busy
-        account's later fills can never push its own past the venue's page cap
-        and silently under-report through the ``{cloid}:fill:{tid}`` dedup.
-        Where the window starts depends on who still remembers the placement.
-        With a record it is the venue's own placement time, exact whatever our
-        clock skew. Once the venue has dropped the record it is our ack time
-        less a skew allowance. A saga that never checkpointed as LIVE has no
-        ack time either, so its read is the whole recent history.
+        The fills read starts at this order's own placement. On a busy account an
+        unbounded read could push this order's fills past the venue's page cap.
+        They would then be missing with no error.
+
+        Where the window starts depends on who still remembers the placement:
+
+        - With a record, the venue's own placement time. Clock skew cannot matter.
+        - With the record dropped, our ack time less a skew allowance.
+        - With no ack time either, the whole recent history is read.
 
         A failed fills read fails the whole read and carries its own cause
         out. Never a partial view: with a record that would read as "no
@@ -625,12 +559,9 @@ class HyperliquidExchange:
         """
         record = await self._order_status(ref)
         if isinstance(record, VenueReadFailure):
-            # The read failed and ``read`` already named which way. Which way is
-            # carried out rather than collapsed: an outage says the venue is
-            # unreachable and the reconciler's whole pass should stop, while an
-            # unreadable body says only that *this* order cannot be read, from a
-            # venue answering everything else at full speed (ADR-0049). Neither
-            # may ever be mistaken for an empty book.
+            # The cause is carried out, not collapsed. An outage stops the
+            # reconciler's whole pass, while an unreadable body skips only *this*
+            # order (ADR-0049).
             return record
         # Taken on every answer, before any path below can return.
         seen = self._cut_part_wait.take(ref.cloid)
@@ -732,9 +663,8 @@ class HyperliquidExchange:
         """Venue truth for the account: one ``clearinghouseState`` read, the
         whole account-and-positions snapshot in one response.
 
-        ``None`` only when the read itself failed — an outage must never read as
-        a flat book (ADR-0011 inv 1), exactly as ``fetch_order`` carries it. No
-        ``cloid``: this grain is the whole account, not one order.
+        ``None`` only when the read itself failed. It never means a flat book
+        (ADR-0011 inv 1).
         """
         state = await read(
             request="clearinghouseState",
@@ -742,23 +672,16 @@ class HyperliquidExchange:
             send=self._info,
             normalize=normalize_account_state,
         )
-        # One grain, one order, no worklist: this read has nothing behind it to
-        # protect, so telling the failure causes apart buys it nothing and it
-        # collapses them (ADR-0049). Every caller treats them the same. The
-        # ``StartupBarrier`` retries its whole sequence, and an account reconcile
-        # pass heals nothing and leaves the read to the next pass.
+        # The causes are collapsed, because no caller acts on the difference
+        # (ADR-0049). The ``StartupBarrier`` retries its whole sequence, and an
+        # account reconcile pass heals nothing and waits for the next pass.
         return None if isinstance(state, VenueReadFailure) else state
 
     async def verify_account_mode(self) -> AccountModeVerdict:
         """The boot gate's question, asked again before a cash heal writes a
         venue number to disk (ADR-0046 §4).
 
-        Delegated to the same module the gate lives in, so the allowlist and the
-        ``userAbstraction`` read have one owner across both paths; what differs
-        is only the terminal state, and that difference is stated there.
-
-        No ``Deadline`` is opened: the budget ``start()`` spends is a startup
-        concept, and in flight the retry is the cadence itself.
+        No ``Deadline`` is opened. In flight, the retry is the next cadence pass.
         """
         return await reverify_account_mode(info=self._info, address=self._user_address)
 
@@ -793,21 +716,13 @@ class HyperliquidExchange:
         fills and on some accounts, so the oid is the only key this read uses
         (``docs/research/hyperliquid-order-status-retention.md``).
 
-        ``since_ms`` bounds the read to fills at or after a known placement time
-        (``userFillsByTime``), so an aged order's fills sit at the front of the
-        window rather than risking the venue's page cap; without it the whole
-        recent history is read (``userFills``), safe only right after placement
-        when this order's fills are the newest. A ``VenueReadFailure`` on a read
-        that failed — a body we could not parse or a transport that died, both
-        named by ``read`` and neither ever silent truth.
+        ``since_ms`` starts the read at a known time (``userFillsByTime``), so an
+        old order's fills sit at the front of the window, inside the page cap.
+        Without it the newest fills are read (``userFills``). That is safe right
+        after placement. Later, a busy account can push the fills past the cap.
 
-        Both queries name themselves ``userFills``, and the mismatch with the
-        windowed ``type`` is deliberate rather than missed: the ``request`` label
-        names the **read**, not the endpoint (ADR-0048 §6). This is one read at
-        one grain — the same fills, for the same order, differing only in how far
-        back it looks — and an operator triaging it wants the two windows under
-        one name. Deriving the label from ``query["type"]`` would split one read's
-        history across two labels for a distinction no triage turns on.
+        Both queries are logged as ``userFills``, on purpose. The ``request`` label
+        names the **read**, not the endpoint (ADR-0048 §6).
         """
         query: dict[str, Any] = (
             {"type": "userFills", "user": self._user_address}
@@ -817,16 +732,9 @@ class HyperliquidExchange:
 
         def rows(response: object) -> list[FillReport]:
             if not isinstance(response, list):
-                # Not a container we can walk. Raised rather than answered here,
-                # so this function only ever *reads* and ``read`` owns the verdict
-                # for every way this read can fail.
                 raise TypeError(f"fills response is not a list: {type(response).__name__}")
-            # A row inside it can fail on its own — a missing field, a figure that
-            # is not a number or not a string, a row that is not even a mapping —
-            # and ``oid`` is dereferenced by the filter itself, so a malformed row
-            # belonging to *another* order poisons this read too. Correctly: the
-            # whole body is one answer, and a partial list would read as the whole
-            # truth (ADR-0011 inv 1).
+            # One malformed row fails the whole read, even a row of *another* order.
+            # A partial list would read as the whole truth (ADR-0011 inv 1).
             return [
                 FillReport(
                     ts_event=int(entry["time"]) * _NS_PER_MS,
@@ -834,24 +742,13 @@ class HyperliquidExchange:
                     cloid=cloid,
                     symbol=symbol,
                     trade_id=str(entry["tid"]),
-                    # A non-finite figure raises nothing on the way in, so without
-                    # ``figure`` a ``NaN`` quantity would ride into a
-                    # ``FillReport``, poison ``cum_qty`` by arithmetic and leave
-                    # its equality cross-check permanently disagreeing — durably,
-                    # since the store round-trips ``"NaN"`` back on recovery. A
-                    # re-typed one is the same verdict for a different reason: it
-                    # would land a fill priced off a figure ``json.loads`` had
-                    # already rounded into a ``float``, no longer provably the
-                    # one the venue sent.
+                    # Without ``figure`` a ``NaN`` would poison ``cum_qty`` for good.
+                    # The store writes ``"NaN"`` and reads it back on recovery.
                     quantity=figure(entry["sz"]),
                     price=figure(entry["px"]),
-                    # Read, never reconstructed (ADR-0036): the venue's figure
-                    # already carries this account's volume tier, any referral
-                    # discount, and its own 6-dp truncation — none of it
-                    # knowable from a schedule here. Its ``crossed`` flag is
-                    # baked in for the same reason, which is why the maker/taker
-                    # bit is not carried onto the report: on this path there is
-                    # nothing left to select with it.
+                    # Read, never reconstructed (ADR-0036). The venue's figure already
+                    # holds the volume tier, any discount, the maker/taker rate, and
+                    # its own 6-decimal truncation.
                     fee=_fee_settled_in_usdc(entry),
                 )
                 for entry in response
@@ -869,7 +766,7 @@ class HyperliquidExchange:
 
     def account_spec(self) -> AccountSpec:
         """The venue's static declaration about this process's account, composed
-        by ``account.py`` — the one module that knows what qualifies one."""
+        by ``account.py``."""
         return self._account_spec
 
     async def _info(self, query: dict[str, Any]) -> object:
@@ -912,10 +809,9 @@ class HyperliquidExchange:
     def _pricing(self, order: PlaceOrder) -> _Pricing:
         if isinstance(order, LimitOrder):
             return _Pricing(price=order.price)
-        # MARKET → aggressive IOC limit (ADR-0030): no native market type at
-        # the venue, so the order is priced through the book with a bound. The
-        # quantizer's passive rounding keeps the bound honest — a buy rounds
-        # down, a sell up, never past the slippage cap.
+        # MARKET → aggressive IOC limit (ADR-0030). The venue has no market type.
+        # The quantizer rounds a buy down and a sell up, so the price never goes
+        # past the slippage cap.
         latest = self._latest_price.get(order.symbol)
         if latest is None:
             raise _MissingPrice(f"no market tick cached for {order.symbol!r}")
@@ -948,9 +844,8 @@ class HyperliquidExchange:
     async def _send_action(self, action: dict[str, Any]) -> object:
         from hyperliquid.utils.signing import sign_l1_action
 
-        # The clock's ms, floored to stay strictly above the last nonce: two
-        # sends inside one millisecond still get increasing nonces, which the
-        # venue requires per address.
+        # The clock's ms, floored to stay strictly above the last nonce, so no two
+        # sends ever share one.
         nonce = max(self._clock.timestamp_ns() // _NS_PER_MS, self._last_nonce + 1)
         self._last_nonce = nonce
         signature = sign_l1_action(
@@ -962,11 +857,10 @@ class HyperliquidExchange:
 
 @dataclass(frozen=True, slots=True)
 class _OrderRecord:
-    """The venue's decoded ``orderStatus`` order record: the coin it lives
-    under, the venue oid, its placement timestamp (ms), and its status already
-    in saga vocabulary. ``fetch_order`` bounds the fills read at ``timestamp``
-    and reports ``state``. ``reduce_only`` and ``ioc`` tell an order the venue
-    ended short from one it filled (ADR-0057, #629)."""
+    """The venue's decoded ``orderStatus`` order record. ``timestamp`` is the
+    venue's placement time in ms, and ``state`` is already in saga vocabulary.
+    ``reduce_only`` and ``ioc`` tell an order the venue ended short from one it
+    filled (ADR-0057, #629)."""
 
     coin: str
     oid: int
@@ -979,19 +873,18 @@ class _OrderRecord:
 class _OrderStatusRead(Enum):
     """An ``orderStatus`` read that succeeded and holds no order record.
 
-    One member, and it stays an enum for that reason: ``NO_RECORD`` is a
-    *positive* claim — the venue says this cloid never landed — and the type is
-    what keeps it from ever being written as the ``VenueReadFailure`` that means
-    the read failed. The two are opposite answers (ADR-0008's resend gate turns
-    on which), so they must not share a representation.
+    ``NO_RECORD`` is a *positive* claim: the venue holds no record under this key.
+    The order never landed, or the venue has since dropped the record.
+
+    It is its own type, so it can never be mistaken for a ``VenueReadFailure``,
+    which means the read failed. ADR-0008's resend gate depends on the difference.
     """
 
     NO_RECORD = "no_record"  # unknownOid — the venue positively has no record
 
 
 # What the ``orderStatus`` decode below answers with. Never a
-# ``VenueReadFailure``: that is ``read``'s to return, and it means something else
-# entirely.
+# ``VenueReadFailure``, which only ``read`` returns.
 _OrderDecode = _OrderRecord | _OrderStatusRead
 
 
@@ -1011,13 +904,11 @@ def _fill_total(fills: Sequence[FillReport]) -> Decimal:
 
 def _decode_order_status(response: object) -> _OrderDecode:
     """Decode a venue ``orderStatus`` response into its order record, or the
-    venue's positive ``unknownOid``. Any shape outside those two raises into
-    ``UNREADABLE`` — a failed read, never venue truth.
+    venue's positive ``unknownOid``. Any other shape raises into ``UNREADABLE``: a
+    failed read, never venue truth.
 
-    A status outside the saga taxonomy is a failed read like any unreadable
-    body, and refusing it *here* rather than after the read is what puts it
-    inside ``read``'s naming — the venue's own string reaches the operator,
-    which on a body that parsed cleanly is the entire triage.
+    A status outside the saga taxonomy is refused here too, inside ``read``. That
+    way the venue's own string reaches the operator's log.
     """
     match response:
         case {"status": "unknownOid"}:
@@ -1076,11 +967,10 @@ def _order_state(status: str) -> OrderState:
 
 @dataclass(frozen=True, slots=True)
 class _ActionError:
-    """A Hyperliquid action-level refusal (the ``{"status": "err", ...}``
-    envelope): the whole order/cancel action was rejected before adjudication —
-    a bad nonce or signature, an action rate-limit — distinct from a per-order
-    ``error`` status and never a transport failure. ``message`` is the venue's
-    reason string, for the operator's triage.
+    """The venue refused the whole action before adjudication (the
+    ``{"status": "err", ...}`` envelope), such as for a bad nonce or signature. It
+    is not a per-order ``error`` status and not a transport failure. ``message`` is
+    the venue's own reason.
 
     ``address_limited`` is whether the venue refused it over the address limit.
     The reader decides it from the text, so no caller reads venue wording."""
@@ -1094,12 +984,8 @@ def _action_outcome(response: object) -> list[Any] | _ActionError:
     orders, bare strings for cancels), or an ``_ActionError`` for the venue's
     documented action-level ``err`` envelope.
 
-    A shape that is neither raises into ``UNREADABLE``. It used to fault the
-    engine from here, on the reasoning that a body we cannot parse is a genuine
-    failure — which is true, and is not the same as saying it is *this* layer's
-    to answer. An unreadable body is a failed read wherever it is read (inv 1),
-    and both write verbs already hold the backstop that makes the milder verdict
-    safe: nothing is reported, and reconcile-by-cloid resolves the order.
+    Any other shape raises into ``UNREADABLE``. Nothing is then reported, and
+    reconciliation by cloid resolves the order.
     """
     match response:
         case {"status": "ok", "response": {"data": {"statuses": list(statuses)}}}:
@@ -1115,7 +1001,7 @@ class _Resting:
     """The venue booked the order: it is LIVE at ``oid``.
 
     The oid is the venue's integer, as on ``_Filled`` and ``_OrderRecord``. It
-    becomes the saga's string ``venue_oid`` in one place, ``_ack``.
+    becomes the saga's string ``venue_oid`` in ``_ack``.
     """
 
     oid: int
@@ -1147,9 +1033,8 @@ class _Unmatched:
 
 @dataclass(frozen=True, slots=True)
 class _Filled:
-    """The order filled on arrival. The fills themselves are not here, because
-    the placement response has no trade ids and the fills must be read from the
-    venue's own records (ADR-0011).
+    """The order filled on arrival. The placement response has no trade ids, so the
+    fills are read from the venue's own records (ADR-0011).
 
     ``total_sz`` is what the venue filled. It is less than the order's size when
     the venue shrank a reduce-only order to the position (ADR-0057), or filled
@@ -1160,29 +1045,25 @@ class _Filled:
     total_sz: Decimal
 
 
-# One placement adjudication, read. The three per-order statuses the venue
-# documents, plus the action-level refusal that precedes adjudication. An
-# ``error`` status splits in two, because an unmatched IOC order is not a
-# refusal. A union rather than one record with optional fields, so a
-# combination the venue cannot produce is one this adapter cannot represent.
+# One placement adjudication, read. An ``error`` status splits in two, because an
+# unmatched IOC order is not a refusal. A union, so a combination the venue cannot
+# produce cannot be represented (ADR-0048 §4.1).
 _Adjudication = _ActionError | _Resting | _Rejected | _Unmatched | _Filled
 
 
 class _CancelVerdict(Enum):
     """A cancel the venue adjudicated, either way it went.
 
-    ``ALREADY_GONE`` is a *named* outcome rather than the branch that falls off
-    the end, and that is the whole reason this is an enum and not a ``bool``:
-    the adapter deliberately emits nothing for it, and an accidental silence
-    looks exactly the same from outside (ADR-0048 §4).
+    The adapter emits nothing for ``ALREADY_GONE``. It is a named member so that
+    silence is visibly intended (ADR-0048 §4.1).
     """
 
     CANCELLED = "cancelled"  # the venue confirmed it
     ALREADY_GONE = "already_gone"  # filled, cancelled, or never landed
 
 
-# One cancel adjudication, read — the verdict, or the action-level refusal that
-# precedes any verdict. The peer of ``_Adjudication`` on the other write verb.
+# One cancel adjudication, read: the verdict, or the action-level refusal that
+# precedes any verdict.
 _CancelAdjudication = _ActionError | _CancelVerdict
 
 
@@ -1190,17 +1071,13 @@ def _placement_adjudication(response: object) -> _Adjudication:
     """Read a venue placement response: one order in, one status out of
     ``statuses`` (ADR-0015).
 
-    Pure, and that is load-bearing rather than tidy — everything unreadable
-    about a placement body is decided in here, so the caller's guard can cover
-    exactly this and never the publishing that follows it (ADR-0048 §4).
+    It must stay pure. ``read`` guards exactly this call, and never the publishing
+    that follows it (ADR-0048 §4.1).
 
     The venue's wording is read here too, and nowhere after. The caller gets
     a typed answer and matches on it, so a new kind fails the type checker.
 
-    Any shape outside the three documented adjudications raises into
-    ``UNREADABLE``. It used to fall out of the reporting silently, which is the
-    one outcome inv 1 forbids outright: a venue that started adjudicating a
-    fourth way would leave orders unreported with nothing recording that it had.
+    Any undocumented shape raises into ``UNREADABLE``, so it is always logged.
     """
     outcome = _action_outcome(response)
     if isinstance(outcome, _ActionError):
@@ -1220,24 +1097,17 @@ def _placement_adjudication(response: object) -> _Adjudication:
 
 
 def _cancel_adjudications(response: object, *, count: int) -> _ActionError | list[_CancelVerdict]:
-    """Read a venue cancel response for a batch of ``count`` cancels — the peer
-    of ``_placement_adjudication`` on the other write verb, pure for the same
-    reason.
+    """Read a venue cancel response for a batch of ``count`` cancels. Pure, for
+    ``_placement_adjudication``'s reason.
 
     The venue answers one status per cancel, in the order sent. A status count
     that differs from ``count`` raises into ``UNREADABLE``. Pairing them by
     position anyway could report one order's outcome under another's cloid.
 
-    The venue adjudicates a cancel two ways and both are matched, rather than
-    one matched and everything else swept into the other. ``ALREADY_GONE`` is a
-    *claim* — the venue says this order is filled, cancelled, or never landed —
-    and reading it as "not ``success``" would let a status the venue has never
-    sent make that claim on its behalf, going out silent as the ordinary
-    cancel/fill race. Any third shape raises into ``UNREADABLE`` for the reason
-    its placement twin does: a venue that started adjudicating a fourth way
-    would leave orders unreported with nothing recording that it had (ADR-0048
-    §4). The backstop is untouched — the durable ``cancel_requested`` marker
-    leaves the order to reconciliation either way (ADR-0026).
+    A status outside the two documented ones raises too. ``ALREADY_GONE`` is a
+    positive claim that the order is gone, so an unknown status must never be read
+    as it (ADR-0048 §4.1). The durable ``cancel_requested`` marker leaves a saga's
+    order to reconciliation either way (ADR-0026).
     """
     outcome = _action_outcome(response)
     if isinstance(outcome, _ActionError):
@@ -1319,23 +1189,10 @@ def _cancel_verdict(status: object) -> _CancelVerdict:
 def _fee_settled_in_usdc(entry: Mapping[str, Any]) -> Decimal:
     """One fill's reported fee, refusing a fee settled in any other token.
 
-    The venue gives this grain a discriminator to read — ``feeToken`` — which is
-    what the funding grain's counterpart does not have, so the detection is
-    each one's own and the refusal behind it is shared
-    (``reading.refuse_non_usdc``, which carries the ADR-0029/0048 reasoning for
-    both).
-
-    The assumption is guarded here rather than carried as a ``fee_currency``
-    field nothing yet reads — perp fees are USDC-settled today, and spot is out
-    of scope (ADR-0030).
-
-    What is worth keeping *here* is what the alternative verdict would have cost
-    this caller specifically: answered as ``UNREADABLE``, the refusal would skip
-    the order for the whole ``unreadable_grace_seconds`` span, re-read it to the
-    same refusal, and then fault on the cloid alone — naming strictly less than
-    this refusal can, since only here is the offending token in hand (ADR-0036
-    §4, ADR-0049 §4, and ADR-0048 §2's amended note for what the escalation no
-    longer has to prevent).
+    Perp fees are USDC-settled today, so there is no ``fee_currency`` field. The
+    venue's ``feeToken`` is checked instead (ADR-0036 §4). A foreign token raises
+    ``VenueFactUnsupported``, which faults the run and names the token. A retry
+    would only re-read the same row (ADR-0048 §2, ADR-0049 §4).
     """
     token = entry["feeToken"]
     if token != "USDC":
