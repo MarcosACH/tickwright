@@ -1,9 +1,10 @@
 """The config split (issue #71): a pure model, and one env-reading skin.
 
-``AppConfig`` is what everything except the composition root builds, and it
+``AppConfig`` is the type tests build by default, and it
 reads nothing ambient — neither a ``.env`` on the cwd nor an exported
 ``TICKWRIGHT_*`` var can reach it. ``AppSettings`` is the one class that does
-read them, built only by ``app/cli.py``, and it resolves the pydantic-settings
+read them. In ``src``, only ``app/cli.py`` builds it. The tests here that check
+the env reading build it too. It resolves the pydantic-settings
 precedence chain: kwargs > environment > ``.env`` > class default.
 """
 
@@ -84,10 +85,10 @@ def test_app_settings_resolves_the_documented_precedence_chain(
 ) -> None:
     """kwargs > environment > ``.env`` > class default, one field per rung.
 
-    ``app/cli.py`` builds this class and nothing else does, so its resolution
+    Every CLI run gets its config through this class, so its resolution
     order is worth pinning where it can be read.
 
-    This is one of two tests in the suite that read ambient state on purpose, so
+    This test reads ambient state on purpose, so
     it must own *all* of it: every ``TICKWRIGHT_*`` var goes, and the test puts
     back only the rungs it is asserting on. Controlling just the vars it sets
     would leave the rest — ``feed`` and ``store`` below — reading whatever the
