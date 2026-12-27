@@ -1,15 +1,15 @@
 """The ``.claude/hooks`` scripts: work done at the tool call, not asked for in prose.
 
-Seven hooks across three events, and they come in two shapes.
+Eight hooks across three events, and they come in two shapes.
 
 **Five guards** refuse. ``PreToolUse`` on ``Bash`` (and, for one of them, ``Read`` too):
 each reads the event JSON on stdin and answers with an exit code — ``0`` allows the call,
 ``2`` blocks it and hands the text on stderr back to the agent as the reason.
 
-**Two answer instead.** ``ruff-on-write`` runs on ``PostToolUse``, which cannot block by
-design, and fixes the file rather than arguing about it; ``resume-from-plan`` runs on
-``SessionStart`` and prints, where stdout becomes context. Neither has a refusal to
-assert, so what is asserted is the effect on disk and the text handed back.
+**Three answer instead.** ``PostToolUse`` cannot block by design. There ``ruff-on-write``
+fixes the file, and ``long-sentences-on-write`` reports on it. ``resume-from-plan`` runs on
+``SessionStart`` and prints, where stdout becomes context. None has a refusal to assert.
+So the tests assert the effect on disk and the text handed back.
 
 That contract is the whole subject here, so nothing is mocked: the hooks are run as real
 processes, the way Claude Code runs them. Most of them decide by asking a real tool about
@@ -1550,6 +1550,104 @@ class TestRuffOnWrite:
         assert result.stdout.strip() == ""
 
 
+_LONG = (
+    "The engine reads the stored ledger before it opens the bus because a fill that "
+    "arrives early would be applied to an empty book and then lost after the next restart."
+)
+
+
+class TestLongSentencesOnWrite:
+    """``CLAUDE.md`` caps a sentence at 25 words, and the writer hears about it at the edit.
+
+    Before this hook, only a review could notice, which costs a round trip per sentence.
+    """
+
+    def _fire(self, repo: Path, source: str) -> str:
+        target = repo / "src" / "tracked.py"
+        target.write_text(source)
+        return self._fire_at(repo, target)
+
+    def _fire_at(self, repo: Path, target: Path, tool: str = "Edit") -> str:
+        result = run_tool_hook(
+            "long-sentences-on-write.py", tool, {"file_path": str(target)}, repo, "PostToolUse"
+        )
+        assert result.returncode == ALLOW, result.stderr
+        return context_of(result)
+
+    @pytest.mark.parametrize(
+        ("source", "line"),
+        [
+            (f'"""Short line.\n\n{_LONG}\n"""\n', 3),
+            (f'def f() -> None:\n    """{_LONG}"""\n', 2),
+            (f"x = 1\n# {_LONG[:79]}\n# {_LONG[79:]}\n", 2),
+        ],
+        ids=["module docstring", "function docstring", "wrapped comment"],
+    )
+    def test_a_new_long_sentence_is_reported(self, repo: Path, source: str, line: int) -> None:
+        report = self._fire(repo, source)
+        assert f"src/tracked.py:{line}: {len(_LONG.split())} words" in report
+
+    def test_a_committed_sentence_is_left_alone(self, repo: Path) -> None:
+        """Old text is not rewritten to match the rule, so it must not warn on every edit.
+        Moving or rewrapping it does not make it new."""
+        self._fire(repo, f"# {_LONG}\n")
+        _git(repo, "commit", "-qam", "old text")
+        assert self._fire(repo, f"x = 1\n# {_LONG[:79]}\n# {_LONG[79:]}\n") == ""
+
+    def test_a_file_git_does_not_track_is_all_new(self, repo: Path) -> None:
+        target = repo / "src" / "fresh.py"
+        target.write_text(f"# {_LONG}\n")
+        assert "src/fresh.py:1:" in self._fire_at(repo, target, tool="Write")
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "# " + "word " * 25 + "(ADR-0043 §4, issue #582).\n",
+            '"""Rules:\n\n' + "- one short item with no full stop\n" * 6 + '"""\n',
+            '"""Rules:\n\n' + "1. one short item with no full stop\n" * 6 + '"""\n',
+            '"""Shape.\n\n```\n' + "a b c d e f g\n" * 6 + '```\n"""\n',
+            '"""Shape::\n\n' + "    a b c d e f g\n" * 6 + '"""\n',
+            '"""Shape.\n\n' + "| a b c | d e f |\n" * 6 + '"""\n',
+            f'x = "{_LONG}"\n',
+            "def broken(:\n    '''unclosed\n",
+        ],
+        ids=[
+            "citation",
+            "bullets",
+            "numbers",
+            "fence",
+            "literal block",
+            "table",
+            "plain string",
+            "file that does not parse",
+        ],
+    )
+    def test_text_that_is_not_a_long_sentence_is_left_alone(self, repo: Path, source: str) -> None:
+        """A false warning teaches the agent to skim the real ones."""
+        assert self._fire(repo, source) == ""
+
+    def test_text_after_a_code_sample_is_still_read(self, repo: Path) -> None:
+        source = f'"""Shape.\n\nLike this::\n\n    a b c\n\n{_LONG}\n"""\n'
+        assert "src/tracked.py:7:" in self._fire(repo, source)
+
+    def test_an_event_it_cannot_use_is_silent(self, repo: Path, tmp_path: Path) -> None:
+        notes = repo / "notes.md"
+        outside = tmp_path / "outside.py"
+        for path in (notes, outside):
+            path.write_text(f"# {_LONG}\n")
+            assert self._fire_at(repo, path) == ""
+        assert self._fire_at(repo, repo / "src" / "vanished.py") == ""
+        assert self._fire_at(repo, outside, tool="Bash") == ""
+
+        result = _run_raw("long-sentences-on-write.py", "not json at all", repo)
+        assert (result.returncode, result.stdout) == (ALLOW, "")
+
+    def test_the_limit_is_the_one_claude_md_states(self) -> None:
+        stated = re.search(r"Never go past (\d+)\.", (_ROOT / "CLAUDE.md").read_text())
+        assert stated is not None
+        assert _load_guard("long-sentences-on-write.py")._LIMIT == int(stated.group(1))
+
+
 class TestResumeFromPlan:
     """Where the work stopped is delivered at session start, not re-derived.
 
@@ -1669,6 +1767,7 @@ class TestWiring:
             ("no-unsliced-doc-reads.py", "PreToolUse", ["Read", "Bash"]),
             ("no-unlinked-prs.py", "PreToolUse", ["Bash"]),
             ("ruff-on-write.py", "PostToolUse", ["Edit", "Write"]),
+            ("long-sentences-on-write.py", "PostToolUse", ["Edit", "Write"]),
             ("resume-from-plan.py", "SessionStart", []),
         ],
     )

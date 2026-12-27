@@ -47,7 +47,7 @@ one on purpose.
 ## Claude Code hooks
 
 Git hooks fire at commit time. An agent breaks a rule many tool calls earlier, and by then the
-cost is paid. `.claude/hooks/` closes that gap. Seven scripts are wired in the committed
+cost is paid. `.claude/hooks/` closes that gap. Eight scripts are wired in the committed
 `.claude/settings.json`. Each reads the event on stdin.
 
 ### Five guards refuse
@@ -72,13 +72,14 @@ returns the bold terms and their line numbers instead, since that file's units a
 `no-unlinked-prs` returns the `Closes #<N>` line the branch name implies. Before
 that, the wrong path was the cheap one. Answering makes both paths cost the same.
 
-### Two hooks answer
+### Three hooks answer
 
 They run on events with no veto.
 
 | Hook | Event | Does |
 | ---- | ----- | ---- |
 | `ruff-on-write` | `PostToolUse` on `Edit` and `Write` | Runs `ruff check --fix`, then `ruff format`, on the one `.py` file just written. Reports the rewrite and anything it could not fix. |
+| `long-sentences-on-write` | `PostToolUse` on `Edit` and `Write` | Reports each new sentence over 25 words in a comment or docstring of the `.py` file just written. |
 | `resume-from-plan` | `SessionStart` | Prints the open behaviors of the current slice, read from the branch name and `.agents/plans/issue-<N>.md`. |
 
 `ruff-on-write` fixes before it formats. That is ruff's documented order. A fix applied after
@@ -87,6 +88,11 @@ the file as it now is.
 
 `ruff-on-write` does not run mypy. A red TDD step is allowed to type-error, and a note on every
 edit is one the agent learns to skim. CI keeps mypy.
+
+`long-sentences-on-write` compares the file with `HEAD`, so a committed sentence never warns. An old
+sentence you change counts as new. Each list item is read on its own. Tables and code samples are
+skipped, and an ADR or issue citation in brackets is not counted. The limit comes from `CLAUDE.md`,
+and a test holds the two together. It does not read Markdown.
 
 ### Design rules
 
@@ -116,5 +122,5 @@ rediscovers them one at a time.
 ### Trust and tests
 
 The hooks are plain stdlib Python with no network access. Read them before you trust them.
-`tests/test_claude_hooks.py` fences all seven, and checks the wiring in `settings.json` under
+`tests/test_claude_hooks.py` fences all eight, and checks the wiring in `settings.json` under
 every event key. Hook config is read at session start, so restart Claude Code after changing one.

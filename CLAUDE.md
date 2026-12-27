@@ -74,7 +74,9 @@ solution. Never open with a list of what you implemented.
 - Good: "A feed could pass the type checker without ever publishing a mark. When that happened,
   every P&L number silently read `None`, and no test went red."
 
-**Code comments.** Say why, not what. Update them when the code around them moves.
+**Code comments.** Say why, not what. Update them when the code around them moves. Before you write
+or change a comment or docstring, read "Comments and docstrings" in
+`.claude/skills/code-review/standards.md`.
 
 ## Rules and defaults
 
