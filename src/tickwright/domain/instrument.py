@@ -1,16 +1,9 @@
 """Instrument specs and the shared, pure quantizer (ADR-0017).
 
-The minimal per-symbol metadata the pre-trade guard and the quantizer need —
-``sz_decimals``, ``max_decimals``, optional ``max_sig_figs``, ``min_notional`` —
-deliberately *not* a full instrument-provider component. Sourced from config on
-the paper path and from the venue meta endpoint on Hyperliquid (ADR-0031), it is
-the same shape either way, so the guard stays venue-agnostic.
-
-The quantizer is one shared implementation of the sig-figs ∧ decimals rule
-(ADR-0017), living in ``domain`` because both the ``engine`` guard and every
-``venues`` adapter reuse it and neither may import the other (ADR-0032). Size
-rounds **down** to ``sz_decimals`` (never exceed the strategy's intent); price
-rounds toward the **passive side** (buy down, sell up).
+A spec comes from config on paper and from the venue's meta endpoint on
+Hyperliquid (ADR-0031). The quantizer lives in ``domain`` because the ``engine``
+guard and the ``venues`` adapters both use it, and neither may import the other
+(ADR-0032).
 """
 
 from dataclasses import dataclass
@@ -22,43 +15,21 @@ from .events import MarkTick
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InstrumentSpec:
-    """Per-symbol venue metadata the guard and quantizer need (ADR-0017/0030).
+    """Per-symbol venue metadata (ADR-0017/0030).
 
-    ``max_sig_figs`` is optional: absent, the price rule degenerates to a plain
-    decimal-places grid (the paper config's common case); present, it adds the
-    significant-figures cap (Hyperliquid has no fixed tick — a price is valid iff
-    it has ≤ ``max_sig_figs`` sig figs *and* ≤ ``max_decimals − sz_decimals``
-    decimal places, with integer prices always valid).
-
-    ``maker_fee``/``taker_fee`` are signed rates on notional, the **paper**
-    computation's one input (ADR-0036): live ignores them and accrues the fee the
-    venue itself reports, so the two paths can never disagree on a number the
-    venue is the authority for. Additive and defaulted to ``0`` — a frictionless
-    spec stays valid and every existing construction site keeps compiling — which
-    is a guarantee about *this default*, not a claim about any venue: an operator
-    modelling Hyperliquid configures the positive base rates, a rebate being a
-    volume-tier property rather than a liquidity-side one.
-
-    ``funding_rate`` is the fee fields' exact counterpart one grain up (ADR-0037):
-    the signed **per-boundary** rate paper's generator computes each accrual from,
-    ignored by live, which ingests the venue's own reported payment. Positive ⇒
-    longs pay. Defaulted to ``0`` on the same frictionless-spec guarantee — and it
-    is the *effective* rate rather than the venue's 8-hourly headline figure, so
-    the boundary arithmetic stays the clean ``− signed_size × price × rate``.
-
-    ``max_leverage``/``margin_maint`` are the margin model's two spec-sourced
-    inputs (ADR-0040 §4), additive on the same pattern but **not defaulted
-    alike**. ``max_leverage`` is the venue's leverage cap (``meta.universe[]
-    .maxLeverage`` on Hyperliquid) and bounds the configured ``LeverageSpec`` in
-    ``Exchange.start()`` on both paths (ADR-0044 §9); it defaults to ``1``, not
-    ``0``, because ``0`` makes that ``1 ≤ leverage ≤ max_leverage`` bound
-    unsatisfiable and would fault every paper start on a default-valued spec.
-    ``margin_maint`` is the flat tier-0 maintenance **fraction**
-    (``maintenance = notional × margin_maint``), carried as explicit data rather
-    than derived so the ``domain`` helper stays venue-agnostic instead of
-    learning the venue's "half the initial margin at max leverage" rule — the
-    choice ADR-0036 made for the fee rates. It takes the fee/funding ``0``,
-    being a rate rather than a bound.
+    - ``max_sig_figs``: the significant-figures cap on a price. ``None`` leaves
+      only the decimal-places rule. See ``quantize_price``.
+    - ``maker_fee``/``taker_fee``: signed rates on notional, **paper only**. Live
+      books the fee the venue reports (ADR-0036). The ``0`` default means no fees.
+      To model Hyperliquid, configure its positive base rates.
+    - ``funding_rate``: the signed rate **per boundary**, **paper only**
+      (ADR-0037). Positive means longs pay. It is not the venue's 8-hour headline
+      rate.
+    - ``max_leverage``: the venue's leverage cap. It bounds the configured
+      ``LeverageSpec`` (ADR-0044 §9). The default is ``1``, because ``0`` would
+      refuse every start.
+    - ``margin_maint``: the flat first-tier maintenance **fraction** of notional
+      (ADR-0040 §4).
     """
 
     symbol: str
@@ -78,8 +49,7 @@ class Approved:
     """The guard approved a ``PlaceSignal``, quantized to venue-valid values.
 
     ``quantity``/``price`` are what the order is actually placed at (``price`` is
-    ``None`` for a MARKET). A distinct type from ``Denied`` so a caller narrows by
-    ``isinstance`` and reads non-optional quantized values without a guard.
+    ``None`` for a MARKET).
     """
 
     quantity: Decimal
@@ -150,12 +120,10 @@ def quantize_size(size: Decimal, spec: InstrumentSpec) -> Decimal:
 def quantize_price(price: Decimal, side: Side, spec: InstrumentSpec) -> Decimal:
     """Round ``price`` to a venue-valid grid, toward the **passive side** (ADR-0017).
 
-    Passive means a BUY rounds **down** and a SELL rounds **up**, so quantization
-    never makes an order more aggressive than intended. The grid is the sig-figs
-    ∧ decimals rule: a price is valid iff it has ≤ ``max_sig_figs`` significant
-    figures *and* ≤ ``max_decimals − sz_decimals`` decimal places, with integer
-    prices always valid. Both caps reduce to a maximum number of decimal places
-    for a price of this magnitude; we round to the coarser (smaller) of the two.
+    A BUY rounds **down** and a SELL rounds **up**, so rounding never makes an
+    order more aggressive than intended. A valid price has at most
+    ``max_sig_figs`` significant figures *and* at most ``max_decimals −
+    sz_decimals`` decimal places. An integer price is always valid.
     """
     decimals = _allowed_decimals(price, spec)
     quantum = Decimal(1).scaleb(-decimals)
