@@ -1,23 +1,19 @@
-"""``ConflatingIngress`` — the keep-latest-per-stream-per-symbol buffer between a
-live WS reader and the ``EventBus`` (ADR-0023).
+"""``ConflatingIngress``: the buffer between a live WS reader and the ``EventBus``
+(ADR-0023). It keeps the latest value per stream per symbol.
 
-A live feed must keep draining its socket (heartbeats, backlog) even while a slow
-strategy→execution chain is mid-``publish``. So the reader ``offer``s market data
-into this buffer and a separate ``drain`` coroutine publishes it: under
-backpressure the buffer **conflates** — newest value per stream per symbol wins,
-each superseded one emits one ``feed.lagged`` (ADR-0020), never silently —
-because both ``MarketTick`` and ``MarkTick`` are last-value-wins. This is
-market-data only and upstream of ``publish`` (both bus backends see the same
-conflated stream). Sound per GLOSSARY.md **Conflation**.
+A live feed must keep draining its socket while a slow subscriber is
+mid-``publish``. So the reader ``offer``s into this buffer, and a separate
+``drain`` coroutine publishes from it. Under backpressure the buffer
+**conflates**: the newest value wins, and each superseded one emits one
+``feed.lagged``. That is sound because both events are last-value-wins (GLOSSARY.md
+**Conflation**).
 
-The key is ``(stream, symbol)`` rather than the symbol alone, and that is the whole
-of what makes the two streams independent: a mark is not a later version of a
-trade, so one BTC mark must never swallow the BTC trade queued beside it — the
-account would stop filling against a stream that was still arriving — and a busy
-symbol's marks must not starve behind its trades.
+The key is ``(stream, symbol)``, not the symbol alone. A mark is not a later
+version of a trade, so a BTC mark must never replace the BTC trade queued beside
+it.
 
-Lives in the venue package for now: it is the one live feed's ingress. A second
-venue is the signal to promote it to a shared home (ADR-0031), not before.
+A second venue is the signal to promote this to a shared home, not before
+(ADR-0031).
 """
 
 import asyncio
@@ -28,13 +24,9 @@ from tickwright.observability import NamedEvent, named_event
 type MarketData = MarketTick | MarkTick
 """What the live feed sources: the two last-value-wins market-data events.
 
-The **one** spelling of that set — ``HyperliquidFeed`` parses to it and this
-buffer conflates it, so a third stream widens this line and the type checker
-finds both sides. It sits here rather than in ``feed.py``, which is the producer
-and would read as its more natural home, only because the dependency runs
-feed → ingress: declaring it there would close a cycle. A shared home comes
-with the ingress itself, when a second venue promotes it out of this package
-(ADR-0031)."""
+The one spelling of that set, so a third stream widens this line and the type
+checker finds both sides. It is here and not in ``feed.py``, because ``feed.py``
+imports this module and the reverse would be a cycle."""
 
 
 class ConflatingIngress:
@@ -56,18 +48,13 @@ class ConflatingIngress:
             named_event(
                 NamedEvent.FEED_LAGGED,
                 symbol=dropped.symbol,
-                # ``event_id`` is the one weak key both streams define, and it
-                # is built for audit and log use (ADR-0027, ADR-0039). The type
-                # checker does not make a third stream provide it: the base
-                # ``Event`` property raises, and a family that forgets would
-                # fault the feed on its first drop. The domain's key gate over
-                # ``publishable_event_types`` is what catches that. ``stream``
-                # is not redundant with the key. This buffer only sees the live
-                # path (ADR-0023), where a trade's key is ``symbol:tid`` and a
-                # mark's key is ``symbol:ts_event``. Both read as
-                # ``symbol:digits``, so the key alone does not say which
-                # stream thinned.
+                # Both streams define ``event_id``, but the type checker does not
+                # make a third one do so. The base ``Event`` property raises, which
+                # would fault the feed on its first drop. The domain's key gate over
+                # ``publishable_event_types`` catches that.
                 event_id=dropped.event_id,
+                # Needed beside the key. A live trade's key is ``symbol:tid`` and a
+                # mark's is ``symbol:ts_event``, so both read as ``symbol:digits``.
                 stream=type(dropped).__name__,
             )
         self._pending[key] = event

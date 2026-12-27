@@ -1460,10 +1460,10 @@ def test_fetch_order_keeps_a_record_placed_within_the_skew_allowance() -> None:
 
 
 def test_fetch_order_returns_an_empty_view_when_the_venue_has_no_record() -> None:
-    # unknownOid is a *successful* read: positive proof the order never landed
-    # (the ADR-0008 resend gate), categorically different from a failed read.
-    # With no oid on the ref the ack never arrived, so there is no fill
-    # history to consult and no second request goes out (ADR-0011 inv 4).
+    # unknownOid is a *successful* read: the venue holds no record. With no oid on
+    # the ref, that is proof the order never landed (the ADR-0008 resend gate).
+    # There is no oid to read fills by, so no second request goes out (ADR-0011
+    # inv 4).
     post = FakeExchangeApi({"orderStatus": {"status": "unknownOid"}})
     view = asyncio.run(fetch_view(post, UNACKED_REF))
 
@@ -2245,11 +2245,9 @@ def test_a_cancel_status_outside_the_venue_vocabulary_is_a_failed_read_not_alrea
 
 
 def test_placements_within_one_millisecond_get_strictly_increasing_nonces() -> None:
-    # Hyperliquid requires per-address nonces to be strictly increasing; the ms
-    # truncation of the wall clock would collide on two sends inside one
-    # millisecond, so the adapter advances a monotonic floor (R002). ManualClock
-    # never ticks, so both sends read the same ms — the second must still exceed
-    # the first.
+    # Hyperliquid refuses a reused nonce. Two sends inside one millisecond would
+    # share one on the clock alone, so the adapter keeps each nonce above the last
+    # (R002). ManualClock never ticks, so both sends here read the same ms.
     async def main() -> FakeExchangeApi:
         post = FakeExchangeApi({"order": resting_response(oid=77)})
         exchange = make_exchange(

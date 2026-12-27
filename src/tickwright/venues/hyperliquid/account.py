@@ -1,11 +1,8 @@
-"""The account half of the Hyperliquid boundary — venue account facts, normalized.
+"""The account half of the Hyperliquid boundary: venue account facts, normalized.
 
-The one place a Hyperliquid account identity becomes ``domain``, and the one
-place ``clearinghouseState`` does: nothing else in the codebase composes a venue
-account id or names a Hyperliquid field for these quantities, so a change to
-what qualifies an account — or a seventh correction to what a field means — is a
-one-file change (ADR-0031, ADR-0045 §3 — venue conventions are normalized in the
-adapter, never in ``domain``).
+The one place that composes a Hyperliquid account id or names a
+``clearinghouseState`` field. A change to what a field means is a change to this
+file only (ADR-0031, ADR-0045 §3).
 """
 
 from collections.abc import Mapping
@@ -25,13 +22,11 @@ from .config import HyperliquidConfig
 from .reading import figure
 
 _REPORTED_MARGIN_MODES: Final = frozenset(get_args(MarginMode.__value__))
-"""The two ``leverage.type`` literals, taken from ``domain``'s own alias.
+"""The two ``leverage.type`` literals, derived from ``domain``'s own alias so the
+two cannot drift apart.
 
-Derived rather than transcribed: config and the venue read must agree on what a
-margin mode *is*, and a hand-copied pair here would be free to fall behind the
-type the comparison is made against. Through ``__value__`` because ``MarginMode``
-is a PEP 695 ``type`` statement — a ``TypeAliasType`` whose ``get_args`` is
-empty, which would make this an allowlist that refuses **every** mode."""
+``__value__`` is needed because ``MarginMode`` is a PEP 695 ``type`` statement.
+``get_args`` of the alias itself is empty, which would refuse **every** mode."""
 
 _NS_PER_MS = 1_000_000
 
@@ -42,15 +37,13 @@ _USDC_QUANTUM: Final = Decimal("0.000001")
 def account_spec(config: HyperliquidConfig, *, address: str) -> AccountSpec:
     """The venue's static declaration about the account this process trades.
 
-    The id is qualified **venue + network + venue-native identifier** — three
-    segments, against the paper venue's two (ADR-0038/0042 §5) — and ``address``
-    is the *trading* account, which is the signing key's own address only when
-    the key is not an API/agent wallet acting for a master account.
+    The id is **venue + network + venue-native identifier** (ADR-0038, ADR-0042
+    §5). ``address`` is the *trading* account. It is the signing key's own address
+    only when the key is not an API/agent wallet acting for a master account.
 
-    ``genesis_collateral`` is ``None`` on live and that absence is the decision,
-    not an omission: the account's opening state is read from the venue rather
-    than configured (ADR-0042 §6), and the ``None`` is what the startup checks
-    read to tell the two paths apart.
+    ``genesis_collateral`` is ``None`` because live reads the opening state from
+    the venue (ADR-0042 §6). The startup checks use that ``None`` to tell live
+    from paper.
     """
     network = "testnet" if config.testnet else "mainnet"
     return AccountSpec(
@@ -61,51 +54,25 @@ def account_spec(config: HyperliquidConfig, *, address: str) -> AccountSpec:
 
 
 def held_leverage(response: object) -> dict[str, LeverageSpec]:
-    """The same body's *stored* margin setting per held symbol, as config's type.
+    """The margin setting the venue stores per held symbol, as config's type.
 
-    A second read of ``clearinghouseState`` rather than a use of the field
-    ``VenuePositionState.leverage`` now carries, and that is deliberate. It
-    lives **here** because this module is the one place a Hyperliquid field name
-    for these quantities appears, and the boot-time leverage push needs
-    ``assetPositions`` like every other account-grain read does. It stays its own
-    read because the push runs at **boot**, ahead of the startup barrier and of
-    any projection: what it wants is the setting per held symbol and nothing
-    else, where the full normalization would additionally demand the three
-    account-grain summaries be legible and refuse the whole body over a figure
-    the push does not read. The two share their strictness through
-    ``reported_leverage`` rather than through the shape they return, which is the
-    part that would actually have drifted.
+    The boot-time leverage push reads this from ``clearinghouseState``. It is
+    separate from ``normalize_account_state``, which would refuse the whole body
+    over a figure the push does not need.
 
-    Returned as ``LeverageSpec`` rather than a pair, so the push's comparison is
-    one equality against the value an operator wrote and cannot drift by
-    comparing halves. Symbols the account is flat in are simply **absent** — the
-    venue reports the setting for exactly the positions it holds, which is what
-    makes one read enough for a whole boot (ADR-0044 §4).
+    A symbol the account is flat in is **absent** (ADR-0044 §4).
 
-    **Every field this read touches is checked, and none is coerced** — the
-    three fail differently and all three fail badly. ``LeverageSpec`` is a plain
-    frozen dataclass, so anything trusted into it is trusted silently:
+    **Every field is checked and none is coerced.** ``LeverageSpec`` is a plain
+    dataclass, so it would accept a bad value silently:
 
-    - an unrecognised **mode** (``reported_margin_mode``) or a re-typed
-      **value** compares unequal to every configured spec, so the boot reads a
-      venue *contract change* as a disagreement about a held position — the
-      branch that refuses to start, sending an operator to fix a leverage that
-      was never wrong;
-    - a re-typed **coin** is worse, because it fails **open**. It keys this map
-      under a value no configured symbol equals, so the symbol the account holds
-      reads *flat*, and flat is the branch that writes blind: a signed
-      ``updateLeverage`` onto live risk, through the exact branch ADR-0044 §5's
-      refusal exists to keep it out of, with nothing downstream ever asking
-      whether the key was legible.
+    - A bad **mode** or **value** equals no configured spec. The boot would report
+      a venue contract change as a leverage disagreement.
+    - A bad **coin** is worse, because it fails **open**. The held symbol would
+      read as flat, and flat is the branch that writes. The push would send a
+      signed ``updateLeverage`` onto live risk (ADR-0044 §5).
 
-    That last one is why this is stricter than ``_position``, which coerces the
-    same field with ``str()`` and is right to. There a mis-typed coin becomes a
-    symbol nothing matches; here it becomes silence that authorises a write.
-
-    Refused as the ``TypeError``/``ValueError`` pair ``reading.UNREADABLE``
-    already names ("a re-typed figure", "a margin mode outside the two the venue
-    reports"), so the push retries the read and then faults on it rather than
-    reporting a disagreement the venue never stated.
+    A refusal is a ``TypeError`` or ``ValueError``, both in ``reading.UNREADABLE``.
+    The push retries the read, then faults on it.
     """
     if not isinstance(response, Mapping):
         raise TypeError(f"non-mapping clearinghouseState response {response!r}")
@@ -123,22 +90,10 @@ def held_leverage(response: object) -> dict[str, LeverageSpec]:
 def reported_leverage(setting: Mapping[str, Any]) -> LeverageSpec:
     """One ``leverage`` sub-object as the pair an operator configures.
 
-    The second field of that sub-object, on the same terms as
-    ``reported_margin_mode`` below and extracted for the same reason: two
-    consumers read the setting now — the boot-time push through
-    ``held_leverage``, and ``_position`` carrying it onto ``VenuePositionState``
-    for the post-boot drift check — and a strictness rule spelled at one of them
-    is a rule the other silently lacks. Both comparisons are an equality against
-    a configured ``LeverageSpec``, so both fail the same way on a re-typed value:
-    unequal to everything, reported as a disagreement the venue never stated.
-
-    The **whole** sub-object, which is what keeps that true: this is the only
-    place either consumer reads it, so the pair is derived once per row and the
-    mode ``_isolated_collateral`` matches on is the mode this spec carries. Both
-    halves are refused to one standard because they arrive together and fail
-    together, and the value check comes first for no reason but that
-    ``held_leverage`` already ordered them so — either error is
-    ``reading.UNREADABLE`` and the caller freezes on both alike.
+    The boot-time push and the post-boot drift check both compare this pair with
+    config, so both need the same strictness. A re-typed value would equal nothing
+    and read as a disagreement the venue never stated. It raises into
+    ``reading.UNREADABLE`` instead.
     """
     leverage = setting["value"]
     # ``bool`` is an ``int`` subclass, and a ``True`` taken for ``1`` would
@@ -151,32 +106,14 @@ def reported_leverage(setting: Mapping[str, Any]) -> LeverageSpec:
 def reported_margin_mode(setting: Mapping[str, Any]) -> MarginMode:
     """One ``leverage`` sub-object's ``type``, as ``domain``'s own literal.
 
-    The single gate on what this venue is allowed to call a margin mode. Every
-    consumer of the setting reaches it through ``reported_leverage`` above,
-    which is one caller rather than the two it had: a second check would be a
-    second answer, since the allowlist here is *derived* from ``MarginMode``
-    while a hand-written ``match`` is not, so a third literal added to the alias
-    would widen one and not the other and two functions reading one field would
-    disagree about whether the body was legible. Kept its own function even so —
-    the derivation and its refusal are what the mode *is* to this module, and a
-    reader asking what a legal mode looks like should find one answer under one
-    name rather than a branch inside the pair's constructor.
+    The single gate on what this venue may call a margin mode. An unknown mode
+    raises ``ValueError``, which is in ``reading.UNREADABLE``. Accepting one would
+    do harm in two places:
 
-    Refusing is the only branch that cannot be wrong, and both consumers need
-    the same refusal. ``held_leverage`` must not trust an unrecognised mode into
-    ``LeverageSpec`` — a plain frozen dataclass would take it silently, and it
-    would then compare unequal to every configured spec, so the boot would read
-    a venue contract change as a *held disagreement* and send an operator to fix
-    a leverage that was never wrong. ``_position`` must not carry one onto the
-    drift check for the same reason one grain down, nor hand it to
-    ``_isolated_collateral`` to answer as cross — that ``None`` is the positive
-    claim *this position is backed by the account pool*, and nothing downstream
-    can tell it apart from a measured cross read. Past this gate the mode
-    travels as ``MarginMode``, so neither of them can reach a mode that skipped
-    it.
-
-    Raised as the ``ValueError`` ``reading.UNREADABLE`` already names for exactly
-    this case ("a margin mode outside the two the venue reports").
+    - In ``LeverageSpec`` it equals no configured spec. The boot would report a
+      disagreement and send an operator to fix a leverage that was never wrong.
+    - In ``_isolated_collateral`` it could be answered as cross. That claims the
+      account pool backs the position.
     """
     mode = setting["type"]
     if mode not in _REPORTED_MARGIN_MODES:
@@ -187,55 +124,31 @@ def reported_margin_mode(setting: Mapping[str, Any]) -> MarginMode:
 def normalize_account_state(response: object) -> VenueAccountState:
     """A ``clearinghouseState`` body as ``domain``.
 
-    Three account-grain figures, each from the field two rounds of testnet and
-    mainnet measurement pinned (ADR-0046 §2, §2.1):
+    The account figures, each from the field that measurement pinned (ADR-0046
+    §2, §2.1):
 
-    - **equity** is ``marginSummary.accountValue`` — the whole account marked to
+    - **equity** is ``marginSummary.accountValue``: the whole account marked to
       market, isolated positions included.
     - **free margin** is ``crossMarginSummary.accountValue −
-      crossMarginSummary.totalMarginUsed``. The root ``withdrawable`` figure is
-      **not read at all**: it additionally deducts the initial margin reserved by
-      resting orders (measured exactly: a `25.68` gap on one 128.40-notional
-      order at 5x) plus a 10 %-of-notional withdrawal haircut, and it answers
-      *"how much could I take off the venue"* rather than *"how much free
-      collateral does this account have"*. Since ADR-0024 leaves resting ``LIVE``
-      orders on the venue across a graceful stop, that gap is the normal state
-      and is unbounded, so no tolerance could absorb it.
-    - **cross maintenance margin** is the root ``crossMaintenanceMarginUsed``,
-      which is **cross-only** — the asymmetry is inside one response, since
-      ``marginSummary.totalMarginUsed`` *includes* isolated positions and nothing
-      but the ``cross`` prefix says which is which.
+      crossMarginSummary.totalMarginUsed``. The root ``withdrawable`` is **not
+      read**. It also deducts margin reserved by resting orders and a withdrawal
+      haircut, so its gap is unbounded.
+    - **cross maintenance margin** is the root ``crossMaintenanceMarginUsed``. It
+      is **cross-only**, while ``marginSummary.totalMarginUsed`` *includes*
+      isolated positions.
 
-    Plus one row per open position — a coin the account is flat in is simply
-    absent from ``assetPositions``, the venue running one-way net positions.
+    There is one row per open position. A coin the account is flat in is absent.
 
-    Plus the root ``time``, the venue's own clock in ms when it composed the
-    body. A live first boot stamps genesis from it, and the funding gate then
-    compares that instant to each payment's ``time`` on the same clock (#349).
-    It is refused when absent or re-typed for the same reason a leverage value
-    is: a ``True`` reads as ``1`` ms, which puts genesis at the epoch and lets
-    every historical payment through as new money.
+    The root ``time`` is the venue's own clock in ms. A live first boot stamps
+    genesis from it, and the funding gate compares payments with that instant
+    (#349). A ``True`` would read as ``1`` ms and put genesis at the epoch. Every
+    historical payment would then count as new money, so it is refused.
 
     A body this cannot read **raises** into ``UNREADABLE``, and ``read`` turns
-    that into the named ``VenueReadFailure`` the reconcile freezes on (collapsed
-    to ``None`` by ``fetch_account_state``, this grain's caller): every branch
-    out of here is either a whole state or no state at all, so a contract change
-    freezes rather than degrading into a partial account that would read as
-    truth (ADR-0011 inv 1). Deciding what that refusal *means* is deliberately
-    not this function's job — it reads a body, and one module owns the verdict
-    for every grain of this venue (ADR-0048).
-
-    The figures inside can fail after the root shape matched: a position row
-    missing a field, a figure that is not a number — or is one the venue
-    re-typed or reported non-finite, both of which ``figure`` refuses — a margin
-    mode outside the two the venue reports, or a re-typed leverage value
-    (neither ``figure`` nor ``reported_leverage`` guesses what they mean). What
-    refusing buys *this*
-    grain: a reconcile handed a ``NaN`` equity never agrees with the ledger
-    (``nan == nan`` is false), so it would read permanent divergence and heal
-    toward a figure no venue holds, and any tolerance comparison it made would
-    signal an ``InvalidOperation`` mid-cycle rather than freezing on the read
-    that admitted it. An infinity drives that same heal unbounded.
+    that into a ``VenueReadFailure``. The result is a whole state or none, never
+    a partial account (ADR-0011 inv 1). That includes a non-finite figure. A
+    ``NaN`` equity never equals the ledger, so a reconcile would heal toward a
+    figure no venue holds.
     """
     match response:
         case {
@@ -264,20 +177,13 @@ def normalize_account_state(response: object) -> VenueAccountState:
 def _position(reported: Mapping[str, Any]) -> VenuePositionState:
     """One ``assetPositions[].position`` row as ``domain``.
 
-    ``liquidationPx`` rides through verbatim, ``null`` included: the venue omits
-    it whenever the price would be non-positive, which is the majority case for a
-    long (ADR-0046 §6), and nothing here may substitute a number for it.
+    ``liquidationPx`` passes through verbatim, ``null`` included. The venue omits
+    it when the price would be non-positive, which is the usual case for a long
+    (ADR-0046 §6). Nothing here may substitute a number for it.
 
     ``entryPx`` is not read. The venue types it optional and displays it
     truncated, so the entry comes from required fields instead (issue #582).
-    Every field read here is required. Missing one means we are not reading what
-    we think we are, and the caller turns that into a failed read.
-
-    The ``leverage`` sub-object is read **once**, into the pair, and the mode is
-    taken off that pair rather than parsed a second time for the collateral. Two
-    derivations of one field on one row is the shape that lets a body be legible
-    to one of them and not the other, and it is the shape this row had while the
-    drift check's field was being added.
+    Every field read here is required, and a missing one fails the whole read.
     """
     margin_used = figure(reported["marginUsed"])
     unrealized_pnl = figure(reported["unrealizedPnl"])
@@ -309,42 +215,21 @@ def _isolated_collateral(
 ) -> Decimal | None:
     """The position's own locked bucket, or ``None`` when it is cross-margined.
 
-    Recovered as ``marginUsed − unrealizedPnl``, **never** from
-    ``leverage.rawUsd``. That field is the position's cash leg net of its cost
-    basis, so it measures *negative* for a long — `−103.731933` against a
-    measured collateral of `25.898067` on the same position — and reading it
-    would report a funded long as owing the venue money. The subtraction is the
-    venue's own identity read backwards: its ``marginUsed`` for an isolated
-    position *is* ``collateral + unrealizedPnl``, and moves with the mark while
-    ``rawUsd`` holds still.
+    It is ``marginUsed − unrealizedPnl``, **never** ``leverage.rawUsd``. That
+    field is the cash leg net of cost basis, so it is *negative* for a long
+    (ADR-0040).
 
-    The two modes are matched **explicitly** and anything else is a failed read,
-    because ``None`` here is not "unknown" — it is the positive claim *this
-    position is backed by the account pool*, and downstream nothing can tell it
-    apart from a measured cross read. A third or renamed mode answered as cross
-    would report a position holding a locked bucket as pool-backed, inflating
-    free margin by the whole bucket; freezing instead is inv 1 at the one grain
-    where this module could otherwise degrade quietly (ADR-0044 pins the pair
-    ``cross``/``isolated``).
-
-    Which is why the parameter is a ``MarginMode`` and not the sub-object it was
-    read from: the refusal is ``reported_margin_mode``'s, and taking the narrowed
-    literal is what makes that **unskippable** rather than a call this function
-    is trusted to keep making. It is also what makes the match below exhaustive
-    and the ``assert_never`` a *type* error rather than a runtime one — a third
-    literal added to the alias stops this file compiling, at the one branch that
-    would otherwise have to guess what it means.
+    ``None`` does not mean "unknown". It claims the account pool backs the
+    position. An isolated position answered as cross would inflate free margin by
+    its whole bucket. So ``mode`` is a ``MarginMode``, which only
+    ``reported_margin_mode`` can produce from a body.
     """
     match mode:
         case "cross":
             return None
         case "isolated":
             return margin_used - unrealized_pnl
-    # Reached only if ``MarginMode`` grows a literal this match does not answer,
-    # and then not at runtime: ``mode`` is narrowed to the unhandled literal
-    # here, so the call is a *type* error. That narrowing is the parameter's
-    # doing: matched straight off a sub-object, the scrutinee would be ``Any``,
-    # which ``assert_never`` accepts unconditionally, and the guard would
-    # silently check nothing (verified by adding a third literal and watching
-    # mypy pass).
+    # A new ``MarginMode`` literal makes this call a *type* error. That works only
+    # because ``mode`` is typed. Matched straight off the sub-object it would be
+    # ``Any``, which ``assert_never`` accepts, and mypy would check nothing.
     assert_never(mode)

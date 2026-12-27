@@ -134,8 +134,8 @@ def test_an_out_of_order_batch_is_emitted_in_venue_time_order() -> None:
     The venue documents no delivery order within a batch, and the projection's
     watermark gate is monotonic: fed `t3, t1, t2` unsorted it would apply `t3`,
     advance the mark past it, then drop `t1` and `t2` as already-applied. Those
-    are real payments the account never sees again — the snapshot is delivered
-    once. Sorting here is the only place that ordering can be established.
+    are real payments, and a later snapshot cannot bring them back past the mark.
+    Sorting here is the only place that ordering can be established.
     """
     shuffled = [
         funding(time_ms=1681229454710, coin="ETH", usdc="-1"),
@@ -213,11 +213,9 @@ def test_a_refused_record_takes_the_whole_batch_with_it() -> None:
 
     `feed.py` drops a malformed row and names it, because the tick stream is
     lossy by contract (ADR-0023) and the next trade is along in a moment. A
-    funding payment has no next: the snapshot is delivered once, and a dropped
-    row is cash the ledger never learns about. Refusing the batch escalates out
-    of the seam and faults the run (ADR-0036 §4) rather than banking the readable
-    part of a delivery we did not fully understand — which would also advance the
-    watermark past the row that was skipped.
+    dropped payment is lost for good. The readable rows would move the watermark
+    past it, so the ledger would drop it from every later snapshot (ADR-0043
+    §5.2). Refusing the batch faults the run instead (ADR-0037).
     """
     batch = [
         funding(time_ms=1681222254710, coin="ETH", usdc="-3.625312"),
@@ -408,7 +406,7 @@ def test_a_frame_that_names_no_channel_refuses_on_the_money_socket(frame: str) -
     and on a channel where every message is cash, "we could not tell" has to
     fail closed. `feed.py` may drop its unparseable frames because the tick
     stream is lossy by contract (ADR-0023) and another tick is along in a
-    moment; a payment has no next delivery.
+    moment. Here an unreadable frame is an unknown number of payments.
     """
     message = _ingest_refusing([frame])
 
@@ -806,7 +804,7 @@ def test_an_out_of_order_batch_applies_every_payment_in_it() -> None:
     monotonic, so an unsorted delivery is not merely untidy — it is lossy. Fed
     `t3, t1, t2` the gate would apply `-1`, advance the mark past `t3`, and then
     drop `-3` and `-2` as already-applied: a cash line reading `-1` against `-6`
-    genuinely paid, on a snapshot the venue delivers once and never repeats.
+    genuinely paid. A later snapshot cannot bring them back past the mark.
 
     So the two numbers below are the whole point of the case. `-6` is the sum of
     the venue's own three reported amounts; the failure it is placed against
