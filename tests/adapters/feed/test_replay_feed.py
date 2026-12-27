@@ -315,7 +315,7 @@ def test_replay_assigns_per_symbol_source_sequence(tmp_path: Path) -> None:
 
 
 def test_replay_releases_nothing_and_never_interrupts_a_drain(tmp_path: Path) -> None:
-    """The third member's claim on the adapter with nothing to release (#227).
+    """The claim for ``stop()`` on the adapter with nothing to release (#227).
 
     ``MarketFeed.stop`` promises idempotence and safety on a feed that never
     started, which a file-backed replay meets by holding nothing at all — asked
@@ -395,9 +395,9 @@ _SEAM_CLAIMS = {
 def test_every_market_feed_member_carries_a_claim_in_the_replay_suite() -> None:
     """The completeness gate the ``isinstance`` check above cannot be (#227).
 
-    The seam just grew from two members to three, which is exactly the arrival
-    this gate exists for: every adapter had to implement ``run()`` for the engine
-    to boot at all, so conformance went green the moment it existed, while what
-    each member *does* on this adapter was nobody's to notice. The live suite
-    answers the same gate in its own idiom."""
+    A new seam member is exactly the arrival this gate exists for. When ``run()``
+    was added, every adapter had to implement it for the engine to boot at all, so
+    conformance went green the moment it existed, while what each member
+    *does* on this adapter was nobody's to notice. The live suite answers the same
+    gate in its own idiom."""
     assert_every_member_is_claimed(MarketFeed, _SEAM_CLAIMS, suite=Path(__file__).parent)

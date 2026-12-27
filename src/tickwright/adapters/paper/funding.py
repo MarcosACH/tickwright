@@ -14,7 +14,7 @@ virtual-time jump across N of them must settle N, and collapsing would silently
 under-charge. This is the one cadence in the engine that must catch up.
 
 It lives in its own module rather than on ``PaperExchange`` so that a
-non-terminating loop stays out of a class whose other 200 lines are a
+non-terminating loop stays out of a class that is otherwise a
 synchronous matching book. Its life and its cancellation are the runner's:
 ``PaperExchange.run()`` awaits this, the runner supervises *that* in its
 ``TaskGroup``, and nothing here owns a task or knows how one ends.

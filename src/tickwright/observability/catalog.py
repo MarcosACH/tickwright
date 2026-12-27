@@ -175,8 +175,8 @@ class NamedEvent(StrEnum):
     # The same grain's failed read: the account anchor came back empty, so
     # nothing was inferred from it rather than reading an outage as a flat book
     # (ADR-0011 inv 1). Its own name beside the order grain's ``reconcile.frozen``
-    # because the grain differs — this one froze a whole account cross-check, not
-    # a cloid — and because the two never share a scope field.
+    # because the grain differs: this one froze a whole account cross-check, not
+    # an order read. Both carry a ``scope`` field, but its values differ.
     #
     # Covers **both** of the account read's callers, deliberately: the cadence,
     # where a freeze costs one pass, and the startup barrier's materialisation,

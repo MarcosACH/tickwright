@@ -55,12 +55,10 @@ class ReplayFeed:
     async def start(self) -> None:  # noqa: B027 - a file needs no connecting.
         """No-op: replay has no venue to reach, so there is nothing to fail on.
 
-        Deliberately empty rather than absent. The seam's three members mean the
-        same thing on every adapter — align, produce, release — and a replay
-        simply has nothing to align, exactly as ``HyperliquidExchange`` has
-        nothing to supervise in ``run()``. Draining the file here instead would
-        make the connect at ADR-0024 step 7 replay the whole recording before
-        the supervised loop was ever created.
+        Deliberately empty rather than absent. The seam's members mean the same
+        thing on every adapter, and a replay has nothing to connect. Draining the
+        file here instead would make the connect at ADR-0024 step 7 replay the
+        whole recording before the supervised loop was ever created.
         """
 
     async def run(self) -> None:

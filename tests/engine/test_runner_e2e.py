@@ -1632,8 +1632,8 @@ def test_sigterm_during_boot_keeps_the_previous_strategy_snapshot(tmp_path: Path
 
 
 def test_sigusr1_trips_the_kill_switch_and_sigusr2_resets_it(tmp_path: Path) -> None:
-    """The operator kill switch (ADR-0026): SIGUSR1 halts placements durably —
-    subsequent ones are DENIED through the real guard — and SIGUSR2 re-enables."""
+    """The operator kill switch (ADR-0026). SIGUSR1 halts strategy orders durably,
+    so the real guard denies later ones. SIGUSR2 lets them place again."""
     spec = InstrumentSpec(
         symbol="BTC", sz_decimals=3, max_decimals=6, max_sig_figs=5, min_notional=Decimal("10")
     )

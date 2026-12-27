@@ -46,8 +46,8 @@ Each file has an H1, one paragraph, then exactly four H2 sections in this order:
 - [Paper round trip and restart](./paper-round-trip.md): the quickstart path, a market fill, a
   resting limit, a graceful stop, and a restart that recovers the fill and keeps the limit.
 - [Crash recovery](./crash-recovery.md): `KILL` mid-run, restart, the saga and ledger converge.
-- [Kill switch](./kill-switch.md): `USR1` denies every new order, survives a restart, `USR2`
-  clears it.
+- [Kill switch](./kill-switch.md): `USR1` denies every new strategy order, survives a
+  restart, `USR2` clears it.
 - [Pre-trade limits](./pre-trade-limits.md): the size, value, position, and rate caps each deny
   one order, and a close bigger than the size and value caps still fills.
 - [Ghost reconcile](./ghost-reconcile.md): a restart keeps a resting order past the 90 second

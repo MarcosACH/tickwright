@@ -421,6 +421,10 @@ lifecycle test asserts **one** task while the supervised half runs, none survivi
 and — the claim #226 added — **none at all** after `start()`. `HyperliquidExchange.run()` returns at
 once, for the same reason its `stop()` is a no-op.**)**
 
+**(Corrected by [#192](https://github.com/MarcosACH/tickwright/issues/192):** the live adapter now
+holds a connection, the funding socket. `HyperliquidExchange.run()` ingests the venue's funding
+payments for the whole run (ADR-0037). Its `stop()` closes that socket, so it is not a no-op.**)**
+
 Doing it in `build_exchange` instead — which already runs `asyncio.run(fetch_instrument_specs(...))`
 at composition, "the one read-once moment" — was rejected: it would put a **signed venue write** in
 the composition root, and fire §5's refusal before `run_id` binding and observability init, unlike

@@ -443,9 +443,12 @@ def _upsert(
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Upserts:
-    """Every durable write the store makes, rendered for one backend's dialect.
+    """The store's row upserts, rendered for one backend's dialect.
 
-    One object rather than six constants per adapter, because the six
+    The seq record is not here. Its write only ever raises the stored seq, and
+    it lives in ``_sql.py`` (``_raise_seq``).
+
+    One object rather than separate constants per adapter, because the
     statements express one decision — what a row is, and which of its columns a
     re-write may move — and that decision has no per-backend half. The adapter
     holds the dialect; this holds the semantics.
@@ -460,7 +463,7 @@ class Upserts:
 
 
 def upserts_for(placeholder: str) -> Upserts:
-    """The store's six upserts, parameterized by ``placeholder`` (``?`` / ``%s``).
+    """The ``Upserts`` statements, parameterized by ``placeholder`` (``?`` / ``%s``).
 
     That marker is the whole of what used to differ between the two adapters'
     write SQL, which was otherwise transcribed twice from these same tuples. A

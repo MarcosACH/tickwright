@@ -1,7 +1,8 @@
 # Kill switch
 
-`USR1` trips a global halt. Every new `PlaceSignal` is denied while resting orders are left
-alone. The halt is written to the store, so it survives a restart, and only `USR2` clears it.
+`USR1` trips a global halt. Every new strategy order is denied while resting orders are left
+alone. A flatten order still passes (ADR-0054). The halt is written to the store, so it
+survives a restart, and only `USR2` clears it.
 
 ## Sub-features
 

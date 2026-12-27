@@ -3,8 +3,9 @@
 Two classes, one shape. ``AppConfig`` is the pure model ``build_engine`` takes,
 composed of the per-adapter ``*Config``s that live in their own packages; it
 reads nothing ambient. ``AppSettings`` subclasses it with the env/``.env``
-reading the CLI needs, and ``__main__`` is its only builder — everything else,
-tests included, builds the pure type (issue #71).
+reading the CLI needs. In ``src``, only ``app/cli.py`` builds it (issue #71).
+Tests build the pure type, except the few that check the env reading itself. The
+verify skill's ``run_strategy.py`` mirrors the CLI, so it builds the skin too.
 
 The ``Literal`` discriminants below are the whole selection surface: an unknown
 value fails validation with a readable error before any wiring happens, and
@@ -294,7 +295,7 @@ class AppConfig(BaseModel):
 
 
 class AppSettings(AppConfig, BaseSettings):
-    """The one env-reading skin, built only by ``__main__`` (the CLI entry).
+    """The one env-reading skin. In ``src``, only ``app/cli.py`` builds it.
 
     An ``AppConfig`` in every way that matters — ``build_engine`` takes the
     pure type and this satisfies it — plus the ability to resolve fields from

@@ -598,7 +598,7 @@ def test_an_exit_run_cancels_every_resting_order_and_leaves_none(tmp_path: Path)
 def test_cancel_all_leaves_the_kill_switch_as_it_found_it(tmp_path: Path, tripped: bool) -> None:
     exit_code, cloids, logs = _cancel_all(tmp_path, prices=["30000"], kill_switch=tripped)
 
-    # A tripped switch halts new orders only. The cancels still go out.
+    # A tripped switch halts new strategy orders only. The cancels still go out.
     assert exit_code == 0
     assert [order.state for order in _sagas(tmp_path, cloids)] == [OrderState.CANCELLED]
     events = [log["event"] for log in logs]
