@@ -5,12 +5,13 @@ guard is the thin pre-trade boundary the ``ExecutionManager`` runs before any
 send — *not* a RiskEngine. ``RealGuard`` concentrates the quantization/min-notional
 subtleties and the halt semantics here, behind a small interface, so they never
 leak into the manager or each venue adapter. ``NoopGuard`` is the passthrough
-twin (tests/paper) that keeps the seam real.
+twin that keeps the seam real.
 
-The kill switch is global, halt-only, and durable (ADR-0026): tripped, every new
-``PlaceSignal`` is ``DENIED`` while resting ``LIVE`` orders are untouched. Its
-state is persisted through the ``Store`` and restored on construction, so a halt
-outlives a crash and is cleared only by an explicit reset.
+The kill switch is global, halt-only, and durable (ADR-0026). While it is
+tripped, every new strategy order is ``DENIED`` and resting ``LIVE`` orders are
+untouched. A flatten order still passes (ADR-0054). The switch's state is
+persisted through the ``Store`` and restored on construction, so a halt outlives
+a crash and is cleared only by an explicit reset.
 """
 
 from collections import deque
@@ -321,9 +322,10 @@ class RealGuard:
 class NoopGuard:
     """A passthrough ``PreTradeGuard``: approve every signal unmodified.
 
-    The default on the paper/test path — it makes the seam real without imposing
-    a policy, so a suite can exercise the whole pipeline with the guard out of
-    the way. The kill switch is inert (never tripped)."""
+    The default only when ``Engine`` or ``ExecutionManager`` is built with no
+    guard. A configured run gets ``RealGuard`` unless it sets ``guard="noop"``,
+    on paper too. ``NoopGuard`` lets a suite exercise the whole pipeline with the
+    guard out of the way. The kill switch is inert (never tripped)."""
 
     @property
     def kill_switch_tripped(self) -> bool:

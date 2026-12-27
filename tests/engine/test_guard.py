@@ -2,8 +2,8 @@
 
 ``RealGuard`` is the thin pre-trade boundary (ADR-0017) — it quantizes every
 order against its ``InstrumentSpec`` and denies (never sends) anything invalid:
-a size that rounds to zero, a below-min-notional order, or any placement while
-the kill switch is tripped. ``NoopGuard`` is the passthrough twin (tests/paper)
+a size that rounds to zero, a below-min-notional order, or any strategy order
+while the kill switch is tripped. ``NoopGuard`` is the passthrough twin
 that keeps the seam real. The kill switch is halt-only and durable (ADR-0026):
 persisted through the ``Store`` and restored on construction, so a halt outlives
 a crash.

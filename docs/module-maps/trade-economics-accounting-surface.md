@@ -240,7 +240,7 @@ The slice reached that by first getting it wrong, which is the part worth keepin
 
 **Seams:** Adapter of `Exchange`. The `FillModel` seam is untouched and still emits price + quantity only.
 
-**Depth note:** Paper is the reason `Exchange` is the fee and funding seam at all: the two implementations the ADR-0032 bar demands already exist as the two adapters, one computing and one ingesting. Keeping the generator in its own module keeps a running task and its cancellation out of a class whose other 200 lines are a synchronous matching book.
+**Depth note:** Paper is the reason `Exchange` is the fee and funding seam at all: the two implementations the ADR-0032 bar demands already exist as the two adapters, one computing and one ingesting. Keeping the generator in its own module keeps a running task and its cancellation out of a class that is otherwise a synchronous matching book.
 
 ---
 

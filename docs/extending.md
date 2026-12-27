@@ -197,8 +197,8 @@ auth, quirk translation — and importing no other adapter. It provides both a `
 `Exchange`, and sources its own `InstrumentSpec`s. Study
 [`venues/hyperliquid/`](../src/tickwright/venues/hyperliquid/) as the reference.
 
-- [ ] Create `src/tickwright/venues/<venue>/` with a `MarketFeed` adapter (`start`/`run`/`stop`, publishes
-  `MarketTick`s **and `MarkTick`s** — the obligation and its consequence are stated on the
+- [ ] Create `src/tickwright/venues/<venue>/` with a `MarketFeed` adapter
+  (`add_symbols`/`start`/`run`/`stop`, publishes `MarketTick`s **and `MarkTick`s** — the obligation and its consequence are stated on the
   [`MarketFeed` Protocol](../src/tickwright/domain/protocols.py) itself, and made executable by the
   shared feed contract in the TDD bullet below), an `Exchange` adapter (`start`/`run`/`stop` plus
   `place`/`cancel`/`fetch_order`/`fetch_open_orders`/`fetch_positions`/`fetch_account_state`/

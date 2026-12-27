@@ -3,7 +3,7 @@
 ``AppConfig`` is what everything except the composition root builds, and it
 reads nothing ambient — neither a ``.env`` on the cwd nor an exported
 ``TICKWRIGHT_*`` var can reach it. ``AppSettings`` is the one class that does
-read them, built only by ``__main__``, and it resolves the pydantic-settings
+read them, built only by ``app/cli.py``, and it resolves the pydantic-settings
 precedence chain: kwargs > environment > ``.env`` > class default.
 """
 
@@ -84,7 +84,7 @@ def test_app_settings_resolves_the_documented_precedence_chain(
 ) -> None:
     """kwargs > environment > ``.env`` > class default, one field per rung.
 
-    ``__main__`` builds this class and nothing else does, so its resolution
+    ``app/cli.py`` builds this class and nothing else does, so its resolution
     order is worth pinning where it can be read.
 
     This is one of two tests in the suite that read ambient state on purpose, so

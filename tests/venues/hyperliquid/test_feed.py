@@ -1042,7 +1042,7 @@ _SEAM_CLAIMS = {
 def test_every_market_feed_member_carries_a_claim_in_the_live_suite() -> None:
     """The completeness gate the ``isinstance`` check above cannot be (#227).
 
-    Deliberately the same three members answered by a different three tests than
+    Deliberately the same members answered by different tests than
     the replay suite names: the seam is one obligation and the adapters meet it
     in their own idioms, which is why the claim is declared per suite rather than
     driven from one shared map the way ``Store``'s identical-behaviour gate is.
