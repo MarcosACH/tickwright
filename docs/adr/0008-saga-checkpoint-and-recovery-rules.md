@@ -18,6 +18,11 @@ filled qty); each terminal transition (with reason). The separate `SUBMITTED` ch
 kept deliberately — its send timestamp is what bounds the in-flight grace window; losing it
 widens the double-send race.
 
+**(Corrected by [#777](https://github.com/MarcosACH/tickwright/issues/777):** the engine has no
+in-flight grace clock. The in-flight cycle counts reads that find no record, and it starts to count
+once the place call has returned (ADR-0011 inv 7 and *Resolutions*). The send timestamp does
+not bound it.**)**
+
 ## Accepted residual risk
 
 One window is irreducible: a send in-flight on the wire when the process crashes, which the

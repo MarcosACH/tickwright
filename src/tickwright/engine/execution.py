@@ -1,43 +1,28 @@
-"""``ExecutionManager`` — the single engine-internal saga orchestrator (ADR-0015).
+"""``ExecutionManager``: the one engine-internal owner of the order saga (ADR-0015).
 
-Deliberately *not* a Protocol: there is one of it, and it owns the crash-safe saga
-once so Paper and Hyperliquid are served identically. It subscribes to ``Signal``s
-and raw ``ExecutionReport``s, assigns the ``cloid`` from the ``signal_id``, drives
-``Order.apply``, and publishes the canonical ``OrderEvent``s strategies consume.
+Not a Protocol. There is one of it, so every venue gets the same crash-safe saga.
+It takes ``Signal``s and raw ``ExecutionReport``s, assigns the ``cloid``, drives
+``Order.apply``, and publishes the ``OrderEvent``s strategies consume.
 
-Every transition checkpoints durably (ADR-0008): the ``PENDING`` write-ahead
-intent is persisted **before** any ``Exchange.place`` call — so a crash mid-send
-leaves a durable record recovery can reconcile by cloid — and ``SUBMITTED`` is
-checkpointed after the send returns, arming the in-flight grace clock. A timeout
-never transitions a saga: nothing here subscribes to time; only venue facts and
-reconciliation verdicts move an order — and a status arriving after the saga
-already resolved terminally is absorbed as an idempotent no-op (ADR-0026).
+The write order is the safety rule:
 
-A **fill** additionally moves the ledger before it is published: the manager is
-the read-models' single writer, so a fill lands exactly once and a strategy
-reading its position from the ``OrderFilled`` handler reads the state that fill
-produced (ADR-0035). No other transition touches the ledger.
+- **``PENDING`` is durable before ``Exchange.place``** (ADR-0008). A crash
+  mid-send leaves a record that recovery can check against the venue.
+- **``SUBMITTED`` is durable only after the send returns.** Until then the record
+  stays ``PENDING``.
+- **A cancel mark is durable before ``Exchange.cancel``** (ADR-0026). It is
+  metadata, not a state, so the order can still fill. The operator's cancel all
+  marks each saga the same way (ADR-0052).
+- **Every other transition is durable before it is published.** A fill moves the
+  ledger in that same write. So a strategy that reads its position in the fill's
+  handler sees that fill (ADR-0035).
 
-Both writes go through the ``Checkpointer``, which owns the ordering each obeys
-and the one ``Store`` both read-models project — the manager decides *which*
-write a transition takes and *when*, never how it is sequenced. That is why the
-fill path does not route through ``_commit``: the narrow checkpoint would write
-the order row a second time, in a transaction of its own (ADR-0043 §4).
+No timeout ever moves a saga. Only venue facts and reconciliation verdicts do. A
+status that arrives after a terminal moves nothing (ADR-0026).
 
-A ``CancelSignal`` re-derives the target ``cloid`` from ``target_signal_id``,
-durably checkpoints the ``cancel_requested`` marker **before** calling
-``Exchange.cancel``, and leaves the saga ``LIVE`` — the marker is metadata, not a
-state, so the order can still fill (ADR-0026). A cancel for another strategy's
-order changes nothing and logs ``strategy.foreign_cancel`` (#740).
-
-The operator's cancel all sends no signal, so it calls ``cancel_for_operator``.
-That path marks each saga durably before the send too (ADR-0052).
-
-The ``PreTradeGuard`` runs **before** the write-ahead (ADR-0017): a ``Denied``
-verdict mints the ``DENIED`` terminal and never touches the exchange, while an
-``Approved`` verdict carries the quantized ``quantity``/``price`` the order is
-actually placed at. It defaults to a passthrough ``NoopGuard`` so the paper/test
-path needs no policy wired in.
+The ``PreTradeGuard`` runs **before** the ``PENDING`` write (ADR-0017). A
+``Denied`` order never reaches the exchange. An approved one is placed at the
+guard's quantized ``quantity`` and ``price``.
 """
 
 from collections.abc import Sequence
@@ -85,10 +70,8 @@ from .checkpoint import Checkpointer
 from .flatten_split import split_refusal
 from .guard import NoopGuard
 
-# The saga transition → named event map (ADR-0020): every canonical ``OrderEvent``
-# this manager publishes has exactly one cataloged name, so "a state-affecting
-# path with no named event is a defect" is enforced by construction — a new
-# ``OrderEvent`` family that is not mapped here fails ``_announce`` with a KeyError.
+# The named event for each ``OrderEvent`` this manager publishes (ADR-0020). A new
+# family that is missing here fails ``_announce`` with a KeyError.
 _SAGA_EVENTS: dict[type[OrderEvent], NamedEvent] = {
     OrderPlaced: NamedEvent.ORDER_PLACED,
     OrderSubmitted: NamedEvent.ORDER_SUBMITTED,
@@ -105,17 +88,11 @@ _TERMINAL_WITH_REASON = (OrderDenied, OrderRejected, OrderFailed)
 
 
 class _SagaEnvelope(TypedDict):
-    """Every field an ``OrderEvent`` carries that is not its own family's.
+    """The fields every ``OrderEvent`` carries. A field that only one family has,
+    such as ``reason``, belongs to its builder.
 
-    ``Event``'s two stamps plus ``OrderEvent``'s six identity fields — the
-    membership is exactly those two declarations, so a field a *family* adds
-    (``reason``) belongs to the builder that requires it and never here.
-
-    A ``TypedDict`` rather than a value type, because the thing being named is a
-    set of constructor arguments: splatted into ``event_type(**envelope)`` it
-    stays checked against the family being built, so a member missing here is
-    reported at the construction site as the missing argument it is, and one
-    added to ``OrderEvent`` cannot be quietly defaulted past.
+    A ``TypedDict``, so mypy checks ``event_type(**envelope)`` against the family
+    being built and reports a missing field there.
     """
 
     ts_event: int
@@ -137,25 +114,13 @@ def _saga_envelope(
 ) -> _SagaEnvelope:
     """One saga transition's envelope, taken off ``order``'s identity.
 
-    The one home for it, which the three builders below used to claim in a
-    docstring while spelling the seven fields out apiece. What that cost was not
-    the repetition but the **rule** inside it: *a fresher ``venue_oid`` wins,
-    otherwise the saga's own is kept* was written twice and stated in prose a
-    third time, and it is the clause that decides whether a terminal reaches an
-    operator carrying the venue's own id.
+    **A given ``venue_oid`` wins, otherwise the saga's own is kept.** A reconciler
+    verdict carries no oid (``Reconciler._verdict``). Without the fallback, a
+    ghosted order's terminal would silently lose the venue's id.
 
-    That clause is load-bearing on the reconciler's paths, where it is the only
-    thing supplying one: ``Reconciler._verdict`` mints its synthetic
-    ``OrderStatusReport`` with no ``venue_oid`` at all, so a ghost-resolved
-    ``LIVE`` order keeps the id its ack recorded (``Order.apply``) or loses it
-    for good — and losing it is silent, since the event publishes either way.
-
-    ``now_ns`` is handed in rather than read from a clock: both stamps are the
-    same instant by ADR-0005 — a saga transition is a fact that occurs here —
-    and a function that took a ``Clock`` to read one number twice would be a
-    collaborator where an argument was meant. The fill family is assembled by
-    ``Order.record_fill`` instead, which is why ``ts_event`` never differs from
-    ``ts_init`` on anything built from this.
+    Both stamps are ``now_ns``, because the transition happens here (ADR-0005).
+    ``Order.record_fill`` builds the fill events, whose ``ts_event`` is the
+    venue's.
     """
     return _SagaEnvelope(
         ts_event=now_ns,
@@ -209,27 +174,15 @@ class ExecutionManager:
         # strategy signal a crashed life never handled. Placed, it could open
         # new exposure while the operator is getting out (issue #476).
         self._exit_run = exit_run
-        # The **cloid** anchor and not the whole ``Exchange``: this manager
-        # sends and never reads the account, so the seam it declares is the
-        # grain it drives (ADR-0034's two anchors, ``domain/protocols.py``).
+        # The order anchor and not the whole ``Exchange``, because this manager
+        # never reads the account (ADR-0034).
         self._exchange = exchange
-        # Both read-models, the store behind them and the clock that stamps
-        # them, as one collaborator rather than four a caller had to keep
-        # agreeing: a fill's write spans the order row *and* the ledger rows in
-        # one transaction, and that is only one transaction if the store is one
-        # (ADR-0043 §4) — while a saga stamped off a second clock would announce
-        # events on a timeline its own durable history does not share.
-        #
-        # The manager stays the read-models' single writer — it is the only
-        # caller of the verbs below, so a fill is applied exactly once rather
-        # than also heard on the bus (ADR-0035) — but it no longer holds the
-        # ordering rules those writes obey, nor a time source of its own.
-        # The ledger verbs for funding, heals and flatten leftovers have other
-        # callers. Every saga write comes through here, the operator's included.
+        # Every saga write goes through here, the operator's included. The
+        # checkpointer owns the order inside each write, and its clock stamps
+        # the events too, so both share one timeline (ADR-0043 §4).
         self._checkpointer = checkpointer
         self._clock = checkpointer.clock
-        # The pre-trade boundary run before any send (ADR-0017). Defaults to the
-        # passthrough guard so the paper/test path needs no policy wired in.
+        # A passthrough by default, so paper and tests need no policy (ADR-0017).
         self._guard = guard if guard is not None else NoopGuard()
 
     def barrier_has_cleared(self) -> None:
@@ -245,9 +198,7 @@ class ExecutionManager:
         self._closed_reason = "the engine was told to stop during boot"
 
     async def on_signal(self, signal: Signal) -> None:
-        # Signal handling binds the ``signal_id`` for the span of the work
-        # (ADR-0020): every record emitted while placing or cancelling rides it,
-        # with no call site repeating it as a field.
+        # Every record logged while handling the signal carries its id (ADR-0020).
         with operation(signal_id=signal.signal_id):
             if isinstance(signal, PlaceSignal):
                 await self._place(signal)
@@ -261,9 +212,7 @@ class ExecutionManager:
                 raise InvariantViolation(f"no handler for signal type {type(signal).__name__}")
 
     async def on_execution_report(self, report: ExecutionReport) -> None:
-        # Venue-fact (and reconciler-synthetic) handling is saga handling: it
-        # binds the ``cloid`` so every canonical transition it drives is
-        # traceable to the exact order (ADR-0020).
+        # Every record logged while handling the report carries its cloid (ADR-0020).
         with operation(cloid=report.cloid):
             if isinstance(report, FillReport):
                 await self._apply_fill(report)
@@ -299,8 +248,8 @@ class ExecutionManager:
     async def _place(self, signal: PlaceSignal) -> None:
         cloid = derive_cloid(signal.signal_id)
         if self._checkpointer.cache.get_order(cloid) is not None:
-            # Re-seen signal_id: the saga already exists — possibly from a life
-            # before a crash — never place twice (ADR-0006).
+            # The saga already exists, possibly from before a crash. Never place
+            # twice (ADR-0006).
             return
 
         decision: GuardDecision
@@ -321,10 +270,8 @@ class ExecutionManager:
             # strategy run never replays it either.
             decision = Denied(reason="an exit run places no strategy order")
         else:
-            # The pre-trade boundary runs before write-ahead (ADR-0017): a denial is
-            # never sent, so there is no in-flight intent to protect. The reading is
-            # taken here, after the dedup and with no await before the check, so the
-            # guard judges the book as it stands at this call (ADR-0051).
+            # The reading is taken after the dedup, with no await before the
+            # check, so the guard judges the book as it stands now (ADR-0051).
             reading = self._checkpointer.pre_trade_reading(
                 signal.symbol, signal.side, strategy_id=signal.strategy_id
             )
@@ -343,9 +290,8 @@ class ExecutionManager:
                 decision = Denied(reason=refusal)
 
         if isinstance(decision, Denied):
-            # DENIED (ADR-0010): a durable terminal that was never sent. No
-            # OrderPlaced/Submitted — the order goes straight from intent to
-            # refused, and a re-emitted signal_id dedups against this record.
+            # A durable terminal that was never sent, so no OrderPlaced or
+            # OrderSubmitted (ADR-0010). The same signal_id dedups against it.
             order = self._order_for(signal, quantity=signal.quantity)
             denied = self._denied_event(order, decision.reason)
             order.apply(denied)
@@ -353,16 +299,15 @@ class ExecutionManager:
             await self._announce(denied)
             return
 
-        # The quantized quantity is what actually gets placed and filled, so the
-        # saga records it, not the strategy's raw intent.
+        # The saga records the quantized quantity, which is what gets placed.
         order = self._order_for(signal, quantity=decision.quantity)
         order.split_basis = split_basis
         # The quantized price, for the same reason. Paper rebuilds a resting
         # order from it after a restart (#484).
         order.price = decision.price
 
-        # PENDING is the write-ahead intent: durable before anything else
-        # happens (ADR-0008 rule 1), then announced.
+        # The write-ahead: PENDING is durable before anything else happens
+        # (ADR-0008 rule 1).
         self._checkpointer.checkpoint(order)
         await self._announce(self._event(OrderPlaced, order))
 
@@ -379,15 +324,14 @@ class ExecutionManager:
             await self._exchange.place(place_order_of(order))
         finally:
             cache.mark_sent(order.cloid)
-        # SUBMITTED is checkpointed only after the send returns: until then the
-        # durable record stays PENDING, so a crash anywhere in the send window
-        # recovers through reconcile-by-cloid (ADR-0008 rule 2). Its timestamp
-        # arms the in-flight grace clock.
+        # SUBMITTED is checkpointed only after the send returns. Until then the
+        # durable record stays PENDING, so a crash in the send window recovers by
+        # asking the venue (ADR-0008 rule 2).
         self._checkpointer.checkpoint(order)
 
     def _order_for(self, signal: PlaceSignal, *, quantity: Decimal) -> Order:
-        """Build the saga record from a ``PlaceSignal`` at a given ``quantity`` —
-        the quantized size for a placed order, the raw intent for a denial."""
+        """Build the saga record from a ``PlaceSignal`` at ``quantity``: the
+        quantized size for a placed order, the raw one for a denial."""
         return Order(
             cloid=derive_cloid(signal.signal_id),
             strategy_id=signal.strategy_id,
@@ -403,8 +347,7 @@ class ExecutionManager:
         )
 
     async def _cancel(self, signal: CancelSignal) -> None:
-        # Re-derive the target cloid from the signal_id the strategy emitted, so
-        # the cloid derivation never leaks into strategy code (ADR-0006/0026).
+        # Derived here, so strategy code never handles a cloid (ADR-0006/0026).
         cloid = derive_cloid(signal.target_signal_id)
         order = self._checkpointer.cache.get_order(cloid)
         if order is None:
@@ -424,14 +367,11 @@ class ExecutionManager:
             return
 
         if not order.request_cancel(signal_id=signal.signal_id, ts_ns=self._clock.timestamp_ns()):
-            # Already terminal, or already requested: an idempotent no-op. A
-            # re-emitted CancelSignal must not send a second cancel.
+            # Already terminal, or already requested. Never send a second cancel.
             return
 
-        # The cancel_requested marker is durable *before* the send: a crash in the
-        # send window still lets reconciliation resolve an ack-lost cancel. The
-        # saga stays in its current state — the marker is metadata, not a state,
-        # so the order can still fill (ADR-0026).
+        # The mark is durable *before* the send, so reconcile can still settle a
+        # cancel whose ack is lost in a crash (ADR-0026).
         self._checkpointer.checkpoint(order)
         await self._exchange.cancel([OrderRef.of(order)])
 
@@ -459,18 +399,15 @@ class ExecutionManager:
     async def _apply_status(self, report: OrderStatusReport) -> None:
         order = self._checkpointer.cache.get_order(report.cloid)
         if order is None:
-            return  # A status for an order we do not own — reconciliation's concern.
+            return  # A status for an order we do not own. Reconciliation handles those.
         if _is_place_answer(report) and (
             order.is_terminal or order.state is OrderState.PARTIALLY_FILLED
         ):
             self._take_late_place_answer(order, report)
             return
         if order.is_terminal:
-            # A late or synthetic status after the saga already resolved — e.g.
-            # the cancel-ack that lost the race to a fill, or a reconciler
-            # verdict crossing a venue push. Terminal is terminal: absorb it
-            # as an idempotent no-op, never route it into ``Order.apply`` to
-            # raise on an illegal transition (ADR-0026).
+            # Such as a cancel ack that lost the race to a fill. ``Order.apply``
+            # would raise on it, so it is dropped here (ADR-0026).
             return
 
         event = self._status_event(order, report)
@@ -504,70 +441,48 @@ class ExecutionManager:
     async def _apply_fill(self, report: FillReport) -> None:
         order = self._checkpointer.cache.get_order(report.cloid)
         if order is None:
-            return  # A report for an order we do not own — reconciliation's concern.
+            return  # A report for an order we do not own. Reconciliation handles those.
 
         now = self._clock.timestamp_ns()
-        # Order owns the fill accounting: it accumulates cum_qty, picks
-        # OrderFilled vs OrderPartiallyFilled, and dedups the trade_id.
-        #
-        # A fill is the one saga family whose fact originates at the venue, not
-        # here: ts_event carries the report's venue fill instant (when the fill
-        # occurred), while ts_init is the engine's construction time (when we
-        # minted the canonical event). Contrast the order-event families, which
-        # correctly stamp both with `now` because the engine *is* where those
-        # facts occur (ADR-0005; Event contract in domain/events.py).
+        # A fill happens at the venue, so ``ts_event`` and the fee are the venue's
+        # and are never derived here (ADR-0005, ADR-0036).
         event = order.record_fill(
             trade_id=report.trade_id,
             quantity=report.quantity,
             price=report.price,
             ts_event=report.ts_event,
             ts_init=now,
-            # The fee travels the same way ``ts_event`` above does: the venue is
-            # its authority, so this path propagates and never derives it — paper
-            # computed it at its fill boundary, live read it off the payload
-            # (ADR-0036).
             fee=report.fee,
             reconciliation=report.reconciliation,
         )
         if event is None:
-            # Redelivered fill: the saga already reflects it. Suppress the
-            # duplicate publish so downstream consumers never double-count.
+            # Redelivered fill. Publishing it again would count it twice downstream.
             return
-        # The ledger moves on the fill-apply path, strictly before the fill is
-        # published — so a strategy reading its position from the OrderFilled
-        # handler reads the state *this* fill produced, never a stale one
-        # (ADR-0035, ADR-0045 §1). The side rides the saga because the event
-        # carries the trade and the order carries the direction.
+        # The ledger moves before the fill is published, so a strategy's handler
+        # reads the position this fill produced (ADR-0035, ADR-0045 §1).
         #
-        # ``_commit`` is deliberately not reused: its narrow checkpoint would
-        # write the order row a second time, in a transaction of its own, which
-        # is exactly the split the fill path exists to close (ADR-0043 §4).
+        # Not ``_commit``: it would write the order row a second time, in a
+        # transaction of its own (ADR-0043 §4).
         self._checkpointer.checkpoint_fill(order, event, side=order.side)
         await self._announce(event)
 
     async def _commit(self, order: Order, event: OrderEvent) -> None:
-        """Durably record the advanced saga, then announce it — never the reverse.
+        """Durably record the advanced saga, then announce it. Never the reverse.
 
-        The crash-safe tail every venue-fact handler shares: checkpoint strictly
-        before publish (ADR-0008), so a crash between the two can never leave an
-        announced transition the durable store never recorded. Callers apply and
-        dedup first, so a deduped redelivery never reaches here — this only ever
-        commits a transition that advanced the saga. ``_place`` is deliberately
-        not routed through it: its ``SUBMITTED`` publish precedes the post-send
-        checkpoint (ADR-0008 rule 2), the one place that ordering is inverted.
+        A crash between the two must not leave an announced transition the store
+        never recorded (ADR-0008). ``_place`` does not use this. Its ``SUBMITTED``
+        is announced before the checkpoint that follows the send, the one place
+        that order is inverted.
         """
         self._checkpointer.checkpoint(order)
         await self._announce(event)
 
     async def _announce(self, event: OrderEvent) -> None:
-        """Emit the saga transition's named event, then publish it (ADR-0020).
+        """Log the transition's named event, then publish it (ADR-0020).
 
-        The single retrofit point for saga observability: every canonical
-        ``OrderEvent`` this manager publishes is first announced under its
-        cataloged name, so no state-affecting transition is silent. Correlation
-        ids ride the ambient context — the ``signal_id`` while a signal is
-        handled, the ``cloid`` while a venue fact is — never repeated here; only
-        a terminal's ``reason``, which no correlation scope carries, is attached.
+        Every ``OrderEvent`` this manager publishes goes through here, so none is
+        silent. The ids come from the ambient context. Only a terminal's
+        ``reason`` is added.
         """
         # Keyed on the attribute and not its truth: an empty reason is still a
         # reason, and dropping the key would change the record's shape (#338).
@@ -583,13 +498,10 @@ class ExecutionManager:
         venue_oid: str | None = None,
         reconciliation: bool = False,
     ) -> E:
-        """Build a reason-less canonical ``OrderEvent`` on ``_saga_envelope``.
+        """Build an ``OrderEvent`` that carries no ``reason``.
 
-        What this adds to the envelope is the **constraint set**: exactly the
-        reason-less families, so mypy rejects routing a terminal-with-reason
-        through here without the ``reason`` it requires. That is the whole of
-        what distinguishes this builder from ``_reasoned_event`` below — the
-        fields the two share are the envelope's, stated once.
+        The type parameter lists only those families, so mypy rejects a terminal
+        that needs a ``reason``.
         """
         return event_type(
             **_saga_envelope(
@@ -601,16 +513,8 @@ class ExecutionManager:
         )
 
     def _denied_event(self, order: Order, reason: str) -> OrderDenied:
-        """Build the ``DENIED`` terminal from ``order``'s identity (ADR-0010).
-
-        The guard's pre-trade refusal, minted here rather than by a venue fact —
-        ``DENIED`` is the one terminal the venue never sees. So it offers the
-        envelope neither of the two the other builders vary: there is no fresher
-        ``venue_oid`` because nothing was sent, and no ``reconciliation``
-        provenance because no reconciler mints this. Both take the envelope's
-        defaults, which is the same answer the explicit ``order.venue_oid`` and
-        the omitted flag gave before, arrived at by the rule rather than beside
-        it.
+        """Build the ``DENIED`` terminal (ADR-0010). The venue never sees it, so
+        there is no oid and no ``reconciliation`` flag to pass.
         """
         return OrderDenied(
             **_saga_envelope(order, now_ns=self._clock.timestamp_ns()), reason=reason
@@ -618,15 +522,13 @@ class ExecutionManager:
 
     def _status_event(self, order: Order, report: OrderStatusReport) -> OrderEvent | None:
         """Translate a raw ``OrderStatusReport`` into the canonical transition, or
-        ``None`` for a status that maps to no saga move. A fresher ``venue_oid`` on
-        the report wins; otherwise the order's own is kept. The report's
-        ``reconciliation`` provenance carries through (ADR-0011 inv 6).
+        ``None`` for a status that maps to no saga move.
 
-        ``SUBMITTED`` and ``FAILED`` are minted only by the ``Reconciler``:
-        the bridge for a recovered ``PENDING`` whose send provably landed, and
-        the proven-never-landed verdict (ADR-0010) — verdicts, not venue pushes.
-        One exception: an adapter reports ``FAILED`` for an order it never sent
-        because it had no price (``OrderAnchor.place``, #509).
+        ``SUBMITTED`` and ``FAILED`` come from the ``Reconciler``, not from a venue
+        push. ``SUBMITTED`` moves a recovered ``PENDING`` whose send landed.
+        ``FAILED`` means the order never landed (ADR-0010). One exception: an
+        adapter reports ``FAILED`` for an order it never sent because it had no
+        price (``OrderAnchor.place``, #509).
         """
         oid, flag = report.venue_oid, report.reconciliation
         match report.status:
@@ -650,15 +552,8 @@ class ExecutionManager:
         report: OrderStatusReport,
         default_reason: str,
     ) -> E:
-        """Build a terminal-with-reason event on ``_saga_envelope`` — the
-        required-``reason`` twin of ``_event``, with the report as the fresher
-        side of both fields the envelope varies.
-
-        This is the builder the fallback actually protects: a reconciler verdict
-        carries no ``venue_oid`` (``Reconciler._verdict``), so a ghost-resolved
-        or proven-never-landed terminal reaches an operator with the venue's own
-        id only because the envelope keeps the saga's.
-        """
+        """Build a terminal that needs a ``reason``, from ``report``. With no
+        reason on the report, ``default_reason`` stands in."""
         return event_type(
             **_saga_envelope(
                 order,
