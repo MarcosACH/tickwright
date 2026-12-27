@@ -34,8 +34,8 @@ stops the whole pass, since the venue may be unreachable and every order behind
 this one would pay a request timeout to learn the same; an unreadable *body*
 comes from a venue that is up and answering, so it skips only its own order —
 against a per-cloid time budget. When the body stays unreadable for all of it,
-the engine faults, rather than inventing a terminal state for an order whose
-body was never read.
+the engine faults. It never invents a terminal state for an order whose body
+was never read.
 """
 
 from collections.abc import Awaitable, Callable, Iterable

@@ -32,6 +32,9 @@ Because one process = one venue, **venue is a deployment fact**, not an event fi
 identity therefore stays a bare `symbol: str`: `signal_id = {strategy_id}:{symbol}:{seq}` (ADR-0006)
 and `partition_key → symbol` (ADR-0025) are unchanged, and a symbol is unambiguous within a process.
 
+**(Corrected by ADR-0062:** `partition_key` is the symbol on every event except `Wake`, where it is the
+`strategy_id`. A symbol is still unambiguous within a process.**)**
+
 **Standing caveat** (mirroring ADR-0003's account-scope caveat): if the process-per-venue model is
 ever replaced by one engine multiplexing venues, instrument identity must gain a venue component
 (`{venue}:{symbol}`, an instrument id qualified by venue) and **must not be forced onto the
