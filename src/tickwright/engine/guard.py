@@ -187,7 +187,7 @@ class RealGuard:
         return self._tripped
 
     def trip_kill_switch(self, reason: str) -> None:
-        """Halt new placements globally and durably (ADR-0026)."""
+        """Halt new strategy orders globally and durably (ADR-0026)."""
         self._set_kill_switch(tripped=True, reason=reason)
         named_event(NamedEvent.GUARD_KILL_SWITCH_TRIPPED, reason=reason)
 

@@ -2,8 +2,8 @@
 
 End-to-end across the real pipeline (bus → manager → paper exchange), never a
 mock: a denied signal publishes ``OrderDenied`` and the exchange's ``place`` is
-never reached; a tripped kill switch halts new placements while resting ``LIVE``
-orders keep filling; the halt survives a restart. The same suite stays green with
+never reached; a tripped kill switch halts new strategy orders while resting
+``LIVE`` orders keep filling; the halt survives a restart. The same suite stays green with
 ``NoopGuard`` selected — the seam is real.
 """
 
