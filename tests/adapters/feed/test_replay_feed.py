@@ -315,7 +315,7 @@ def test_replay_assigns_per_symbol_source_sequence(tmp_path: Path) -> None:
 
 
 def test_replay_releases_nothing_and_never_interrupts_a_drain(tmp_path: Path) -> None:
-    """The third member's claim on the adapter with nothing to release (#227).
+    """The claim for ``stop()`` on the adapter with nothing to release (#227).
 
     ``MarketFeed.stop`` promises idempotence and safety on a feed that never
     started, which a file-backed replay meets by holding nothing at all — asked
