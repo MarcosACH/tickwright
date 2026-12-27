@@ -17,8 +17,8 @@ from tickwright.observability import NamedEvent, named_event
 from .transport import IpRateLimited, UnreadableBody
 
 UNREADABLE = (ArithmeticError, KeyError, TypeError, ValueError)
-"""What reading a reported body raises when it cannot be read. Every reader in
-this package catches this one tuple.
+"""What reading a reported body raises when it cannot be read. Every guard in
+this package that answers an unreadable body catches this one tuple.
 
 * ``KeyError``: a field is absent.
 * ``TypeError``: a value is the wrong type, such as a re-typed figure or a row

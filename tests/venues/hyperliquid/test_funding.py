@@ -213,11 +213,9 @@ def test_a_refused_record_takes_the_whole_batch_with_it() -> None:
 
     `feed.py` drops a malformed row and names it, because the tick stream is
     lossy by contract (ADR-0023) and the next trade is along in a moment. A
-    funding payment has no next: the snapshot is delivered once, and a dropped
-    row is cash the ledger never learns about. Refusing the batch escalates out
-    of the seam and faults the run (ADR-0036 §4) rather than banking the readable
-    part of a delivery we did not fully understand — which would also advance the
-    watermark past the row that was skipped.
+    dropped payment is lost for good. The readable rows would move the watermark
+    past it, so the ledger would drop it from every later snapshot (ADR-0043
+    §5.2). Refusing the batch faults the run instead (ADR-0037).
     """
     batch = [
         funding(time_ms=1681222254710, coin="ETH", usdc="-3.625312"),

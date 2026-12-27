@@ -2245,11 +2245,9 @@ def test_a_cancel_status_outside_the_venue_vocabulary_is_a_failed_read_not_alrea
 
 
 def test_placements_within_one_millisecond_get_strictly_increasing_nonces() -> None:
-    # Hyperliquid requires per-address nonces to be strictly increasing; the ms
-    # truncation of the wall clock would collide on two sends inside one
-    # millisecond, so the adapter advances a monotonic floor (R002). ManualClock
-    # never ticks, so both sends read the same ms — the second must still exceed
-    # the first.
+    # Hyperliquid refuses a reused nonce. Two sends inside one millisecond would
+    # share one on the clock alone, so the adapter keeps each nonce above the last
+    # (R002). ManualClock never ticks, so both sends here read the same ms.
     async def main() -> FakeExchangeApi:
         post = FakeExchangeApi({"order": resting_response(oid=77)})
         exchange = make_exchange(
