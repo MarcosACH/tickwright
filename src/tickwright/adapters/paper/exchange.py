@@ -210,7 +210,7 @@ class PaperExchange:
     async def _on_fill_report(self, report: FillReport) -> None:
         """Book a fill an earlier run made on an order this run rebuilt.
 
-        Every event is keyed by symbol, so a redelivered fill arrives before
+        Fills and ticks are keyed by symbol, so a redelivered fill arrives before
         any new tick on its symbol. It is booked before paper can fill again.
         Paper has already counted a fill this run made and a fill the saga
         booked before the rebuild. Their numbers are not past its count, so

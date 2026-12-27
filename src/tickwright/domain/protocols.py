@@ -1,8 +1,7 @@
-"""The seam Protocols — the swappable boundaries of the engine (ADR-0015).
+"""The seam Protocols: the swappable boundaries of the engine (ADR-0015).
 
-These are structural contracts: an adapter satisfies a seam by shape, never by
-inheritance, so ``domain`` stays a pure leaf that every impl compiles against
-without importing anything back.
+An adapter satisfies a seam by shape, never by inheritance. So ``domain`` imports
+no adapter, and every adapter compiles against it (ADR-0032).
 """
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -34,11 +33,9 @@ type Handler[E: Event] = Callable[[E], Awaitable[None]]
 
 @runtime_checkable
 class EventBus(Protocol):
-    """Publish/subscribe transport (ADR-0023). Pub/sub only — no query surface.
+    """Publish/subscribe transport, with no query surface (ADR-0023).
 
-    Lifecycle rides the seam because the runner starts and stops the bus in
-    its ordered sequence (ADR-0024): in-memory both verbs are no-ops; Kafka
-    connects on ``start`` and flushes/commits on ``close``.
+    The runner starts and stops the bus in its ordered sequence (ADR-0024).
     """
 
     def subscribe[E: Event](self, event_type: type[E], handler: Handler[E]) -> None:
@@ -63,20 +60,17 @@ class EventBus(Protocol):
         ...
 
     async def drain(self) -> None:
-        """Return once every event published so far — including events handlers
-        published while draining — has been delivered (ADR-0024's shutdown
-        drain). In-memory: no-op, ``publish`` already drained; Kafka: wait for
-        this process's produced records to be dispatched and committed.
+        """Return once every event published so far has been delivered, including
+        events that handlers published while draining (ADR-0024).
 
-        Safe on a second call, like the ``close`` below: a teardown step behind
-        this one that raises faults the run, and the best-effort pass re-walks
-        the whole membership from the top (ADR-0024)."""
+        In-memory: no-op, because ``publish`` already drained. Kafka: wait until
+        this process's records are dispatched and committed. Safe on a second
+        call, because a faulted teardown runs its steps again from the top."""
         ...
 
     async def close(self) -> None:
-        """Stop delivering and flush anything buffered; safe on a never-started
-        bus, and safe on a second call — the faulted teardown re-walks the whole
-        membership, this step included (ADR-0024)."""
+        """Stop delivering and flush anything buffered. Safe on a bus that never
+        started, and safe on a second call (ADR-0024)."""
         ...
 
 
@@ -97,12 +91,10 @@ class Clock(Protocol):
         ...
 
     async def sleep_until(self, ts_ns: int) -> None:
-        """Park until the clock crosses ``ts_ns`` — a pure waiter (ADR-0033).
+        """Wait until the clock crosses ``ts_ns`` (ADR-0033).
 
-        Never advances time itself: under ``ManualClock`` it wakes only when a
-        producer (``advance_to``) drives virtual time across the target, so a
-        periodic cadence paces off feed-driven virtual time without racing the
-        feed backward or busy-spinning.
+        Never advances time itself. Under ``ManualClock`` it wakes only when a
+        producer calls ``advance_to`` past the target.
         """
         ...
 
@@ -111,10 +103,8 @@ class Clock(Protocol):
 class ReplayClock(Clock, Protocol):
     """A ``Clock`` whose virtual time a deterministic producer drives forward.
 
-    ``ReplayFeed`` advances the clock to each row's ``ts_event`` before publishing
-    (ADR-0027). Declaring the capability here — not on the concrete ``ManualClock``
-    — lets the feed depend on ``domain`` alone, keeping the no-adapter-imports-an-
-    adapter boundary intact (ADR-0032). ``LiveClock`` implements only ``Clock``.
+    ``ReplayFeed`` advances it to each row's ``ts_event`` before publishing
+    (ADR-0027). ``LiveClock`` implements only ``Clock``.
     """
 
     def advance_to(self, ts_ns: int) -> None:
@@ -127,20 +117,13 @@ class MarketFeed(Protocol):
     """Produces ``MarketTick`` **and ``MarkTick``** events for configured symbols
     (ADR-0015/0039).
 
-    Two streams, and the second is an obligation rather than an option: a symbol
-    this feed trades is a symbol it must also mark. The mark is market data and
-    enters here — never off a reconcile pull — so a feed publishing trades alone
-    leaves ``PortfolioProjection`` with no valuation input at all, and every
-    ``unrealized_pnl``, ``notional`` and ``equity`` for those symbols reads
-    ``None`` forever with nothing raised anywhere to say so.
+    Marks are an obligation: a feed must mark every symbol it trades. Without
+    marks, every ``unrealized_pnl``, ``notional`` and ``equity`` reads ``None``
+    forever, and nothing raises. The type checker cannot see this, so
+    ``tests/_support/feed_contract.py`` checks it for each adapter.
 
-    *How* a mark is arrived at is the adapter's own and differs per deployment by
-    design (ADR-0039): ``ReplayFeed`` derives the last-trade proxy, and
-    ``HyperliquidFeed`` reads the venue's ``ctx.markPx``. Only the obligation is
-    shared — and it is executable rather than prose, stated once in
-    ``tests/_support/feed_contract.py`` and answered by both adapter suites,
-    because a feed that omitted the mark would otherwise satisfy this Protocol,
-    type-check, run, and pass a suite of its own.
+    How a mark is made is the adapter's choice. ``ReplayFeed`` uses the last
+    trade, and ``HyperliquidFeed`` reads the venue's ``ctx.markPx``.
     """
 
     def add_symbols(self, symbols: Iterable[str]) -> None:
@@ -153,19 +136,15 @@ class MarketFeed(Protocol):
         ...
 
     async def start(self) -> None:
-        """Reach the venue and return — never the producing loop itself.
+        """Reach the venue and return. Never run the producing loop here.
 
-        The runner runs this as a task at ADR-0024 step 7 and creates ``run()``'s
-        task only once it returns, so it **must return**: it is the one instant
-        at which an unreachable feed can fail the boot. A ``start()`` that was
-        the loop folded a refused first connect into an infinite backoff inside
-        the supervised task, and the engine reached ``RUNNING`` with a feed that
-        had never connected and nothing anywhere saying so.
+        The runner starts ``run()`` only once this returns (ADR-0024 step 7).
+        This is the one moment when an unreachable feed can fail the boot, so
+        raise if the first connect fails. A feed with nothing to reach returns
+        at once, as ``ReplayFeed`` does.
 
-        Returning at once is a legitimate implementation rather than an
-        omission, and ``ReplayFeed`` is it: a file has nothing to reach. Put a
-        timeout on any blocking venue call made here — the runner neither
-        retries nor bounds this call.
+        The runner neither retries nor bounds this call. Put a timeout on any
+        blocking venue call made here.
 
         A stop during the connect cancels it (#604). It must let that
         cancellation through. Otherwise the teardown waits on it until
@@ -174,40 +153,29 @@ class MarketFeed(Protocol):
         ...
 
     async def run(self) -> None:
-        """Produce ticks until stopped: the supervised long-lived half.
+        """Produce ticks until stopped.
 
-        The peer of ``Exchange.run()``, one seam over, and supervised the same
-        way — the runner task-creates it in its ``TaskGroup``, so a failure here
-        aborts the group and faults the engine at the moment it happens. A loop
-        spawned for yourself in ``start()`` would have no fault channel at all.
+        The runner supervises this in its ``TaskGroup``, so a failure here faults
+        the engine at once. A loop spawned in ``start()`` could die unseen.
 
-        Ending on its own ends the task, not the run: ``ReplayFeed`` returns at
-        end-of-file and the engine keeps going until told to stop.
+        Returning ends the task, not the run. ``ReplayFeed`` returns at end of
+        file, and the engine keeps going until told to stop.
 
-        The runner ends it by cancelling the task and waiting it out (#277).
-        Let the cancel through: ``CancelledError`` is the ordinary end of this
-        loop, and nothing of yours may publish once it has passed. That is what
-        the ``bus.drain`` behind the wait relies on. Returning earlier, on the
-        ``stop()`` alone, is welcome and not required. The clause is executable
-        in ``tests/_support/lifecycle_contract.py``, and ``Exchange.run()``
-        owes the same one.
+        The runner ends it by cancelling the task and waiting for it (#277). Let
+        ``CancelledError`` through, and publish nothing after it, because the bus
+        drain relies on that. Returning earlier, on ``stop()``, is allowed.
+        ``tests/_support/lifecycle_contract.py`` checks this.
         """
         ...
 
     async def stop(self) -> None:
         """Release the venue. A request to ``run()``, not a proof it has ended.
 
-        Returning here does not have to mean the loop has stopped publishing.
-        The runner does not read it that way: it cancels ``run()``'s task and
-        waits for it right after, and that wait is the proof (#277). A live
-        feed closes its socket here, which its loop returns on. A replay holds
-        nothing and does nothing.
+        The loop may still publish after this returns. The runner cancels
+        ``run()`` and waits for it right after, and that wait is the proof (#277).
 
-        The first step of the runner's one teardown membership, so it inherits
-        that membership's property (ADR-0024, and ``Engine._teardown_steps``):
-        the faulted pass re-walks from the top, so a graceful step that raises
-        behind this one drives it a second time. Idempotent; safe on a feed
-        that never started."""
+        Idempotent, and safe on a feed that never started. A faulted teardown
+        runs its steps again from the top (ADR-0024)."""
         ...
 
 
@@ -241,17 +209,16 @@ class Strategy(Protocol):
     def set_next_seq(self, next_seq: int) -> None:
         """Resume the strategy-owned monotonic ``seq`` at ``next_seq``.
 
-        Called by the engine at startup with the saga store's high-water mark
-        plus one (ADR-0016) — never derived from the snapshot, so a stale
-        snapshot can never reuse a consumed ``signal_id``."""
+        The engine calls this at startup with the store's high-water mark plus
+        one (ADR-0016). It never comes from the snapshot, so a stale snapshot
+        cannot reuse a consumed ``signal_id``."""
         ...
 
     def snapshot(self) -> bytes:
-        """This strategy's state *content* as opaque bytes (ADR-0016).
+        """This strategy's state as opaque bytes (ADR-0016).
 
-        The engine persists them per ``strategy_id`` — the strategy owns what
-        they mean, never where they live. Keep state minimal and
-        reconstructible; seq-safety never depends on it.
+        The engine saves them per ``strategy_id`` and never reads what they mean.
+        Keep the state small and possible to rebuild.
 
         Called once at start and after every ``on_tick``, ``on_wake`` and
         ``on_order_event``. The bytes are compared to the last save, so a
@@ -263,52 +230,43 @@ class Strategy(Protocol):
     def restore(self, data: bytes) -> None:
         """Rebuild state content from bytes a prior ``snapshot()`` returned.
 
-        Raising here is *not* fatal: the engine logs
-        ``strategy.snapshot_incompatible`` and the strategy starts fresh
-        (ADR-0016 — a strategy whose code changed shape between runs must not
-        fault the engine)."""
+        Raising here is *not* fatal. The engine logs
+        ``strategy.snapshot_incompatible`` and the strategy starts fresh, because
+        its code may have changed between runs (ADR-0016)."""
         ...
 
 
 @runtime_checkable
 class Portfolio(Protocol):
-    """The pull-state read seam a ``Strategy`` queries for its own economics
-    (ADR-0041). Reads are **method calls, never a PnL subscription** (ADR-0004).
+    """How a ``Strategy`` reads its own economics (ADR-0041). Reads are **method
+    calls, never a PnL subscription** (ADR-0004).
 
-    Deliberately four synchronous methods returning frozen ``domain`` value
-    snapshots: every field of one view comes from a single read of the
-    projection or the order ``Cache``, so two quantities in one view can never straddle a fill, and a
-    synchronous read has no ``await`` point, so two reads inside one handler
-    cannot either.
+    Every method is synchronous and returns frozen snapshots. All fields of one
+    view come from a single read. With no ``await`` point, a fill cannot land
+    between two reads in one handler.
 
-    The facade a strategy holds is **already scoped to its ``strategy_id``** by
-    the composition root, which is why no method takes a strategy, venue,
-    account or currency argument — the account is ambient (one per process,
-    ADR-0038) and the reserved unattributed partition is structurally
-    unreachable through it (ADR-0041 §5).
+    The object a strategy holds is **already scoped to its ``strategy_id``**. So
+    no method takes a strategy or account argument, and a strategy cannot reach
+    the unattributed partition (ADR-0041 §5).
 
-    This Protocol exists for **dependency direction**, not swappability: a
-    ``domain`` strategy must compile against a ``domain`` seam rather than
-    import ``engine``. There is one implementation by decision, and telemetry,
-    the CLI and reconciliation read the ``engine`` concrete instead (ADR-0041 §8).
+    This Protocol exists so a strategy need not import ``engine``. It has one
+    implementation on purpose (ADR-0041 §8).
     """
 
     def position(self, symbol: str) -> PositionView | None:
         """This strategy's position in ``symbol``, or ``None`` if it never
-        traded it. A **flat-with-history** record is not ``None``: it reads
-        ``size = 0`` with its realized PnL retained (ADR-0041 §3)."""
+        traded it. A position closed to flat is not ``None``: it reads
+        ``size = 0`` and keeps its realized PnL (ADR-0041 §3)."""
         ...
 
     def open_positions(self) -> tuple[PositionView, ...]:
-        """Every partition of this strategy still holding exposure — flat
-        records are excluded, which is the whole distinction from
-        ``position()`` returning one."""
+        """Every position of this strategy that still holds exposure. Flat
+        records are left out."""
         ...
 
     def account(self) -> AccountView:
-        """The account-wide shared pool, **not** filtered to this strategy:
-        collateral is one pool, and reporting a scoped slice of it would be a
-        fiction (ADR-0041 §2)."""
+        """The account-wide shared pool, **not** filtered to this strategy,
+        because collateral is one pool (ADR-0041 §2)."""
         ...
 
     def open_orders(self, symbol: str | None = None) -> tuple[OpenOrderView, ...]:
@@ -338,34 +296,20 @@ class LatestMarkReader(Protocol):
 @runtime_checkable
 class Store(Protocol):
     """Durable saga checkpoints and the accounting ledger (ADR-0019, ADR-0043).
-    The write the crash-safety argument rests on (ADR-0008).
+    Crash safety rests on these writes (ADR-0008).
 
-    Deliberately synchronous: a checkpoint is one atomic step of a handler —
-    ``apply`` then persist with no yield point in between — so no other
-    handler can ever observe a saga whose memory and durable states disagree.
-    Throughput is explicitly not a goal; readable recovery is.
+    Synchronous on purpose. A handler applies an event and then persists it with
+    no yield point in between. So no other handler can see a saga whose memory
+    and durable states disagree.
 
     **Every member either reaches durable storage or raises
-    ``InvariantViolation``** (ADR-0019) — one contract for the seam rather than
-    one per method, and a backend's own exception type is never part of it. That
-    widens ADR-0014, which names a failed checkpoint *write*; reads are covered
-    too, so a store call can move under the containment net later without its
-    failure mode changing shape. The
-    type is load-bearing, not decorative: ``InvariantViolation`` is what pierces
-    the engine's strategy-containment net and faults the run (ADR-0024), so a
-    driver exception crossing here would be filed as a caller's bug and survived,
-    while the process silently loses the ability to make its state durable.
-    ``close()`` is the deliberate exception: teardown that fails is a leaked
-    resource the runner already records, not a durability claim that proved false.
+    ``InvariantViolation``**, reads included (ADR-0019). Never let a backend's
+    own exception type out. The engine would log it as a strategy bug and run
+    on, with state it can no longer save (ADR-0024). ``close()`` is the
+    exception, because a failed close loses no durable state.
 
-    ``checkpoint_ledger`` is the one method that knows about three aggregates at
-    once, which the rest of this Protocol's one-method-per-aggregate shape does
-    not. That coupling is the price of the atomicity guarantee (ADR-0043 §4),
-    paid deliberately: an explicit ``transaction()`` scope on this seam was
-    rejected because it cannot be built by wrapping the narrow methods, and
-    ``sqlite3``'s connection context manager does not nest — an inner ``with``
-    commits, so an outer failure would leave the inner writes durable on the
-    default backend.
+    There is no ``transaction()`` scope on this seam. ``checkpoint_ledger`` is the
+    one write that spans several aggregates (ADR-0043 §4).
     """
 
     def checkpoint(self, order: Order, *, ts_ns: int) -> None:
@@ -382,31 +326,26 @@ class Store(Protocol):
         ...
 
     def save_strategy_snapshot(self, strategy_id: str, data: bytes, *, ts_ns: int) -> None:
-        """Durably record ``strategy_id``'s opaque state bytes (ADR-0016).
+        """Durably record the bytes ``Strategy.snapshot()`` returned (ADR-0016).
 
-        The engine persists what ``Strategy.snapshot()`` returned — content is
-        the strategy's business, durability is ours. Latest snapshot wins; the
-        same synchronous, no-yield discipline as ``checkpoint``."""
+        The latest snapshot wins."""
         ...
 
     def load_strategy_snapshot(self, strategy_id: str) -> bytes | None:
         """The last persisted snapshot for ``strategy_id``, or ``None`` if never
-        saved — the read the engine restores from at startup (ADR-0016)."""
+        saved. The engine restores from it at startup (ADR-0016)."""
         ...
 
     def save_kill_switch(self, *, tripped: bool, reason: str | None, ts_ns: int) -> None:
         """Durably record the global kill-switch state (ADR-0026).
 
-        Sticky by design: a tripped halt must outlive the process that set it,
-        so the flag is persisted here and restored before the feed starts. The
-        same synchronous, no-yield discipline as ``checkpoint``."""
+        A tripped halt must outlive the process that set it."""
         ...
 
     def load_kill_switch(self) -> "KillSwitchState | None":
-        """The persisted kill-switch state, or ``None`` if never written — the
-        read the guard restores from on startup (ADR-0026). ``None`` means never
-        tripped; a restored ``tripped`` halt is cleared only by an explicit
-        reset."""
+        """The persisted kill-switch state (ADR-0026). ``None`` means it was never
+        written, so never tripped. Only an explicit reset clears a restored
+        ``tripped`` halt."""
         ...
 
     def raise_seq(self, strategy_id: str, seq: int) -> None:
@@ -428,8 +367,7 @@ class Store(Protocol):
         all that marked nothing (ADR-0055). One counter covers all of a
         strategy's symbols. A strategy with neither has no entry.
 
-        The strategies and the operator's emitter start their counters here. Its
-        cost must not grow with the order history, which can be large (#728).
+        Its cost must not grow with the order history, which can be large (#728).
         The SQL stores meet that by raising the record on every order write, so
         the read is one row per strategy (#734)."""
         ...
@@ -445,67 +383,52 @@ class Store(Protocol):
     ) -> None:
         """Durably record the accounting ledger as of ``ts_ns`` (ADR-0043 §9).
 
-        **One transaction across every aggregate handed to it.** A fill mutates
-        the order row and the ledger together, and either ordering as two
-        transactions is unsound — checkpoint-first loses the fill from the
-        ledger on a crash, ledger-first double-counts it (ADR-0043 §4). On paper
-        that never heals: the in-process venue holds no position state, so the
-        store is the sole authority. A write the backend cannot make durable
-        raises ``InvariantViolation`` rather than running on."""
+        **One transaction across every aggregate handed to it.** A fill changes
+        the order row and the ledger together. In two transactions, a crash
+        between them would lose the fill from the ledger or count it twice
+        (ADR-0043 §4). On paper that never heals, because the store is the only
+        record of the position."""
         ...
 
     def all_positions(self) -> list[Position]:
-        """Every persisted partition — the ledger's recovery mass-read.
+        """Every persisted partition, for the ledger's recovery.
 
-        The reserved unattributed partition comes back **unfiltered**
-        (ADR-0043 §9): ADR-0034's Σ-invariant — Σ per-strategy signed size =
-        account net = venue size — holds by construction only if the partition
-        is restored with everything else, so filtering belongs at the
-        ``Portfolio`` seam and never in the store."""
+        Never filter out the unattributed partition (ADR-0043 §9). The
+        partitions must sum to the size the venue holds (ADR-0034). Hiding it
+        from strategies is the ``Portfolio`` seam's job."""
         ...
 
     def has_orders(self) -> bool:
-        """Whether any saga history exists at all (ADR-0043 §9).
+        """Whether any saga history exists at all, finished orders included
+        (ADR-0043 §9).
 
-        A member of its own rather than a reuse of ``open_orders()``: a store
-        whose orders have all finished still has a history, and ``open_orders()``
-        would read it as empty (issue #728). The ``bool`` also
-        keeps the check honest about what it is entitled to know — nothing about
-        the orders themselves, which belong to the ``Cache``'s recovery."""
+        ``open_orders()`` cannot answer this, because a store whose orders have
+        all finished still has a history (issue #728)."""
         ...
 
     def funding_mark(self, symbol: str) -> int | None:
         """The last funding boundary applied to ``symbol``, or ``None`` if none
         ever was (ADR-0043 §5.2).
 
-        The ledger's one durable idempotency record, keyed by ``symbol``
-        because that is the grain of the key it is half of: ADR-0037 dedupes on
-        ``(account, symbol, boundary_ts)`` with the account ambient. ``None`` is
-        row absence, and it admits any boundary — nothing has been applied to
-        contradict it. The advance rides ``checkpoint_ledger`` rather than a
-        write of its own, so it lands in the same transaction as the funding
-        line it guards: **the only write that may advance the mark is the one
-        that applies the accrual.**"""
+        This is how a restart knows a payment is already counted. ``None`` admits
+        any boundary. **Only the write that applies an accrual may advance the
+        mark**, so it goes through ``checkpoint_ledger``, in one transaction with
+        the funding line."""
         ...
 
     def load_account(self) -> Account | None:
         """The persisted account, or ``None`` if the ledger was never opened.
 
-        ``None`` is load-bearing rather than defensive (ADR-0043 §9): it is a
-        live first run, it is the paper seed-genesis case, and combined with a
-        non-empty ``orders`` table it is the paper-path startup refusal."""
+        ``None`` means a first run. On paper, ``None`` with order history behind
+        it refuses the boot (ADR-0043 §8, §9)."""
         ...
 
     def history(self, cloid: str) -> list[tuple[OrderState, int]]:
         """``cloid``'s durable transition trail: one ``(state, ts_ns)`` per
-        checkpoint (ADR-0008's checkpoint points).
+        checkpoint (ADR-0008).
 
-        Declared here despite no production caller, because the trail is what the
-        engine's own tests assert a saga *did* — the observation port for
-        "checkpointed once, at this state" — and a seam that disclaims its test
-        surface is a seam a conforming implementation cannot actually be swapped
-        into. Recovery still rebuilds from the current record alone; this is the
-        audit half, and audit is a real audience, not an accident."""
+        For audit and tests. Recovery never reads it. The engine's tests use it
+        to assert what a saga did, so every store must implement it."""
         ...
 
     @property
@@ -529,37 +452,24 @@ class Store(Protocol):
         ...
 
     def close(self) -> None:
-        """Release the store's underlying resources — the final step of the
-        engine's reverse shutdown (ADR-0024). Idempotent; every checkpoint
-        already committed durably, so closing loses nothing."""
+        """Release the store's resources, the last step of shutdown (ADR-0024).
+        Idempotent. Every checkpoint is already durable, so closing loses
+        nothing."""
         ...
 
 
 @runtime_checkable
 class OrderAnchor(Protocol):
-    """The venue seen **by cloid** — the seam the order grain reads (ADR-0011).
+    """The venue seen **by cloid**: place, cancel and read one order (ADR-0011,
+    ADR-0015).
 
-    One of the two halves ``Exchange`` composes, and the split is by *anchor*
-    rather than by shape: ADR-0034 runs two reconciliation cycles on two
-    anchors, and each one's collaborators differ. Everything here is keyed by
-    the ``cloid`` the engine minted (ADR-0006) — a placement carries it, a
-    cancel and a read take it — so a caller of this seam needs to know what a
-    ``cloid`` is and needs to know nothing about an account. One exception: a
-    cancel also takes an ``ExternalOrderRef``, an order the engine did not
-    place. It has no cloid, so it goes by its oid (ADR-0052, ADR-0055).
+    The engine makes the ``cloid`` (ADR-0006). One exception: a cancel also takes
+    an ``ExternalOrderRef``, an order the engine did not place. It has no cloid,
+    so it goes by its oid (ADR-0052, ADR-0055).
 
-    Declared separately because two engine components use it: the
-    ``ExecutionManager`` places and cancels, and the ``Reconciler`` reads back
-    and cancels a stray order (ADR-0063). Both are constructed against this
-    rather than the composite, so what each must know is what it uses, and a
-    double standing in for the venue in their suites implements this anchor and
-    not the whole ``Exchange``. The ``Reconciler`` also takes the ``AccountAnchor``, for
-    one read only: the open-order list.
-
-    Commands and a query together, against the instinct to split them: the
-    reconciler exists precisely because a placement's outcome is learned by
-    reading it back, so the send and the read-back are one anchor's two halves
-    and a caller holding one without the other could not close the loop.
+    The ``ExecutionManager`` places and cancels. The ``Reconciler`` reads back
+    and cancels a stray order (ADR-0063). Commands and the read share one seam,
+    because the read is how the engine learns what a placement did.
     """
 
     async def place(self, order: PlaceOrder) -> None:
@@ -602,11 +512,11 @@ class OrderAnchor(Protocol):
         ...
 
     async def fetch_order(self, ref: OrderRef) -> VenueOrderView | VenueReadFailure:
-        """Venue truth for the order ``ref`` names — the reconciler's query-shaped
-        direct read (ADR-0004), never a bus message. A successful read always
-        returns a view, even an empty one; a read that *failed* returns a
-        ``VenueReadFailure`` and never a view, which is ADR-0011 inv 1 in the
-        return type.
+        """Venue truth for the order ``ref`` names. A direct read, never a bus
+        message (ADR-0004).
+
+        A successful read always returns a view, even an empty one. A read that
+        *failed* returns a ``VenueReadFailure`` and never a view (ADR-0011 inv 1).
 
         The ref carries more than the cloid because the venue can drop the order
         record while it still holds the fills. The oid and ack time on the ref
@@ -615,47 +525,25 @@ class OrderAnchor(Protocol):
         The stray check may set ``listed_oid`` on the ref, for a saga with no
         oid. The ``OrderRef`` docstring says how to read it (ADR-0063, #652).
 
-        The failure carries **which way** it failed, and the caller acts on the
-        difference. The reconciler drives a worklist, so it must know whether
-        its next read can still succeed. If not, one order's failure stops the
-        pass (ADR-0049, ADR-0056). The reconciler reads
-        ``AccountAnchor.fetch_open_orders`` the same way (ADR-0063).
-        ``AccountAnchor.fetch_account_state`` reads a single grain and collapses
-        the failures."""
+        The failure says **which way** the read failed. The reconciler has a list
+        of orders to read, so it must know whether its next read can still
+        succeed. If not, one order's failure stops the pass (ADR-0049,
+        ADR-0056)."""
         ...
 
 
 @runtime_checkable
 class AccountAnchor(Protocol):
-    """The venue seen **by account** — the seam the account grain reads
-    (ADR-0034), and the peer of ``OrderAnchor`` one grain up.
+    """The venue seen **by account** (ADR-0034, ADR-0015).
 
-    The name is the cycle's own: ``LedgerReconciliation`` calls
-    ``fetch_account_state`` *the anchor*, because one snapshot carries every
-    symbol and is the whole of a cycle's venue cost. ``verify_account_mode`` is
-    on it rather than beside it for the same reason it exists — it says whether
-    that snapshot's account-grain figures still mean what they meant at boot
-    (ADR-0046 §4), so it is a property of this anchor and of nothing else.
+    ``LedgerReconciliation`` holds only this seam. It writes venue numbers to
+    disk, and it has no way to place an order. Its cycle runs on live only, but
+    paper still implements ``fetch_account_state`` and ``verify_account_mode``,
+    with the permanent answers ``None`` and ``VERIFIED``.
 
-    **One live-only caller for the account cycle**, and that is the point: the cycle is
-    live-only (paper has no second account to compare against), and this is the
-    only seam it holds. Separating it is what lets that be visible — the class
-    that writes a venue number to disk is given the account reads and no
-    ability to place an order, which is a claim its constructor now makes and
-    its docstring used to have to.
-
-    Operator cancel all and flatten also use this seam, on both paths. They read
-    ``fetch_open_orders`` and ``fetch_positions``, which answer for the whole
-    account (ADR-0052, ADR-0054). So does the ``Reconciler``, on both paths.
-    It reads ``fetch_open_orders`` on each open-order pass to find a stray order
-    (ADR-0063).
-
-    The two account-cycle members are answered by **both** adapters even so. The account cycle is
-    constructed on every path and scheduled on one (``engine/runner.py``), so
-    paper implements this seam and answers it permanently — ``None`` and
-    ``VERIFIED`` — rather than being withheld from it. A seam an adapter may
-    fail to satisfy would push the live/paper split into the runner as an
-    unwrappable ``None``, which is the shape that decision already rejected.
+    ``fetch_open_orders`` and ``fetch_positions`` are read on both paths.
+    Operator cancel all and flatten use them (ADR-0052, ADR-0054). The
+    ``Reconciler`` reads ``fetch_open_orders`` to find a stray order (ADR-0063).
     """
 
     async def fetch_open_orders(
@@ -685,22 +573,17 @@ class AccountAnchor(Protocol):
         ...
 
     async def fetch_account_state(self) -> VenueAccountState | None:
-        """Venue truth for the account — the reconcile's account-grain pull, the
-        exact peer of ``OrderAnchor.fetch_order`` one grain down (ADR-0004): a
-        query-shaped direct read, never a bus message.
+        """Venue truth for the account. A direct read, never a bus message
+        (ADR-0004).
 
         ``None`` means **no venue truth to compare against**, never "flat"
-        (ADR-0011 inv 1 in the return type). The reconcile freezes on it and
-        heals nothing — anything else would let an unanswered read pass for an
-        empty book and correct a restored ledger down to it, which is the
-        fabricated flat ADR-0034 forbids.
+        (ADR-0011 inv 1). The reconcile freezes on it and heals nothing.
+        Otherwise an outage would correct a good ledger down to an empty book
+        (ADR-0034).
 
-        The two paths reach that ``None`` differently and the contract is the
-        same either way. On live it is a **failed read** — an outage, a timeout,
-        or a response the adapter cannot parse. On paper it is the **permanent
-        answer**: that venue holds resting orders, fill reports and the latest
-        tick, and no position, cash or equity state at all, so it has no account
-        truth to report rather than none to report *yet*.
+        On live, ``None`` is a **failed read**: an outage, a timeout, or a
+        response the adapter cannot parse. On paper it is the **permanent
+        answer**, because that venue holds no position, cash or equity.
         """
         ...
 
@@ -708,218 +591,133 @@ class AccountAnchor(Protocol):
         """Whether the account is still in a mode whose ``fetch_account_state``
         numbers may be healed toward (ADR-0046 §4).
 
-        The **second** query-shaped read on this anchor, and the account cycle's
-        guard on the one path that writes a venue number to disk: ADR-0034 heals
-        Tier-1 *toward* the venue, so a mode switched since boot would write the
-        perps sub-ledger's smaller ``accountValue`` into ``cash`` and ADR-0043
-        would persist it.
+        This guards the cash heal. If the mode changed since boot, the venue's
+        equity covers only part of the account, and the heal would save that
+        smaller number as ``cash``.
 
-        A member rather than the engine reading the venue's gate directly, and
-        that is a layering fact rather than a preference: the caller is
-        engine-internal and ``engine`` may not import ``venues`` (ADR-0032),
-        while the accepted literals are venue knowledge that may not move to
-        ``domain`` (ADR-0031). So the venue answers the **verdict** and keeps
-        the vocabulary — one module owning the mode on both the boot path and
-        this one.
+        The venue returns a verdict and keeps the list of accepted modes to
+        itself (ADR-0031).
 
-        Called **only when there is a cash heal to make** (ADR-0046 §4 rejects a
-        per-cycle read on request weight: ``userAbstraction`` is weight 20
-        against ``clearinghouseState``'s 2), so an implementation may treat this
-        as rare rather than a hot path. That rule is the one clause of this
-        seam the type cannot carry, which is why it is stated at the caller too.
+        Called **only when there is a cash heal to make**, because the read is
+        expensive on the venue's rate limit (ADR-0046 §4). The type cannot say
+        this, so the caller must keep it true.
 
-        The two paths differ in whether there is anything to verify. On live it
-        is one unsigned read against the allowlist the boot gate refuses on, and
-        it never retries: there is no boot budget in flight, and the next
-        cadence deadline asks again. On paper it is a **permanent**
-        ``VERIFIED`` — that venue has no account abstraction to be in the wrong
-        mode, and no venue number for a heal to move toward, so there is nothing
-        to check rather than nothing to check *yet*.
+        On live it is one read and it never retries, because the next cycle asks
+        again. On paper it is a **permanent** ``VERIFIED``: that venue has no
+        account mode.
         """
         ...
 
 
 @runtime_checkable
 class Exchange(OrderAnchor, AccountAnchor, Protocol):
-    """A thin venue boundary adapter (ADR-0015): translate and emit raw facts.
+    """A thin venue adapter: translate, and emit raw facts (ADR-0015).
 
     Owns no saga. ``place`` emits ``ExecutionReport``s on the bus rather than
     returning them, so the ``ExecutionManager`` drives the FSM off venue facts.
 
-    **Composed of its two anchors**, and what it adds is the venue's own: the
-    lifecycle and the two static declarations. An adapter satisfies this whole
-    seam — there are two of them and each is a whole venue — but the engine
-    components below the runner are constructed against the anchor each reads,
-    so no component is obliged to know a grain it never touches. The runner
-    holds the composite because it is the one thing that hands the anchors out.
+    An adapter implements the whole seam. A component below the runner takes only
+    the anchor it reads. A new member that answers by cloid goes on
+    ``OrderAnchor``, and one that answers for the account goes on
+    ``AccountAnchor``. Only what answers for the venue itself goes here.
+    ``tests/domain/test_protocols.py`` checks this.
 
-    Nothing here is a third anchor: a member that answers *by cloid* belongs on
-    ``OrderAnchor`` and one that answers *for the account* on ``AccountAnchor``,
-    and only what answers for the **venue** — its life, its identity, its
-    instruments — is declared here. That is the rule a member added later has to
-    be placed against, and ``tests/domain/test_protocols.py`` is where it holds.
-
-    Lifecycle rides the seam because the runner drives it in its ordered
-    sequence (ADR-0024): ``start`` at step 4, ``run`` supervised for the life of
-    the ``TaskGroup``, ``stop`` behind the feed and the reconcile cadences. The
-    three are declared together and read as one.
+    The runner drives the lifecycle in order (ADR-0024): ``start`` at step 4,
+    ``run`` in the ``TaskGroup``, and ``stop`` behind the feed and the reconcile
+    cadences.
     """
 
     async def start(self) -> None:
         """Connect the adapter to its venue (ADR-0024 step 4).
 
-        The *connect* half the runner's step 4 has always named, run after the
-        bus is up and **before** the startup barrier — so any refusal raised
-        here precedes every order, and the barrier observes an already-aligned
-        venue. A refusal is an ``InvariantViolation``: the engine faults and
-        exits non-zero rather than trading against a venue it could not align.
+        It runs after the bus is up and **before** the startup barrier, so a
+        refusal here comes before every order. A refusal is an
+        ``InvariantViolation``: the engine faults and exits non-zero.
 
-        Refusal and failure are not the same answer, and the split is the
-        adapter's to make (ADR-0024 barrier-failure policy, extended by
-        ADR-0044 §6 / ADR-0046 §3): a venue that *disagrees* with this config
-        refuses immediately and is never retried, while transient boot-window
-        venue I/O — a blip, a rate-limit — is retried with backoff inside the
-        ``startup_reconciliation_timeout`` budget before it becomes a refusal.
-        The runner does not retry this call; raising is how you spend the last
-        of that budget.
+        The adapter tells refusal from failure (ADR-0044 §6, ADR-0046 §3). A
+        venue that *disagrees* with the config refuses at once and is never
+        retried. A transient fault, such as a rate limit, is retried with backoff
+        inside ``startup_reconciliation_timeout``, and then refuses.
 
-        That budget is **the adapter's to enforce, and only the adapter's**.
-        The runner neither retries this call nor bounds it — the timeout it
-        holds is applied to the barrier one step later, and nothing wraps this
-        one — so **``start()`` must not hang**, the peer of the "never hanging"
-        clause on ``stop()`` below. The asymmetry is deliberate but sharp: a
-        teardown that cannot finish is bounded and faults non-zero
-        (``shutdown_timeout``), whereas a *boot* wedged here has no bound.
-        Since #614 a stop cancels the boot, so SIGINT or SIGTERM ends it.
-        Without a stop, the engine waits forever and never faults. An adapter
-        that makes a blocking venue call here owns a timeout on it; the
-        composition root must hand it the budget to size that timeout with,
-        since ``EngineConfig`` does not reach the adapter.
+        **This call must not hang.** The runner neither retries nor bounds it.
+        If it hangs, the engine waits forever and never faults, and only a stop
+        ends it (#614). So the adapter owns a timeout on every blocking venue
+        call, and the composition root must hand it the budget.
 
-        What is handed down is that **value**, not one wall-clock window: this
-        call is bounded by the budget and the barrier one step later opens a
-        fresh one off its own ``timestamp_ns``. A venue that clears here late
-        and then goes dark therefore reaches ``FAULTED`` after up to two of
-        them, plus each loop's capped overshoot. So "one boot-time budget,
-        never a second timeout" — how the adapters below word it — is a claim
-        about the configured number, not about how long a boot may take. One
-        shared deadline would have to be passed *into* this call, which is a
-        change to this signature and nothing an adapter can arrange for itself.
+        That budget is a value, not one shared window. The barrier opens a fresh
+        one after this returns. So a boot can spend up to two of them before it
+        reaches ``FAULTED``, plus each loop's last backoff.
         """
         ...
 
     async def run(self) -> None:
-        """The adapter's supervised long-lived half — the peer of
-        ``MarketFeed.run()``, one seam over (ADR-0024).
+        """The adapter's supervised long-lived half, the peer of
+        ``MarketFeed.run()`` (ADR-0024).
 
-        It named ``MarketFeed.start()`` until #227, which was right while the
-        feed's ``start()`` *was* its loop: the two seams now take the same three
-        members meaning the same three things, so each member's peer is the one
-        that shares its name.
+        Put every long-lived loop here. The runner supervises this in its
+        ``TaskGroup``, so an exception faults the engine. A loop spawned any
+        other way **dies alone while the engine runs on** (#226). ``start()``
+        cannot hold the loop, because it must return before the barrier runs.
 
-        ``start()`` cannot be this. The runner awaits it inline at step 4 and it
-        must **return** so the barrier can run at step 5, so a loop that lived
-        there would either block the boot or be spawned into a task the runner
-        does not supervise. This is that task, created inside the runner's
-        ``TaskGroup`` beside the feed: an exception raised here cancels the
-        group's siblings and faults the engine non-zero, exactly as one raised
-        in a raw saga handler does. An adapter whose loop is spawned any other
-        way has **no fault channel at all** — it dies alone while the engine runs
-        on, which is the containment hole this member closes ([#226]).
+        **Returning immediately is fine** for an adapter that runs no loop. Both
+        venues run funding here (ADR-0037). ``HyperliquidExchange`` ingests the
+        payments the venue reports, and ``PaperExchange`` generates them.
 
-        **Returning immediately is a legitimate implementation**: an adapter
-        that runs no loop of its own has nothing to supervise, and its task
-        simply completes. Both venues run ADR-0037's funding here.
-        ``HyperliquidExchange`` ingests the payments the venue reports.
-        ``PaperExchange`` runs the funding boundary generator, because a venue
-        that has nobody to ask for funding must settle it itself.
+        **It starts after the barrier clears**, so nothing it does acts on a book
+        still being proved. On a live clock, paper funding boundaries that pass
+        during the barrier are skipped, not settled.
 
-        **Started behind the barrier, not at step 4.** The ``TaskGroup`` opens
-        once the start sequence has returned, so anything this produces is
-        produced after reconciliation cleared — which is the same guarantee the
-        feed has, and for the same reason: nothing this engine does may act on a
-        venue it has not finished aligning. Under a virtual clock the instant is
-        unobservable; under a live one, boundaries that elapse *during* the
-        barrier are skipped rather than settled on a book still being proved.
-
-        Cancelled by the runner as part of ``stop``'s slot in the reverse
-        shutdown, ahead of the bus drain — so nothing this publishes can keep
-        raising the drain's high-water mark. Cancellation is the ordinary end of
-        this call and must not be caught. The runner waits the task out, and
-        nothing of yours may publish once it has ended (#277). The clause is
-        executable in ``tests/_support/lifecycle_contract.py``, the same one
-        ``MarketFeed.run()`` answers.
+        The runner cancels it as part of the ``stop`` step, ahead of the bus
+        drain, and waits for it. Let ``CancelledError`` through, and publish
+        nothing after it, or the drain may never finish (#277).
+        ``tests/_support/lifecycle_contract.py`` checks this.
         """
         ...
 
     async def stop(self) -> None:
         """Release whatever ``start()`` connected (ADR-0024 reverse shutdown).
 
-        Driven once the feed is cut and the reconcile cadences are cancelled —
-        so nothing is left to call ``fetch_order`` on a released adapter — and
-        still ahead of the bus *drain*, because a loop of the adapter's own that
-        outlived this call would keep publishing into that drain and keep
-        raising its high-water mark, so the cascade never reaches quiescence.
+        It runs after the feed and the reconcile cadences end, so nothing still
+        reads through the adapter. It runs before the bus drain, because a loop
+        that outlived this call could keep the drain from finishing.
 
-        Ahead of the drain, though, is not ahead of the last caller: the drain
-        dispatches the cascade it is waiting on, and the strategies are still
-        subscribed behind it (they stop one step later, and stopping them only
-        snapshots). So an in-flight tick can still reach a strategy, and its
-        ``Signal`` still reaches the ``ExecutionManager``. **Leave ``place``
-        and ``cancel`` answerable** — refusing cleanly on a released link, never
-        hanging and never wedging the drain — until this call has returned *and*
-        the drain behind it is done. Reachable on the Kafka bus, where dispatch
-        runs in the poll loop; not on the in-memory bus, whose ``publish``
-        already drained the cascade before the feed was cut.
+        **Leave ``place`` and ``cancel`` answerable** until the drain behind this
+        call is done. On Kafka, the drain can still deliver a tick to a strategy,
+        and its ``Signal`` still reaches the ``ExecutionManager``. Refuse cleanly
+        on a released link, and never hang.
 
-        **Safe on an adapter that never started**, the peer of ``EventBus.close``
-        above: the faulted teardown walks the same ordered membership as the
-        graceful one, so a ``start()`` that *refused* — or that never ran at all,
-        because an earlier step faulted first — is still followed by this call.
-        Release what exists; never assume a successful ``start()`` preceded you.
+        **Safe on an adapter that never started.** A faulted teardown calls this
+        even when ``start()`` refused or never ran. Release only what exists.
 
-        **Idempotent**, for the same reason read the other way: a graceful step
-        that raises *behind* this one faults the run, and the best-effort pass
-        re-walks the membership from the top — so the runner may drive this
-        twice in one shutdown. The second call must be a no-op, not a failure.
+        **Idempotent.** A faulted teardown runs its steps again from the top, so
+        the second call must be a no-op, not a failure.
         """
         ...
 
     def account_spec(self) -> AccountSpec:
         """The venue's static declarations about the account this process trades
-        (ADR-0038): its qualified identity, its netting semantics, and — on
-        paper — the operator's declared genesis collateral.
-
-        A synchronous accessor and the exact peer of ``instrument_specs()``: the
-        adapter is the one component that knows the venue, and this is read once
-        during composition, never on a hot path."""
+        (ADR-0038): its qualified identity, its netting, and on paper the
+        operator's opening cash. Read during composition, never on a hot path."""
         ...
 
     def instrument_specs(self) -> Mapping[str, InstrumentSpec]:
-        """The per-symbol ``InstrumentSpec``s this venue owns (ADR-0031).
+        """The per-symbol ``InstrumentSpec``s this venue owns (ADR-0031). They come
+        from config on paper and from the meta endpoint on Hyperliquid. Read
+        during composition, never per order.
 
-        The adapter is the one component that knows the venue (config on paper,
-        the meta endpoint on Hyperliquid); it authors the specs and exposes them
-        here so the ``Engine`` can wire them into the venue-agnostic guard at
-        startup. A synchronous accessor, not a bus message — it is read once
-        during composition, not a per-order hot path.
-
-        **Complete over the traded set**, not best-effort: ``start()`` refuses a
-        boot in which any strategy-traded symbol is missing from this map
-        (ADR-0044 §9 — its leverage would have no ``max_leverage`` to be bounded
-        by). A venue may publish more than is traded, never less."""
+        **Every traded symbol must be here.** ``start()`` refuses a boot where one
+        is missing, because nothing would bound its leverage (ADR-0044 §9). A
+        venue may publish more than is traded, never less."""
         ...
 
 
 @runtime_checkable
 class PreTradeGuard(Protocol):
-    """The thin pre-trade boundary the ``ExecutionManager`` runs before any send
-    (ADR-0017): check → quantize → verdict. Not a RiskEngine — no portfolio
-    risk.
+    """The pre-trade check the ``ExecutionManager`` runs before any send
+    (ADR-0017): check, quantize, verdict. It holds no portfolio risk.
 
-    Two impls satisfy it: a ``RealGuard`` (min-notional, quantization, kill
-    switch) and a ``NoopGuard`` passthrough. Users may plug their own — the
-    Protocol-extensibility story.
+    ``RealGuard`` enforces the rules and ``NoopGuard`` lets everything through.
+    Users may plug in their own.
     """
 
     def check(self, signal: PlaceSignal, reading: PreTradeReading) -> GuardDecision:
@@ -929,22 +727,15 @@ class PreTradeGuard(Protocol):
         just before this call. The guard holds no read-model of its own, so this
         is the only account state it sees (ADR-0051).
 
-        Failure — a size that rounds to zero, a below-min-notional order, or a
-        tripped kill switch — is ``DENIED`` (ADR-0010): never sent, safe to
-        recreate. Approval carries the quantized ``quantity``/``price`` the order
-        is actually placed at.
+        ``DENIED`` means never sent and safe to recreate (ADR-0010). Examples are
+        a size that rounds to zero, an order below the min notional, and a
+        tripped kill switch. Approval carries the quantized ``quantity`` and
+        ``price`` the order is placed at.
 
-        The guard's specs are **mandatory**: a ``PlaceSignal`` for a symbol it has
-        no ``InstrumentSpec`` for is a composition-root wiring bug (ADR-0031) and
-        raises ``InvariantViolation`` (fail-fast, ADR-0014) — it cannot quantize
-        without a spec, and must not send an unquantized order.
-
-        That refusal is now a **backstop rather than the first line**: ADR-0044
-        §9's leverage bound refuses ``Exchange.start()`` for any *traded* symbol
-        the venue publishes no spec for, which is boot, ahead of the barrier and
-        so ahead of any ``PlaceSignal``. What reaches here is therefore the
-        narrower case the bound cannot see — a signal for a symbol outside the
-        strategy-declared set the book was resolved over."""
+        A symbol with no ``InstrumentSpec`` raises ``InvariantViolation``
+        (ADR-0031, ADR-0014). The guard cannot quantize it and must not send it
+        unquantized. ``Exchange.start()`` already refuses a traded symbol with no
+        spec, so this catches a signal for a symbol no strategy declared."""
         ...
 
     def trip_kill_switch(self, reason: str) -> None:
@@ -954,8 +745,8 @@ class PreTradeGuard(Protocol):
         ...
 
     def reset_kill_switch(self) -> None:
-        """Clear the halt and re-enable placement (ADR-0026). The only way a
-        tripped kill switch is lifted — a crash never un-halts it."""
+        """Clear the halt and re-enable placement (ADR-0026). Nothing else lifts a
+        tripped kill switch, and a crash never does."""
         ...
 
     @property

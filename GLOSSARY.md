@@ -25,8 +25,8 @@ An immutable fact published on the [[EventBus]] (`MarketTick`, `Signal`, `OrderP
 `OrderFilled`, `OrderRejected`, `OrderCancelled`, …). The system's only currency; never
 mutated after dispatch (replay/audit depend on stability). Modelled as a `frozen` dataclass with a
 small envelope — a deterministic `event_id` (the dedup key), `ts_event`/`ts_init` (UTC epoch ns),
-and a `partition_key` property (the bus's ordering key; v1 returns `symbol`). Serialization is a
-boundary concern of the [[EventBus]] backend, not the domain type. See ADR-0025.
+and a `partition_key` property (the bus's ordering key). It returns `symbol` on every event
+except `Wake`, which returns its `strategy_id` (ADR-0062). Serialization is a boundary concern of the [[EventBus]] backend, not the domain type. See ADR-0025.
 _Avoid_: message, record (reserve "message" for the transport-level envelope).
 
 **EventBus**:
@@ -34,7 +34,8 @@ The transport every component couples through — publish/subscribe by event typ
 *backend* (`InMemoryBus` = in-loop dispatch, `KafkaBus` = same topology over Kafka topics for
 durability/replay), **not** a process-topology switch. Delivery is **at-least-once**
 (duplicates legal, [[Idempotent consumer|consumers must be idempotent]]) and ordered
-**per symbol only** (every event keyed by symbol; cross-symbol order is not guaranteed). The
+**per symbol only** (cross-symbol order is not guaranteed). Every event is keyed by symbol
+except `Wake`, which is keyed by strategy (ADR-0062). The
 interface is **pub/sub plus lifecycle** (`publish`/`subscribe`, and `start`/`drain`/`close`
 for the runner's ordered startup and reverse shutdown, ADR-0024 — all no-ops in-memory);
 never query-shaped: reads (e.g. reconciliation reading the exchange) are direct Protocol

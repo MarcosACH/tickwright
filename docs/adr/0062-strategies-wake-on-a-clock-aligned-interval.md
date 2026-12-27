@@ -18,6 +18,9 @@ strategy wake on a fixed interval of clock time. Decided in a `/grill-with-docs`
 - **A wake-up is a bus event.** The engine publishes a `Wake` event for one strategy. It carries the
   `strategy_id`, and its `ts_event` is the scheduled time. Both buses deliver one event at a time.
   So `on_wake` never runs while `on_tick` is paused at an `await`.
+  **(Added by [#776](https://github.com/MarcosACH/tickwright/issues/776):** the `partition_key` of a
+  `Wake` is its `strategy_id`, not a symbol. So one strategy's wake-ups stay in order on Kafka. The
+  code has done this since [#558](https://github.com/MarcosACH/tickwright/issues/558).**)**
 - **Wake-ups fall on a grid aligned to the epoch.** The slots are the multiples of the interval since
   the Unix epoch, in UTC. A 15-minute interval fires at :00, :15, :30 and :45. The grid does not
   depend on when the engine started. So replay, live and a restart agree on the times. An interval

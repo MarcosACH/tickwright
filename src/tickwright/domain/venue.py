@@ -1,12 +1,7 @@
 """What crosses the ``Exchange`` seam that is not an event.
 
-The venue-neutral order request the engine hands to ``Exchange.place``, and the
-answers the reconciler's direct reads come back with (ADR-0004): one order's
-record and fill history, the account snapshot, the mode verdict, and how a read
-failed. None of these is ever published on the bus (ADR-0045 §1 closes that
-catalog). They are value types, frozen like the events but keyed by nothing,
-and they live together so that "what a venue is asked and what it answers" is
-one module rather than a section of ``events.py``.
+What the engine asks a venue, and what the venue's direct reads answer
+(ADR-0004). None of these is ever published on the bus (ADR-0045 §1).
 """
 
 from dataclasses import dataclass
@@ -23,31 +18,20 @@ from .order import Order
 
 
 class VenueReadFailure(Enum):
-    """How an in-flight venue read failed: the transient outcomes of ADR-0048's
-    taxonomy, told apart (ADR-0049, ADR-0056).
+    """How an in-flight venue read failed (ADR-0048, ADR-0049, ADR-0056).
 
-    Each is still "not venue truth", which is the whole of ADR-0011 inv 1: a
-    failed read is never a view and never an empty book. They differ on
-    **whether the next read in the pass can still succeed**. A caller needs
-    that to decide how much of its worklist a single failure should cost:
+    A failed read is never a view and never an empty book (ADR-0011 inv 1). So it
+    is its own type, and not a state inside ``VenueOrderView``.
 
-    - ``SEND_FAILED`` — no body arrived. The venue may be unreachable, so every
-      other order in the pass would pay a full request timeout to learn the
-      same thing. The pass stops here. A body the venue did not send, such as a
-      proxy's HTML page, counts as no body (#720).
-    - ``UNREADABLE_BODY`` — a body arrived and could not be read. The venue is
-      up and answering at full speed; the next order's read is one ordinary
-      round-trip away, and the unreadable one says nothing about it. Only that
-      order is skipped.
-    - ``RATE_LIMITED_IP`` — the venue refused the read because this IP is over
-      its rate limit (ADR-0056). Every other read in the pass would be refused
-      too, so the pass stops here, as on ``SEND_FAILED``.
+    The members differ on **whether the next read in the pass can still succeed**:
 
-    Deliberately not a third state on ``VenueOrderView``: a view is a
-    *successful* read, and a failure that could be carried inside one would be
-    one `if` away from being read as an empty book — which is precisely what
-    inv 1 forbids and what the ``None`` this replaces guaranteed by not being a
-    view at all.
+    - ``SEND_FAILED``: no body arrived. The venue may be unreachable, and every
+      other read would wait out a full timeout, so the pass stops. A body the
+      venue did not send, such as a proxy's HTML page, counts as no body (#720).
+    - ``UNREADABLE_BODY``: a body arrived and could not be read. The venue is up,
+      so only that order is skipped.
+    - ``RATE_LIMITED_IP``: this IP is over the venue's rate limit. Every other
+      read would be refused too, so the pass stops.
     """
 
     SEND_FAILED = "send_failed"
@@ -62,8 +46,9 @@ class OrderRef:
     The cloid is the key the venue's order record answers to. The oid and the
     ack time are for after the venue has dropped that record: it drops order
     records by count but keeps fills for years, so the fill history is read by
-    the ack's oid from the ack time (ADR-0011 inv 2). Both are ``None`` for a
-    saga whose ack never arrived. That saga has no fill history to consult.
+    the oid from the ack time (ADR-0011 inv 2). With no oid there is no fill
+    history to read. An oid can come without an ack time. The adapter then has no
+    start time for that read.
 
     The creation time is for before the ack. A cloid can name more than one
     venue order once an earlier life placed it too, and a read by cloid may
@@ -121,12 +106,14 @@ class ExternalOrderRef:
 class VenueOrderView:
     """One *successful* venue read for a cloid (``Exchange.fetch_order``).
 
-    Bundles the venue's order record (``status``; ``None`` when the venue
-    positively has no record) with that cloid's fill history, so the ADR-0011
-    open-orders-plus-fill-history cross-check is one read: a view with no
-    status and no fills is proof the order never landed. A read that *failed*
-    is never a view — ``fetch_order`` returns a ``VenueReadFailure`` for that
-    (inv 1: an outage must never read as "no record").
+    ``status`` is the venue's order record, or ``None`` when the venue has no
+    record. ``fills`` is that order's fill history (ADR-0011). A read that
+    *failed* is a ``VenueReadFailure`` and never a view (inv 1).
+
+    Fills with no status mean the venue dropped the record. An empty view alone
+    does not prove the order never landed. The place call may still be open
+    (#640), or the venue may have dropped an acked order's record. The reconciler
+    decides, from the saga's state.
     """
 
     status: OrderStatusReport | None
@@ -134,7 +121,8 @@ class VenueOrderView:
 
     @property
     def has_record(self) -> bool:
-        """Whether the venue knows this cloid at all — the resend gate (ADR-0008)."""
+        """Whether the venue knows this order at all, by its record or its fills
+        (ADR-0008)."""
         return self.status is not None or bool(self.fills)
 
 
@@ -164,39 +152,25 @@ class VenueOpenOrder:
 class VenuePositionState:
     """One position inside a successful venue account read, normalized.
 
-    ``signed_size`` carries the direction the venue reports it with — positive
-    long, negative short — where our own ledger keeps a magnitude and rides the
-    side on the saga.
+    ``signed_size`` is positive long and negative short.
 
     ``notional`` is valued at the venue's own mark at the read, and it is never
     negative. So ``notional / |signed_size|`` is that mark. The reconcile needs
     this: it clears a Tier-2 alert only at the venue's mark (#695, ADR-0040 §6).
 
-    ``isolated_collateral`` is the position's own locked bucket, and its
-    ``None`` is what says the position is **cross**: a cross position is backed
-    by the account pool and has no bucket of its own, while an isolated one
-    always has a positive number here. Its counterpart ``margin_used`` moves
-    with the mark on both modes, which is why it sits inside the divergence
-    band rather than being the same constant on both sides (ADR-0040 §3, as
-    corrected).
+    ``isolated_collateral`` is the position's own locked bucket. ``None`` means
+    the position is **cross**, backed by the account pool. ``margin_used`` moves
+    with the mark in both modes (ADR-0040 §3).
 
-    ``liquidation_price`` is the venue's own number read through rather than
-    recomputed, and its ``None`` is the **majority** case for a long, not a
-    corner: the venue omits the field whenever the price would be non-positive,
-    which happens once collateral is large relative to notional and is
-    structurally impossible for a short (ADR-0046 §6). Nothing may substitute a
-    value for it — a frozen absence beats a fabricated price (ADR-0034).
+    ``liquidation_price`` is the venue's own number. ``None`` is common for a
+    long: the venue leaves the field out when the price would be zero or negative
+    (ADR-0046 §6). Never put a computed value in its place (ADR-0034).
 
-    ``leverage`` is the venue's **stored setting** for the symbol, not a figure
-    derived from the position: the two travel together on the snapshot but only
-    one of them moves with the mark. It is what the post-boot drift check
-    compares against config (ADR-0044 §10), and it is carried here rather than
-    recovered downstream because nothing else on the row implies it — a leverage
-    change never re-margins an open position, so ``margin_used`` keeps whatever
-    leverage the position opened at. It has **no default**, on this class's own
-    terms: a defaulted pair would let a snapshot claim a setting no venue was
-    read for, and against the commonest config that fabrication reads as
-    agreement.
+    ``leverage`` is the venue's **stored setting** for the symbol. The drift check
+    compares it to config (ADR-0044 §10). It cannot be worked out from
+    ``margin_used``, because changing the setting never re-margins an open
+    position. It has **no default**, because the default would match the most
+    common config and hide a setting nobody read.
     """
 
     symbol: str
@@ -224,29 +198,18 @@ class VenuePositionState:
 class VenueAccountState:
     """One *successful* venue account read (``Exchange.fetch_account_state``).
 
-    The account-grain half of the reconcile's cross-check, already normalized:
-    every field is a ``domain`` quantity, and which venue field each came from
-    is the adapter's knowledge alone (ADR-0045 §3). A read that *failed* is
-    never a state — ``fetch_account_state`` returns ``None`` for that, the same
-    inv-1 guard ``VenueOrderView`` carries: an outage must never read as a flat
-    book.
+    The adapter alone knows which venue field each figure came from. A read that
+    *failed* is ``None`` and never a state, because an outage must never read as
+    a flat book (ADR-0011 inv 1).
 
-    ``cross_maintenance_margin`` is named for the **subset** it covers, not for
-    the quantity: the venue publishes maintenance margin over cross positions
-    only, so it cross-checks the cross subset while our own reported figure is a
-    Σ over every position (ADR-0046 §2.1). Isolated maintenance has no venue
-    counterpart at all. Free margin is deliberately *not* the venue's
-    withdrawable figure, which additionally deducts margin reserved by resting
-    orders — the normal state of a running engine, and a gap no tolerance
-    absorbs (ADR-0046 §2).
+    ``cross_maintenance_margin`` covers **cross positions only**, because the
+    venue publishes nothing for isolated ones (ADR-0046 §2.1). ``free_margin`` is
+    *not* the venue's withdrawable figure, which also deducts margin reserved by
+    resting orders (ADR-0046 §2).
 
     ``as_of_ts_ns`` is the venue's own clock when it composed these figures,
-    not the local clock when the read returned. A live first boot stamps the
-    genesis instant from it, and the funding gate compares that instant to
-    each payment's boundary, which is also venue time (#349). It has no
-    default for the same reason ``VenuePositionState.leverage`` has none: a
-    state that claims an instant no venue was read for would put genesis at
-    a time of the test's choosing.
+    not the local clock when the read returned. ``Account.ingest`` says why that
+    matters (#349). It has no default, so nobody can forget to read it.
 
     ``cash_quantum`` is the smallest cash unit the venue reports, such as
     ``0.000001`` for USDC to 6 decimals. The reconcile rounds both cash lines to
@@ -274,29 +237,17 @@ class VenueAccountState:
 
 
 class AccountModeVerdict(Enum):
-    """Whether the venue still reports the account in a mode whose account-grain
-    numbers this engine may heal toward (``Exchange.verify_account_mode``).
+    """Whether the account is still in a mode whose numbers the engine may heal
+    toward (``Exchange.verify_account_mode``, ADR-0046 §4).
 
-    The verdict and not the mode: which literals a venue accepts is venue
-    knowledge and stays in the adapter (ADR-0031), while what the caller has to
-    decide is whether the snapshot it just read still means what it meant at
-    boot (ADR-0046 §4).
+    - ``VERIFIED``: the venue answered with a mode the adapter accepts.
+    - ``CHANGED``: the venue answered with one it does not. Boot refuses such a
+      mode, so it changed since.
+    - ``UNREADABLE``: the read failed, timed out, or did not hold a mode.
 
-    Three values rather than a ``bool``, because the alert has to say **why** it
-    stopped: an operator told only that the mode is unverified cannot tell an
-    account somebody switched from one the engine could not reach.
-
-    - ``VERIFIED`` — the venue answered with a mode the adapter accepts.
-    - ``CHANGED`` — the venue answered with one it does not. In flight this is
-      always a change, since boot refused to start on anything else.
-    - ``UNREADABLE`` — the read failed, timed out, or came back a shape that is
-      not a mode at all.
-
-    The last two are one branch at every caller and stay two values here for the
-    record alone: an unverified mode is not evidence that it is unchanged, so
-    the guard fails closed on both (ADR-0046 §4's in-flight twin of §3's "never
-    assume standard on error"). Collapsing them into a single ``UNVERIFIED``
-    would cost nothing in control flow and lose the one thing an operator reads.
+    **A caller must refuse the heal on both of the last two.** An unread mode is
+    not proof that nothing changed. They stay apart only so the alert can tell the
+    operator which one happened.
     """
 
     VERIFIED = "verified"
@@ -311,9 +262,7 @@ class AccountModeVerdict(Enum):
 class _OrderTerms:
     """The terms every ``PlaceOrder`` carries, whatever its type.
 
-    Carries the engine-assigned ``cloid`` (the venue-facing identity) plus the
-    order parameters; unlike a ``Signal`` it carries no strategy sequence, and
-    unlike an ``Event`` it is never published on the bus.
+    The venue knows the order by the engine's ``cloid``.
 
     A ``reduce_only`` order may only shrink the account net. The venue shrinks
     it to the net or rejects it (ADR-0057).

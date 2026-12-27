@@ -15,18 +15,12 @@ _CLOID_BYTES = 16  # 128 bits, per Hyperliquid's cloid width.
 
 @dataclass(frozen=True, slots=True)
 class SignalId:
-    """The structured form of a ``signal_id`` — the one owner of its format.
+    """A ``signal_id``, ``{strategy_id}:{symbol}:{seq}``, as fields (ADR-0006).
 
-    A ``signal_id`` is the string ``{strategy_id}:{symbol}:{seq}`` (ADR-0006), and
-    it is the correctness key the whole saga and dedup are keyed on. This value
-    object owns *both* directions of that format: ``Signal.signal_id`` composes it
-    with ``render``, and every reader (seq high-water recovery, ADR-0016) recovers
-    the fields with ``parse``. Keeping compose and parse in one place is the point
-    — the wire form and the recovery read can never drift.
+    The saga and the dedup are keyed on this string. ``render`` writes it and
+    ``parse`` reads it back, so only this class knows the format.
 
-    ``seq`` and ``symbol`` are colon-free; only ``strategy_id`` may itself contain
-    a colon, so ``parse`` splits from the right (``rsplit``) and never a naive
-    left-to-right split that would misattribute such a ``strategy_id``.
+    Only ``strategy_id`` may contain a colon. So ``parse`` splits from the right.
     """
 
     strategy_id: str

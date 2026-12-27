@@ -1,15 +1,9 @@
 """The order-lifecycle saga record (ADR-0007 / ADR-0008).
 
-``Order.apply`` concentrates the crash-safety correctness argument into one
-unit-testable place with zero infrastructure: it is the sole authority for
-transition legality and for dedup. It is idempotent — a no-op on an event whose
-``event_id`` is already reflected, so at-least-once redelivery converges — and it
-raises ``InvariantViolation`` on an illegal transition rather than corrupting
-state (fail-fast, ADR-0014).
-
-The transition table is the full 9-state FSM: the happy path through ``LIVE``
-and ``PARTIALLY_FILLED``, the terminal taxonomy ``DENIED``/``REJECTED``/``FAILED``
-(ADR-0010), cancels, and the ghost-reconciliation resolutions.
+``Order.apply`` is the only place that decides whether a transition is legal and
+whether an event is a duplicate. An event already applied is a no-op, so
+redelivery is safe. An illegal transition raises ``InvariantViolation`` rather
+than corrupt the state (ADR-0014).
 """
 
 from collections.abc import Iterable
@@ -164,11 +158,10 @@ class Order:
 
     @property
     def applied_event_ids(self) -> frozenset[str]:
-        """The reflected ``event_id``s — the dedup set a ``Store`` round-trips.
+        """The ``event_id``s already applied. A ``Store`` must save and restore them.
 
-        Durable, unlike ``Position``'s identically-named set: this one is
-        bounded by a single order's fills and dies with the order, which is
-        precisely why ADR-0043 §4 rejects the same shape on the ledger row.
+        Durable, unlike ``Position``'s set. One order's fills bound its size
+        (ADR-0043 §4).
         """
         return frozenset(self._applied_event_ids)
 
@@ -205,16 +198,13 @@ class Order:
     def request_cancel(self, *, signal_id: str, ts_ns: int) -> bool:
         """Record cancel intent as a durable marker, **not** an FSM state (ADR-0026).
 
-        The order stays in its current state and can still fill — the cancel/fill
-        race is real, and a fill wins it. Returns ``True`` if this call set the
-        marker, ``False`` if it was a no-op (already requested, or terminal), so
-        the caller can skip a redundant cancel send. Idempotent: a re-emitted
-        ``CancelSignal`` keeps the first request's ``signal_id`` and timestamp.
+        The order keeps its state and can still fill, and a fill wins the race.
+        Returns ``True`` if this call set the marker. Returns ``False`` if the
+        order is terminal or already marked, so the caller sends no second cancel.
+        A repeated ``CancelSignal`` keeps the first ``signal_id`` and timestamp.
 
-        The cancel's own ``signal_id`` is retained so a restart recovers the seq
-        high-water-mark from the store and never re-issues a consumed cancel id
-        (ADR-0026, ADR-0016) — the ``PlaceSignal`` id lives in ``signal_id``, but
-        cancels have no other durable home.
+        The cancel's own ``signal_id`` is kept so a restart never reuses its seq
+        (ADR-0026, ADR-0016).
         """
         # Checked before any skip. It may become ``cancel_signal_id`` (#734).
         _seq_of(signal_id)
@@ -291,11 +281,10 @@ class Order:
     ) -> "Order":
         """Rebuild a checkpointed saga exactly as persisted (ADR-0008 recovery).
 
-        Restores the dedup set too, so a redelivered event that predates the
-        crash is still a no-op on the recovered saga. The ``cancel_requested``
-        marker and the cancel's ``signal_id`` round-trip so reconciliation can
-        resolve an ack-lost cancel and the seq high-water-mark stays intact after
-        a restart (ADR-0026).
+        The dedup set comes back too, so an event from before the crash is still a
+        no-op. The cancel marker and the cancel's ``signal_id`` come back so
+        reconciliation can resolve a cancel whose ack was lost, and no seq is
+        reused (ADR-0026).
         """
         order = cls(
             cloid=cloid,
@@ -326,9 +315,8 @@ class Order:
     def apply(self, event: OrderEvent) -> bool:
         """Advance the saga by ``event``; idempotent and transition-checked.
 
-        Returns ``True`` if the event advanced the saga, ``False`` if it was a
-        deduped no-op — so a caller can suppress the downstream publish of a
-        redelivered transition (at-least-once idempotency, ADR-0002).
+        Returns ``True`` if the event advanced the saga and ``False`` if it was a
+        duplicate, so the caller does not publish it again (ADR-0002).
         """
         if event.event_id in self._applied_event_ids:
             return False  # Already reflected — duplicate delivery is a no-op.
@@ -393,30 +381,16 @@ class Order:
     ) -> OrderFillEvent | None:
         """Account a raw fill and return the canonical event to publish, or ``None``.
 
-        The single home for fill accounting: it accumulates ``cum_qty``, selects
-        ``OrderFilled`` (fully filled) versus ``OrderPartiallyFilled`` (remainder
-        working), builds the canonical event from this order's own identity, and
-        delegates the transition to ``apply`` — the sole dedup and legality
-        authority. Returns ``None`` on a redelivered ``trade_id`` (a deduped
-        no-op) so the caller suppresses the duplicate publish; ``cum_qty`` can
-        never double-count.
+        It adds to ``cum_qty`` and picks ``OrderFilled`` or
+        ``OrderPartiallyFilled``. ``apply`` then does the dedup. Returns ``None``
+        for a ``trade_id`` already booked, so the caller publishes nothing.
 
-        ``fee`` is carried onto the event untouched. The venue that reported it
-        is its authority (ADR-0036), and unlike ``cum_qty`` there is nothing for
-        the saga to accumulate: the fee accrues on the ledger's own line, per
-        trade. Riding the same dedup is what keeps it from being charged twice.
+        ``fee`` goes onto the event unchanged (ADR-0036).
 
-        **A bookable fill moves a positive quantity**, stated here as well as on
-        ``Position.apply`` — not defence in depth, which ADR-0047 §3 refuses, but
-        that ADR's open case: the fill path crosses two aggregates and this is
-        the one it reaches first, so each states the rule its own operation
-        cannot proceed without. A non-positive quantity corrupts this side
-        independently — it accumulates into ``cum_qty``, which selects the
-        terminal, and it *spends the venue's ``trade_id``*. Refusing only at the
-        ledger leaves that id burned against a fill nobody booked, so the trade
-        coming back — corrected, or merely redelivered — dedups as an echo and is
-        dropped. Refused ahead of every mutation, the id stays unspent and the
-        real fill still books.
+        **A quantity of zero or less raises, before anything changes.**
+        ``Position.apply`` checks this too, but that is too late for the saga. The
+        ``trade_id`` would already be used up here, and the corrected fill would be
+        dropped as a duplicate (ADR-0047).
         """
         if quantity <= Decimal("0"):
             raise InvariantViolation(

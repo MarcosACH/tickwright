@@ -1,21 +1,13 @@
 """The event schema: frozen dataclasses with provenance-free idempotency keys.
 
-Every event is ``@dataclass(frozen=True, slots=True, kw_only=True)`` — immutable
-(never mutated after dispatch), cheap, stdlib-only, and keyword-constructed so
-the many-field lifecycle events stay readable and free of positional-argument
-soup (ADR-0025).
+Two properties carry the correctness rules. Both read only the event's own domain
+fields (ADR-0025):
 
-Two envelope accessors are load-bearing and implemented as pure properties over
-each event's own domain fields, so they are deterministic and provenance-free by
-construction (ADR-0025):
-
-* ``partition_key`` — the bus's ordering key. Every v1 event is symbol-scoped,
-  so it returns ``symbol``; a future account-scoped event overrides the property
-  without touching the bus (ADR-0003).
-* ``event_id`` — the dedup key, derived per event family (see the table in
-  ADR-0025). Because it reads only domain identity — never the ``reconciliation``
-  provenance flag — a reconciler-synthesized fill and a venue-pushed duplicate of
-  the same trade collapse to one id.
+* ``partition_key``: the bus's ordering key. It is ``symbol`` on every event except
+  ``Wake``, which is ordered per strategy (ADR-0003, ADR-0062).
+* ``event_id``: the dedup key, defined per event family in ADR-0025. It never reads
+  the ``reconciliation`` flag. So a fill the reconciler built and the venue's own
+  copy of the same trade share one id.
 """
 
 from dataclasses import dataclass
@@ -44,7 +36,7 @@ class Event:
 
     @property
     def partition_key(self) -> str:
-        """The bus's per-symbol ordering key. Implemented per family."""
+        """The bus's ordering key. Implemented per family."""
         raise NotImplementedError
 
 
@@ -87,33 +79,25 @@ class MarketTick(Event):
 class MarkTick(Event):
     """A symbol's **mark price**, the Tier-2 valuation input (ADR-0039).
 
-    Market data like ``MarketTick``, and it enters the same way — through the
-    ``MarketFeed`` — but it is not a trade: no ``size``, no ``aggressor_side``,
-    no trade id, and it is never a fill input. The ``PortfolioProjection`` caches
-    the latest one per symbol and recomputes every Tier-2 read from it; no
-    ``Strategy`` sees one (ADR-0039), which is why nothing here is a callback.
+    It enters through the ``MarketFeed``, but it is not a trade and never fills an
+    order. The ``PortfolioProjection`` values positions at the latest one per
+    symbol. No ``Strategy`` receives one.
 
-    **Provenance differs per deployment, compute does not.** Live carries the
-    venue's own mark (``activeAssetCtx.ctx.markPx``); paper and replay carry the
-    last-trade proxy, derived at the feed so the projection consumes one uniform
-    stream everywhere and holds no ``if live:`` for the mark.
+    Live carries the venue's own mark (``activeAssetCtx.ctx.markPx``). Replay
+    carries the last trade price instead.
     """
 
     symbol: str
     price: Decimal
     seq: int | None = None
-    """The feed's per-symbol source sequence, on a feed that needs one to keep
-    two marks apart. ``None`` on the live channel, whose receipt-time
-    ``ts_event`` already does; set on ``ReplayFeed``, where a recorded file may
-    hold several rows at one ``ts_event``."""
+    """The feed's per-symbol source sequence. ``ReplayFeed`` sets it, because a
+    file may hold several rows at one ``ts_event``. ``None`` on the live channel,
+    whose receipt time already tells two marks apart."""
 
     @property
     def event_id(self) -> str:
-        # Weak key (audit/log only, never a correctness key), ADR-0039: a mark is
-        # a latest-value, so nothing downstream dedups on this. The replay form
-        # carries ``seq`` for the same reason ``MarketTick``'s does — the file's
-        # instants are not unique — and the live form has no id to lean on the
-        # way ``MarketTick`` leans on the venue's ``tid``, only its own receipt.
+        # Weak key (audit/log only, never a correctness key), ADR-0039: only the
+        # latest mark matters, so nothing downstream dedups on this.
         if self.seq is None:
             return f"{self.symbol}:{self.ts_event}"
         return f"{self.symbol}:{self.ts_event}:{self.seq}"
@@ -130,22 +114,15 @@ class MarkTick(Event):
 class FundingAccrual(Event):
     """One boundary's periodic cash adjustment on a perp position (ADR-0037).
 
-    A first-class event rather than an internal adjustment, and the *only*
-    accounting input that is one: the fee got to be a read-model because it
-    rides an existing carrier — the fill — and funding has none. So it becomes
-    its own event rather than reinventing durable-keyed idempotent state outside
-    the taxonomy built for it (ADR-0025, ADR-0045 §1).
+    It is its own event because no fill carries funding (ADR-0045 §1).
+    ``PaperExchange`` generates it, and ``HyperliquidExchange`` ingests the
+    venue's reported payment unchanged.
 
-    One shape, both modes: ``PaperExchange`` **generates** it on the ``Clock``
-    cadence and ``HyperliquidExchange`` **ingests** the venue's reported payment
-    verbatim. ``amount`` is signed and mirrors ``userFunding.usdc`` — ``< 0``
-    paid, ``> 0`` received — so live transforms nothing and reconcile is a direct
-    field compare. The account applies ``cash += amount``.
+    ``amount`` has the sign of ``userFunding.usdc``: ``< 0`` paid, ``> 0``
+    received. The account applies ``cash += amount``.
 
-    ``boundary_ts_ns`` is the settlement instant the key is built on, distinct
-    from ``ts_event``: paper's is the epoch-aligned boundary, live's the venue's
-    own ``time``. A given account is either paper or live, so the two never need
-    to agree — only to dedupe within one account's stream.
+    ``boundary_ts_ns`` is the settlement instant, and the key is built on it. On
+    paper it is the epoch-aligned boundary. On live it is the venue's own ``time``.
     """
 
     account_id: str
@@ -155,25 +132,17 @@ class FundingAccrual(Event):
 
     @property
     def event_id(self) -> str:
-        """``{account}:{symbol}:funding:{boundary}`` — ADR-0037's key.
+        """``{account}:{symbol}:funding:{boundary}`` (ADR-0037).
 
-        ``amount`` is deliberately not in it. All three convergence paths can
-        re-deliver a boundary already applied — catch-up, live's reconcile
-        re-ingest, and a replay rerun — and the last re-derives the amount
-        against whatever price proxy that run reached, so keying on the money
-        would let a differently-priced re-derivation read as a second payment.
+        ``amount`` is left out on purpose. A replay rerun can compute the same
+        boundary at another price, and that must not read as a second payment.
         """
         return f"{self.account_id}:{self.symbol}:funding:{self.boundary_ts_ns}"
 
     @property
     def partition_key(self) -> str:
-        """The symbol, with account identity riding as a *property* of the event.
-
-        This is the resolution ADR-0003's account-scope caveat asked for: the
-        one account-qualified event in the taxonomy still orders per symbol,
-        because one process trades one account (ADR-0038) — so an account-scoped
-        partition would be a single key for the whole stream.
-        """
+        """The symbol, not the account. One process trades one account, so an
+        account key would put the whole stream on one key (ADR-0003, ADR-0038)."""
         return self.symbol
 
 
@@ -213,11 +182,8 @@ class Signal(Event):
 
     @property
     def signal_id(self) -> str:
-        """``{strategy_id}:{symbol}:{seq}`` — deterministic, replayable (ADR-0006).
-
-        Delegates to ``SignalId``, the single owner of the format (compose here,
-        parse in recovery), so the wire form has exactly one author.
-        """
+        """``{strategy_id}:{symbol}:{seq}``, the same after a replay (ADR-0006).
+        ``SignalId`` owns the format."""
         return SignalId(self.strategy_id, self.symbol, self.seq).render()
 
     @property
@@ -249,12 +215,9 @@ class PlaceSignal(Signal):
 class CancelSignal(Signal):
     """Intent to cancel the order placed by ``target_signal_id`` (ADR-0026).
 
-    A cancel is itself a fresh, replayable intent: it carries its **own** seq'd
-    ``signal_id`` (so a re-emitted cancel dedups like any other signal) plus
-    ``target_signal_id`` — the ``signal_id`` the strategy emitted for the order
-    it wants gone. The strategy references orders by the id it minted; the
-    ``ExecutionManager`` re-derives the target ``cloid`` (ADR-0006), keeping the
-    ``cloid`` derivation out of strategy code.
+    A cancel has its **own** ``signal_id``, so a re-emitted cancel dedups like any
+    other signal. The ``ExecutionManager`` derives the ``cloid`` from the target,
+    so strategy code never sees one (ADR-0006).
     """
 
     target_signal_id: str
@@ -275,11 +238,10 @@ class CancelAllSignal(Signal):
 class ExecutionReport(Event):
     """A raw venue fact emitted by an ``Exchange`` adapter (ADR-0015).
 
-    ``reconciliation`` is audit/provenance metadata (ADR-0011 inv 6): ``True``
-    on the synthetic replicas the ``Reconciler`` builds from a fetched
-    ``VenueOrderView``, ``False`` on venue-pushed reports. Excluded from every
-    ``event_id`` so both copies of the same fact collapse under dedup; the
-    ``ExecutionManager`` propagates it onto the ``OrderEvent`` it publishes.
+    ``reconciliation`` is audit metadata (ADR-0011 inv 6). It is ``True`` on a
+    report the ``Reconciler`` publishes and ``False`` on one from the adapter. No
+    ``event_id`` reads it, so both copies of one fact dedup to one. The
+    ``ExecutionManager`` copies it onto the ``OrderEvent`` it publishes.
     """
 
     cloid: str
@@ -295,13 +257,9 @@ class ExecutionReport(Event):
 class OrderStatusReport(ExecutionReport):
     """A raw status fact: the venue reports the order's state (ADR-0025).
 
-    The status half of the report split — the reconciler reads open-orders
-    (status) and fill-history (fills) separately (ADR-0011 inv 4). ``status``
-    is the venue's adjudication mapped into the saga vocabulary; the key is
-    the same single-entry-per-state ``{cloid}:{state}`` as the ``OrderEvent``
-    the ``ExecutionManager`` turns it into. ``reason`` is optional venue-supplied
-    detail for a negative status (e.g. a ``post_only`` rejection); it is
-    metadata, excluded from ``event_id``.
+    ``status`` is the venue's answer in the saga's own states. Fills travel apart,
+    as ``FillReport`` (ADR-0011 inv 4). ``reason`` is optional venue detail for a
+    negative status, such as a ``post_only`` rejection. ``event_id`` leaves it out.
     """
 
     status: OrderState
@@ -317,17 +275,9 @@ class OrderStatusReport(ExecutionReport):
 class FillReport(ExecutionReport):
     """A raw fill fact: the venue reports ``trade_id`` filled ``quantity`` @ ``price``.
 
-    ``fee`` is what that trade cost, signed — ``> 0`` debited, ``< 0`` a maker
-    rebate credited — and settled in USDC, left implicit per ADR-0029's bare-
-    ``Decimal`` money convention. The producing ``Exchange`` is its authority:
-    paper computes it from the spec's rates at the fill boundary, live reads the
-    venue's own reported figure and refuses a fill settled in another token. One
-    fee per ``trade_id``, so a redelivered or reconciler-synthesized copy
-    collapses under ``event_id`` and can never accrue twice (ADR-0036).
-
-    Defaulted to zero, as ``reconciliation`` above is: a frictionless venue
-    charges nothing, and every construction site that predates fees keeps
-    reporting exactly what it did.
+    ``fee`` is what that trade cost, in USDC (ADR-0029). ``> 0`` is a cost and
+    ``< 0`` is a maker rebate. Paper computes it from the spec's rates. Live reads
+    the venue's own figure and refuses a fill settled in another token (ADR-0036).
     """
 
     trade_id: str
@@ -367,9 +317,7 @@ class OrderRefusedReport(ExecutionReport):
 class OrderEvent(Event):
     """A canonical saga transition published by the ``ExecutionManager``.
 
-    ``reconciliation`` is audit/provenance metadata only (ADR-0011 inv 6); it is
-    deliberately excluded from ``event_id`` so synthetic and venue-pushed copies
-    of the same transition collapse.
+    ``reconciliation`` is audit metadata, as on ``ExecutionReport``.
     """
 
     cloid: str
@@ -424,16 +372,12 @@ class OrderLive(OrderEvent):
 class OrderFillEvent(OrderEvent):
     """The fill-family shape: a fill keyed on ``trade_id`` (ADR-0025).
 
-    ``event_id`` is ``{cloid}:fill:{trade_id}`` — a correctness key: a
-    redelivered or reconciler-synthesized copy of the same trade collapses to
-    one id, so ``cum_qty`` can never double-count.
+    ``event_id`` is a correctness key. Every copy of one trade has the same id, so
+    ``cum_qty`` and ``fee`` can never count twice.
 
-    ``fee`` is the reporting venue's figure, propagated from the ``FillReport``
-    rather than derived here: the ``Exchange`` is its authority, and the same
-    dedup key that protects ``cum_qty`` protects it from accruing twice. It is
-    **per trade, never cumulative** — unlike ``cum_qty`` beside it — because the
-    ledger line it feeds accumulates on the account, so a running total here
-    would be summed a second time (ADR-0036).
+    ``fee`` comes unchanged from the ``FillReport``. It is **per trade, never
+    cumulative**, unlike ``cum_qty``, because the ledger does the summing
+    (ADR-0036).
     """
 
     trade_id: str
@@ -520,16 +464,13 @@ class OrderFailed(OrderEvent):
 def publishable_event_types() -> tuple[type[Event], ...]:
     """The leaves of the ``Event`` tree, sorted by name.
 
-    The leaves are exactly the families that get built and published. The
-    interior nodes (``Signal``, ``ExecutionReport``, ``OrderEvent``, ...) are
-    bases, and some leave a key derivation to their leaves. Anything that must
-    hold for every event on the wire (a codec, a key gate) walks this list, so
-    a new family is covered the day it exists.
+    Only the leaves are built and published. Anything that must hold for every
+    event on the wire, such as a codec, walks this list. So it covers a new family
+    at once.
 
-    Read from the module namespace, not ``__subclasses__()``: ``slots=True``
-    recreates each class, and the abandoned pre-slots originals linger in
-    ``__subclasses__()`` until GC. The namespace and ``__bases__`` only ever
-    hold the final class objects.
+    Read from the module namespace, not ``__subclasses__()``. ``slots=True``
+    recreates each class, and the old originals stay in ``__subclasses__()`` until
+    garbage collection.
     """
     classes = [
         obj
@@ -548,43 +489,19 @@ class ReconciliationFill:
     """One Tier-1 size heal: the fill the account cycle books to close a gap
     between the ledger's net and the venue's (ADR-0034).
 
-    **Not a bus event**, deliberately, and the distinction is ADR-0045 §1's: the
-    catalog that closes is the *bus* catalog, and this never reaches the bus.
-    The account cycle folds it straight into the projection and checkpoints it,
-    exactly as ``LedgerChange`` travels — publishing it would put a fact on a
-    second channel with no subscriber to read it. It is an ``OrderFillEvent``'s
-    peer only where ``Position.apply`` consumes them, which is the whole of what
-    "the same idempotent ``apply()`` path" means.
+    **Not a bus event** (ADR-0045 §1). The cycle applies it straight to the ledger
+    and checkpoints it. It is **not an order** either. The venue reports positions
+    and never which order made them, so there is no cloid, signal or saga.
 
-    It is also **not an order**, which is why it shares no base class with one.
-    There is no cloid, no signal and no saga behind it: ``clearinghouseState``
-    reports positions, never trades, so what the cycle knows is that the account
-    holds a size it cannot account for — not which order put it there.
-
-    Two of the differences that follow are the type's whole shape:
-
-    * **``strategy_id`` is fixed at ``None``** — the reserved unattributed
-      partition (ADR-0038) — and it is a ``ClassVar`` so no caller can supply
-      another. The venue has no per-strategy truth, so attributing foreign flow
-      to whichever strategy owns the symbol would corrupt that strategy's PnL
-      *and* let its close-my-position logic act on exposure it never opened.
-      Making it unconstructable is what turns "per-strategy attribution is never
-      reconciled" from a rule a producer honours into one it cannot break.
-    * **``side`` is a field**, where ``OrderFillEvent`` deliberately makes it
-      ride the saga. That rule exists because an order carries the direction and
-      the fill carries the trade; here there is no order, so the direction has
-      nowhere else to ride and the quantity stays a magnitude.
-
-    ``fee`` is likewise fixed at zero: the venue's own fees are already inside
-    the cash line this heal is correcting *toward*, so charging one here would
-    debit them a second time.
-
-    ``event_id`` is stamped with the cycle's own ``ts_ns`` rather than derived
-    from the divergence's figures. Content-keying looks more idempotent and is
-    the trap: the same drift recurring a month later would collapse onto the
-    first heal's id and never be booked at all. Stamping the cycle instead
-    collapses a *retried* cycle — the case idempotency is actually for — and
-    still books a genuinely new divergence.
+    * ``strategy_id`` is fixed at ``None``, the unattributed partition (ADR-0038).
+      It is a ``ClassVar``, so no caller can set it. Giving this flow to a strategy
+      would corrupt its PnL. The strategy could also close exposure it never opened.
+    * ``side`` is a field, because no saga holds the direction. ``quantity`` is
+      never negative.
+    * ``fee`` is fixed at zero. The venue's fees are already in the cash line the
+      heal corrects toward, so a fee here would count twice.
+    * ``event_id`` uses the cycle's ``ts_ns``, never the figures. A retried cycle
+      dedups. The same drift a month later is a new heal and must be booked.
     """
 
     symbol: str
@@ -604,23 +521,11 @@ class ReconciliationFill:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CashCorrection:
     """One Tier-1 cash heal: the figure the account cycle corrects the collateral
-    line **to** (ADR-0034, ADR-0042 §4's standing exception).
+    line **to** (ADR-0034, ADR-0042 §4).
 
-    ``ReconciliationFill``'s sibling at the account grain, and it is not a fill
-    because there is nothing to book: the venue publishes no cash line, so what a
-    cycle knows is the balance its snapshot *implies* — never a movement that
-    produced it. Modelling it as a signed adjustment would invent a
-    ``CashAdjustment`` event ADR-0042 §4 explicitly rejects, and would have to be
-    computed against a cash line the same cycle's size heals are still moving.
-
-    So it carries a **target**, and the whole idempotency argument follows from
-    that: re-applying it assigns the same figure again. The ``event_id`` is
-    provenance rather than a key, stamped with the cycle's ``ts_ns`` for
-    ``ReconciliationFill``'s reason — a content key would collapse the same drift
-    recurring later onto the first heal's id and never correct it.
-
-    Account grain, so there is no symbol on it: the account has one collateral
-    pool, and open PnL is not attributable to it (ADR-0041 §2).
+    It carries a **target**, not a signed adjustment. Applying it again sets the
+    same figure, so it needs no dedup. ``event_id`` only says which cycle made it.
+    ``Account.correct_cash`` says why a delta would be wrong.
 
     The target is the venue's **net cash**, not its cash line (#582). A venue
     may round its cost basis, and its cash line carries that rounding. The heal

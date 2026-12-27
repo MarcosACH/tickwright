@@ -41,6 +41,9 @@ chain on **one partition**: a **single `tickwright.events` topic keyed by `event
 and a configurable partition count (partitions serve ordering here, not throughput). Consumers
 deserialize via the boundary codec (ADR-0025) and dispatch by concrete type.
 
+**(Corrected by ADR-0062:** `partition_key` is the symbol on every event except `Wake`, where it is the
+`strategy_id`. A wake-up is outside the tick-to-fill chain, so that chain stays on one partition.**)**
+
 **Instance isolation (invariant).** Process-per-venue **and per-account** (ADR-0031, ADR-0038)
 makes the topic name, the consumer-group id, and the store location (ADR-0019) **per-process
 configuration** — two engine processes must never share any of the three. A shared topic would have
