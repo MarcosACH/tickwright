@@ -152,9 +152,10 @@ class NamedEvent(StrEnum):
     ACCOUNT_RECONCILE_FROZEN = "account.reconcile_frozen"
     # One Tier-1 heal that was booked (ADR-0034). ``ledger`` and ``venue`` are the
     # two sides before the heal. ``symbol`` is ``None`` for a cash heal.
-    # ``event_id`` is the key the heal was applied under, so it finds the booked
-    # change in the store. A finding that was not healed logs nothing here. It is
-    # counted on ``account.reconciled``.
+    # ``event_id`` is the key the heal was applied under. It says which pass made
+    # the heal. The store does not keep it, so this line is the only record of the
+    # heal. A finding that was not healed logs nothing here. It is counted on
+    # ``account.reconciled``.
     ACCOUNT_HEALED = "account.healed"
     # A cash heal was refused, because the venue's account abstraction mode is not
     # verified (ADR-0046 §4). Cash is no longer corrected. Position heals go on.
@@ -182,14 +183,18 @@ class NamedEvent(StrEnum):
 
     # A live request got no usable answer (``HyperliquidExchange``). Either the
     # transport failed and the outcome is unknown, or the body could not be
-    # parsed. Neither is venue truth (ADR-0011 inv 1), so no report is emitted.
-    # Reconcile resolves an in-flight order later (ADR-0008 rule 2).
+    # parsed. Neither is venue truth (ADR-0011 inv 1), so no order status is
+    # reported. Reconcile resolves an in-flight order later (ADR-0008 rule 2). A
+    # placement whose send failed also publishes an ``OrderRefusedReport``, which
+    # moves no saga (ADR-0056).
     # ``request`` names the venue request, such as ``place`` or ``userFills``.
     # ``cloid`` is ``None`` when the request has no order.
     EXCHANGE_REQUEST_FAILED = "exchange.request_failed"
     # The venue refused a whole action at HTTP 200, for a bad nonce, a bad
     # signature or a rate limit (``HyperliquidExchange``). It judged no order, so
-    # no report is emitted and reconcile resolves the order (ADR-0008 rule 2).
+    # no order status is reported and reconcile resolves the order (ADR-0008 rule
+    # 2). A refused placement also publishes an ``OrderRefusedReport``, which moves
+    # no saga (ADR-0056).
     # ``oid`` is the order's venue id where it has one. A hand-placed order has no
     # cloid, so ``oid`` is the only thing that names it.
     EXCHANGE_ACTION_REJECTED = "exchange.action_rejected"
