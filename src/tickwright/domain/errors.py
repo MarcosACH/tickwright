@@ -161,6 +161,6 @@ class VenueSubscriptionUnreachable(InvariantViolation):
     startup budget ran out (ADR-0024 step 4, #300).
 
     The boot opens this socket itself. Inside the run loop a refused connect is
-    retried forever, so the engine would reach ``RUNNING`` without a stream it
+    retried forever. The engine would then reach ``RUNNING`` without a stream it
     needs, and nothing would say so. Nothing was written when this is raised.
     """
