@@ -84,9 +84,10 @@ Consumed by `/code-review` (any regression is BLOCKING) and `/tdd` (a refactor m
 4. **Rejections are explicit events.** A placed-but-rejected order surfaces as its taxonomy
    terminal (`DENIED` / `REJECTED` / `FAILED`), propagated as an event — never a silent
    `return None`. (ADR-0010)
-5. **Per-symbol ordering end-to-end.** Events are keyed by symbol; one symbol's causal chain
+5. **Per-symbol ordering end-to-end.** Events are keyed by symbol, except `Wake`, which is keyed by
+   strategy. One symbol's causal chain
    stays on a single ordered timeline, and a mismatched routing key must not silently drop or
-   misdirect events. Cross-symbol ordering is never relied upon. (ADR-0003, ADR-0023)
+   misdirect events. Cross-symbol ordering is never relied upon. (ADR-0003, ADR-0023, ADR-0062)
 6. **Deterministic paper exchange.** Fills and rejections are reproducible from the same input
    sequence and clock; all time flows through the injected `Clock`. (ADR-0012, ADR-0005)
 7. **Account exclusivity.** One process trades exactly one account, and an account is owned by

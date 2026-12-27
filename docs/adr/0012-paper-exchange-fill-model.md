@@ -53,3 +53,6 @@ books such a fill on the rebuilt order. Every event is keyed by symbol, so the f
 any new tick on that symbol. Paper reads the fill number from the trade id. It books only a number
 past its count, so its own fills and fills the saga already booked are never booked twice.
 **)**
+
+**(Corrected by ADR-0062:** not every event is keyed by symbol. `Wake` is keyed by strategy. Fills and
+ticks are still keyed by symbol, so the redelivered fill still arrives before any new tick.**)**
