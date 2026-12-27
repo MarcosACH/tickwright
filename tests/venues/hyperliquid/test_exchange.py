@@ -1460,10 +1460,10 @@ def test_fetch_order_keeps_a_record_placed_within_the_skew_allowance() -> None:
 
 
 def test_fetch_order_returns_an_empty_view_when_the_venue_has_no_record() -> None:
-    # unknownOid is a *successful* read: positive proof the order never landed
-    # (the ADR-0008 resend gate), categorically different from a failed read.
-    # With no oid on the ref the ack never arrived, so there is no fill
-    # history to consult and no second request goes out (ADR-0011 inv 4).
+    # unknownOid is a *successful* read: the venue holds no record. With no oid on
+    # the ref, that is proof the order never landed (the ADR-0008 resend gate).
+    # There is no oid to read fills by, so no second request goes out (ADR-0011
+    # inv 4).
     post = FakeExchangeApi({"orderStatus": {"status": "unknownOid"}})
     view = asyncio.run(fetch_view(post, UNACKED_REF))
 

@@ -352,9 +352,9 @@ class HyperliquidExchange:
                 )
             case _Filled(oid=oid, total_sz=total_sz):
                 # The ack goes out before the fills read. The saga keeps the oid from
-                # the LIVE ack, and the fill history answers to nothing else once the
-                # venue drops the order record (ADR-0011 inv 2). So if the fills read
-                # fails, reconcile can still heal by the oid (#328).
+                # the LIVE ack. Once the venue drops the order record, the fill history
+                # answers to nothing else (ADR-0011 inv 2). So if the fills read fails,
+                # reconcile can still heal by the oid (#328).
                 await self._ack(order, oid=oid)
                 # The answer carries no trade ids. A made-up one would double-count
                 # against reconciliation under the {cloid}:fill:{tid} dedup, so the
