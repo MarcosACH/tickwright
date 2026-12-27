@@ -108,8 +108,9 @@ class EngineConfig:
 def _first_leaf(exc: BaseException) -> BaseException:
     """The fault itself, out of the ``ExceptionGroup`` a ``TaskGroup`` wraps it in.
 
-    A fault from the inline boot arrives raw, and one from a supervised task
-    arrives wrapped. ``engine.faulted`` names both the same way (#338). The first
+    A fault from ``_start_sequence`` arrives raw. One from ``_finish_boot`` or a
+    supervised task arrives wrapped, because both run inside the group
+    (ADR-0024). ``engine.faulted`` names them all the same way (#338). The first
     leaf is the exception that aborted the group.
     """
     while isinstance(exc, BaseExceptionGroup):
@@ -213,8 +214,8 @@ class Engine:
     def fault(self) -> Exception | None:
         """The exception that faulted the run, or ``None`` while it has not.
 
-        The exit code and the log do not name the refusal in a form code can act
-        on, so the exception is kept for whoever holds the engine.
+        Code cannot act on the exit code or the log, because neither gives it the
+        exception. So it is kept here for whoever holds the engine.
         """
         return self._fault
 

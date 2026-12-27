@@ -13,6 +13,8 @@ Each write verb owns an order that a caller could silently get wrong:
   (``checkpoint_fill``)
 - **a heal**: the same three steps, one transaction for the whole cycle
   (``checkpoint_heal``)
+- **a flatten leftover**: the same three steps, one transaction for every
+  partition it moves (``checkpoint_leftover``, ADR-0054)
 - **funding**: check the durable mark, then one transaction that moves the mark
   and the cash line together (``checkpoint_funding``)
 - **any other transition**: store first, then project (``checkpoint``)
@@ -92,10 +94,11 @@ class Checkpointer:
     def portfolio(self) -> PortfolioProjection:
         """The accounting read-model, lent for reads.
 
-        Two writes go straight to it: opening the account row at the barrier
-        (``LedgerReconciliation``) and taking a ``MarkTick`` (``Engine``). Each is
-        one write to one read-model, with no order inside it to get wrong. A
-        write that has such an order belongs on a verb here."""
+        Some writes go straight to it. ``LedgerReconciliation`` opens the account
+        row at the barrier and takes the venue's liquidation prices. ``Engine``
+        takes each ``MarkTick``. Each is one write to one read-model, with no
+        order inside it to get wrong. A write that has such an order belongs on a
+        verb here."""
         return self._portfolio
 
     def pre_trade_reading(self, symbol: str, side: Side, *, strategy_id: str) -> PreTradeReading:

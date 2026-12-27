@@ -193,8 +193,8 @@ class Reconciler:
         # orders back and cancels a stray one (ADR-0063).
         self._exchange = exchange
         # Read for one thing only: the list of every order resting in the
-        # account. A terminal saga has no per-order read left, so the list is
-        # the only way to see an order the venue still works for it (ADR-0063).
+        # account. A terminal saga has no per-order read left. So only the list
+        # can show an order the venue still works for it (ADR-0063).
         self._account = account
         self._cache = cache
         # Required, not defaulted. The runner paces the cadences off the same
