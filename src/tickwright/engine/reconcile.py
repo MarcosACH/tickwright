@@ -1,41 +1,29 @@
-"""``Reconciler`` — the correctness net against the venue (ADR-0009/0011).
+"""``Reconciler``: the correctness net against the venue (ADR-0009/0011).
 
-Two phases, one healing discipline. *Startup* (recovery step 3): after the
-``Cache`` is rebuilt from the ``Store``, every non-terminal saga is reconciled
-against venue truth by cloid **before anything can be placed** — as one step of
-the ``StartupBarrier``, which owns the retry-then-fault policy and the ordering
-against the account materialisation that precedes it (``barrier.py``).
-*Continuous*: two cycles thereafter — a fast in-flight check resolving
-``SUBMITTED`` orders that never acked, and a slower open-order/ghost reconcile
-in which only continuous absence across the grace window (with a fill-history
-cross-check on every read) resolves a resting order terminally. The open-order
-cycle then lists the account's open orders and cancels any the venue still
-works under a terminal saga, a stray order (ADR-0063).
+*Startup*: one pass over every non-terminal saga, as a step of the
+``StartupBarrier``, **before anything can be placed**. *Continuous*: a fast
+in-flight cycle resolves ``SUBMITTED`` orders that never acked. A slower
+open-order cycle resolves resting orders the venue no longer has. It then cancels
+any stray order, one the venue still works under a terminal saga (ADR-0063).
 
-**The grace window is not a runtime-only rule** (ADR-0011 inv 3, as amended):
-startup puts an absent resting order to the same ``GhostGate``, so boot *arms*
-the window rather than concluding on it. Boot has the least standing to call an
-order gone — a restart moments after a placement ack reads a venue whose record
-has not propagated — and it has the least to work with, since ``Cache.rebuild``
-clears event recency and leaves grace as its only guard. The pass still reports
-success: the read succeeded, only the verdict is deferred, and freezing instead
-would spend the whole window and then fault startup over one absent order. Each
-heal is a
-``reconciliation``-flagged synthetic replica of a raw venue fact, published on
-the bus and routed through the ``ExecutionManager`` — the one saga writer — so
-dedup by ``event_id`` and ``trade_id`` makes every pass idempotent: re-running
-converges.
+A read goes by the saga's oid once it holds one, and by cloid before that
+(ADR-0011 inv 2).
 
-A failed venue read (``fetch_order`` → a ``VenueReadFailure``) freezes: it
-reports failure, emits ``reconcile.frozen``, and heals nothing it could not
-prove — an outage must never read as "all orders vanished" (ADR-0011 inv 1).
-**How much freezes turns on which failure it is** (ADR-0049): a failed *send*
-stops the whole pass, since the venue may be unreachable and every order behind
-this one would pay a request timeout to learn the same; an unreadable *body*
-comes from a venue that is up and answering, so it skips only its own order —
-against a per-cloid time budget. When the body stays unreadable for all of it,
-the engine faults. It never invents a terminal state for an order whose body
-was never read.
+Each heal is a synthetic report with ``reconciliation`` set. It goes on the bus to
+the ``ExecutionManager``, the one saga writer, which dedups it. So a pass can run
+again and converge.
+
+The freeze rules:
+
+- **A failed read heals nothing** (ADR-0011 inv 1). An outage must never read as
+  "all orders vanished". The pass emits ``reconcile.frozen``.
+- **A failed send or a rate limit stops the pass.** Every read behind it would
+  fail the same way (ADR-0049, ADR-0056).
+- **An unreadable body skips only its own order.** If it stays unreadable for
+  the whole time budget, the engine faults. It never invents a terminal state for
+  an order it could not read.
+- **One absent read never ends a resting order**, at boot no less than in flight.
+  Only continuous absence across the grace window does (ADR-0011 inv 3).
 """
 
 from collections.abc import Awaitable, Callable, Iterable
@@ -68,9 +56,8 @@ from .absence import ConsecutiveMisses, GraceWindow
 from .cache import Cache
 from .ghost_gate import GhostGate, GhostVerdict
 
-# The per-cadence state filters gating which sagas each continuous cycle reads.
-# Startup filters nothing — it reconciles every non-terminal saga. The open-order
-# cycle reads the domain's ``WORKING_STATES``.
+# The sagas the in-flight cycle reads. The open-order cycle reads the domain's
+# ``WORKING_STATES``, and startup reads every non-terminal saga.
 _INFLIGHT_STATES = frozenset({OrderState.SUBMITTED})
 
 # The one key in the open-order list's unreadable span. The span is keyed
@@ -79,12 +66,12 @@ _LIST_KEY = "open_orders"
 
 
 class _FreezeScope(Enum):
-    """How much of a pass one failed read froze (ADR-0049) — the ``scope`` field
-    on ``reconcile.frozen``.
+    """How much of a pass one failed read froze (ADR-0049). It is the ``scope``
+    field on ``reconcile.frozen``.
 
-    ``CYCLE`` is the whole remaining worklist: the venue did not answer, so
-    nothing behind this order was read. ``ORDER`` is this order alone: the venue
-    answered, unreadably, and every order behind it reconciled normally.
+    ``CYCLE``: nothing after the failed read was read. The send failed, the venue
+    refused it for the IP limit, or the open-order list was unreadable.
+    ``ORDER``: only this order's body was unreadable. The pass goes on.
     """
 
     CYCLE = "cycle"
@@ -110,47 +97,26 @@ class PassResult(Enum):
 class ReconcileConfig:
     """Timing knobs for the continuous loops (ADR-0011 defaults).
 
-    Construction enforces the timing invariant (ADR-0008/0011 rule 7): the
-    in-flight retry budget — ``inflight_interval_seconds`` ×
-    ``inflight_max_attempts`` — stays strictly under ``ghost_grace_seconds``,
-    so no runtime path ever holds a config under which an order still being
-    retried could be ghosted as missing.
+    Construction enforces two bounds (ADR-0011 inv 7):
 
-    ``unreadable_grace_seconds`` is the per-cloid budget of ADR-0049: how long
-    one order's body may be *continuously* unreadable before the condition is
-    taken as durable and escalated. It is a **span and not a read count**
-    because the question it answers — has waiting been tried? — is answered in
-    time, while the number of reads inside any given wait is set by whoever is
-    driving. The three drivers disagree wildly: the in-flight cadence polls
-    every 5s, the open-order cadence every 30s, and the ``StartupBarrier``
-    re-drives on capped exponential backoff. Counted in reads, the same three
-    answers bought 10 seconds of waiting on the in-flight cadence, 60 on the
-    open-order one, and about 3 at boot — where they quietly overruled the
-    operator's configured startup window (ADR-0049 §4.1 tabulates it).
+    - The in-flight budget, ``inflight_interval_seconds`` ×
+      ``inflight_max_attempts``, stays under ``ghost_grace_seconds``. So an order
+      still being retried is never ghosted.
+    - ``recent_order_protection_seconds`` stays under it too. It only delays the
+      start of the grace window, so it must not outlast it.
 
-    It is deliberately outside the timing invariant below — a skipped order is
-    never counted absent, so this span cannot race the ghost grace window the
-    way the in-flight retry budget could.
+    ``recent_order_protection_seconds``: the ghost check skips an order whose last
+    saga event is newer than this. The venue may not show a just-acked order yet
+    (ADR-0011 inv 3).
 
-    ``recent_order_protection_seconds`` is the second clause of ADR-0011 inv 3:
-    the ghost cycle skips a resting order whose last saga event is fresher than
-    this, so a just-acked order the venue's open-orders snapshot has not yet
-    propagated is never raced onto the ghost path. Construction also holds it
-    strictly under ``ghost_grace_seconds`` — the protection pre-filter is a brief
-    shield that defers the *start* of the grace measurement, so it must not
-    outlast the measurement it precedes.
+    ``unreadable_grace_seconds``: how long one order's body may stay unreadable
+    before the engine faults. It is a time and not a read count, because its
+    callers read at very different rates (ADR-0049 §4.1). It has no bound against
+    the grace window, because a skipped order is never counted absent.
 
-    ``account_interval_seconds`` paces the **account** grain's live-only cycle
-    (ADR-0034). It is here rather than on that cycle's own config because it is
-    a *pacing* knob and pacing is the runner's: the runner resolves one config
-    and drives every continuous cadence off it, so a second home for one
-    interval would leave two of the three somewhere the third is not. What
-    belongs to ``LedgerReconciliation`` is the band it judges with, not the
-    deadline something else wakes it on. Slower than either order cadence by
-    design — the anchor is one account snapshot carrying every symbol, so the
-    cycle's venue cost does not scale with the book — and outside the timing
-    invariant below for the plainer reason that it shares no term with it:
-    nothing at this grain is ever ghosted.
+    ``account_interval_seconds``: the pace of the live-only account cycle
+    (ADR-0034). It sits here because the runner paces every cadence off this one
+    config.
     """
 
     inflight_interval_seconds: float = 5.0
@@ -223,34 +189,24 @@ class Reconciler:
     ) -> None:
         self._bus = bus
         self._clock = clock
-        # The **cloid** anchor and not the whole ``Exchange``: this cycle reads
-        # back what the manager sent, on the same grain and the same key
-        # (ADR-0034). It also cancels a stray order on it (ADR-0063).
+        # The order anchor and not the whole ``Exchange`` (ADR-0034). It reads
+        # orders back and cancels a stray one (ADR-0063).
         self._exchange = exchange
         # Read for one thing only: the list of every order resting in the
-        # account. A terminal saga has no per-cloid read left, so the list is
-        # the only way to see an order the venue still works for it (ADR-0063).
+        # account. A terminal saga has no per-order read left. So only the list
+        # can show an order the venue still works for it (ADR-0063).
         self._account = account
         self._cache = cache
-        # Required, not defaulted: the Engine resolves the one ReconcileConfig
-        # and paces the cadence loops off the same intervals — a second default
-        # here could drift the pacing apart from the judging.
+        # Required, not defaulted. The runner paces the cadences off the same
+        # config, and a second default here could drift from it.
         self._config = config
-        # Continuous-cycle absence bookkeeping (ADR-0011 inv 3/7), both deliberately
-        # in-memory — a restart resets them, and the startup pass re-proves
-        # everything against venue truth anyway (ADR-0009). The in-flight retry
-        # budget counts consecutive missed reads; the ghost gate owns inv 3 in full
-        # — the recent-order protection pre-filter in front of the grace window —
-        # so the "is it a ghost yet?" timing rule lives in one place.
+        # All in memory. A restart resets them, and the startup pass checks every
+        # saga against the venue again (ADR-0009). The first counts missed
+        # in-flight reads (ADR-0011 inv 7).
         self._inflight_run = ConsecutiveMisses(limit=self._config.inflight_max_attempts)
-        # The third run of the same shape, and the one that judges the *read*
-        # rather than what it found (ADR-0049): how long one cloid's body has
-        # been continuously unreadable, restarted by any read that came back
-        # readable. A failed send neither arms nor restarts it — an outage is no
-        # evidence either way about a body nobody received. Measured in time and
-        # not in reads because its three drivers poll six times apart and the
-        # barrier not on a cadence at all, so a read count would mean a
-        # different amount of waiting under each of them (ADR-0049 §4).
+        # How long one order's body has been unreadable (ADR-0049). Any readable
+        # read restarts it. A failed send does neither, because it says nothing
+        # about a body nobody received.
         config = self._config
         unreadable_span_ns = duration_ns(
             config.unreadable_grace_seconds, name="unreadable_grace_seconds"
@@ -275,34 +231,26 @@ class Reconciler:
         self._externals_logged: set[str] = set()
 
     async def reconcile_startup(self) -> bool:
-        """One mass-rebuild pass over every non-terminal saga; ``True`` on success.
+        """One pass over every non-terminal saga. ``True`` once all were read.
 
-        ``False`` means a venue read failed and the pass froze — the caller
-        (the ``StartupBarrier``, which holds the retry-then-fault policy this
-        step shares with the account materialisation ordered ahead of it)
-        retries; nothing was guessed in the meantime.
+        ``False`` means a venue read failed, and nothing was guessed. The
+        ``StartupBarrier`` retries it, then faults.
         """
         return await self._drive("startup", None, self._adopt) is PassResult.PROVED
 
     async def reconcile_inflight(self) -> PassResult:
         """The fast continuous cycle: resolve ``SUBMITTED`` orders that never
-        acked — the riskiest "did it land?" path (ADR-0011). Anything but
-        ``PROVED`` means a venue read failed and the cycle froze.
+        acked (ADR-0011). Anything but ``PROVED`` means a venue read failed.
         """
         return await self._drive("inflight", _INFLIGHT_STATES, self._resolve_inflight)
 
     async def reconcile_open_orders(self) -> PassResult:
-        """The slow continuous cycle: resting orders and ghosts (ADR-0011).
+        """The slow continuous cycle: resting orders, ghosts and strays (ADR-0011).
 
-        An order whose venue record is gone becomes a ghost candidate; only
-        **continuous** absence across the grace window resolves it terminally,
-        and every read doubles as the fill-history cross-check — a vanished
-        order may have filled. Anything but ``PROVED`` means a venue read
-        failed and the cycle froze.
-
-        The handler is ``_adopt`` itself: the cadence and the startup pass read
-        the same answer shapes and must resolve them the same way (inv 3), so
-        there is one resolver and not a per-phase copy of it.
+        It resolves an answer with ``_adopt``, as the startup pass does, so both
+        judge an absent order the same way (inv 3). The stray check runs only
+        after a pass that read every order. Anything but ``PROVED`` means a venue
+        read failed.
         """
         result = await self._drive("open_order", WORKING_STATES, self._adopt)
         if result is not PassResult.PROVED:
@@ -417,14 +365,11 @@ class Reconciler:
         states: frozenset[OrderState] | None,
         handle: Callable[[Order, VenueOrderView], Awaitable[None]],
     ) -> PassResult:
-        """The one skeleton every cadence shares: over each non-terminal saga in
-        ``states`` (all of them when ``None``), read venue truth by cloid and let
-        ``handle`` resolve the gap. ``_read_each`` does the reading.
+        """Read each non-terminal saga in ``states`` from the venue, and let
+        ``handle`` resolve the gap. ``None`` means every state.
         """
-        # The cycle id scopes the whole pass; the per-order cloid nests inside it
-        # (ADR-0020), so every reconcile record — a verdict or a freeze — is
-        # traceable to its cycle and its order without either being repeated as a
-        # field. Correlation binding lives here, at the one cadence chokepoint.
+        # Every record of the pass carries its cycle, and the cloid nests inside
+        # it (ADR-0020).
         with operation(cycle=cycle):
             # A generator, so each saga's state is checked when its turn comes.
             reads = (
@@ -440,29 +385,18 @@ class Reconciler:
         unreadable: GraceWindow,
     ) -> PassResult:
         """Read each ref in ``reads`` and let the resolver beside it act on the
-        answer. Every per-order read in a pass goes through here, the
-        per-saga cadences and the stray check alike. So a failed read trips the
-        connectivity guard here and nowhere else (ADR-0011 inv 1). ``PROVED``
-        only on a pass that proved **every** order it looked at.
-        ``RATE_LIMITED`` when a read was refused for the IP limit, and
-        ``FAILED`` when any other read failed. An unreadable body is charged
-        to ``unreadable``, keyed by the listed oid the ref reads by, else by
-        cloid.
+        answer. Every per-order read of a pass goes through here, so a failed one
+        is handled in one place (ADR-0011 inv 1).
 
-        **How much a failed read costs turns on whether the next read can still
-        succeed** (ADR-0049, ADR-0056). A dead send says nothing about this order
-        in particular — the venue is unreachable, and every order behind it would
-        pay a full request timeout to learn the same thing — so the pass stops at
-        it. A rate limit stops the pass too, because the venue would refuse every
-        other read. An unreadable body is the opposite: the venue is up and
-        answering at full speed, so it says nothing about the orders behind it,
-        and stopping on it lets one durably unreadable body stall every other
-        order forever. That one order is skipped, its own budget is charged, and
-        the pass carries on.
+        A failed send or a rate limit stops the pass, because every read behind it
+        would fail too (ADR-0049, ADR-0056). An unreadable body skips only its own
+        order and is charged to ``unreadable``. Stopping there would let one bad
+        body block every other order forever.
 
-        The verdict is not ``PROVED`` either way, and that is what keeps the startup
-        phase's contract intact (inv 5): a pass that could not prove one order
-        never clears the ``StartupBarrier``, whichever way the read failed.
+        ``PROVED`` only when **every** order was read. ``RATE_LIMITED`` when the
+        venue refused a read for the IP limit, ``FAILED`` for any other failure.
+        So a pass that missed one order never clears the ``StartupBarrier``
+        (inv 5).
         """
         proved_all = True
         for ref, resolve in reads:
@@ -480,13 +414,12 @@ class Reconciler:
         return PassResult.PROVED if proved_all else PassResult.FAILED
 
     async def _resolve_inflight(self, order: Order, view: VenueOrderView) -> None:
-        """Resolve one ``SUBMITTED`` order against its venue reading. A record
-        proves the send landed → adopt it. No record is not yet proof — the send
-        may still be on the wire in this very life — so only the budget-exhausting
-        consecutive miss resolves ``FAILED``, never a blind resend. A miss counts
-        only once the place call has returned (#640). That budget
-        stays under the ghost grace window, so a retried order can never be
-        ghosted (ADR-0008/0011).
+        """Resolve one ``SUBMITTED`` order against its venue reading.
+
+        No record is not proof yet, because the send may still be on the wire.
+        Only the miss that spends the budget resolves ``FAILED``, and the engine
+        never sends again on its own. A miss counts only once the place call has
+        returned (#640).
 
         A record is adopted even while the place call is open. Its fills can
         then reach the saga before the call's own answer. That answer moves no
@@ -504,17 +437,12 @@ class Reconciler:
             named_event(NamedEvent.INFLIGHT_RECONCILED, resolution=OrderState.FAILED.value)
 
     async def _judge_ghost(self, order: Order) -> None:
-        """Put one absent, non-terminal reading of ``order`` to the gate, and act
-        on its verdict — ADR-0011 inv 3, from **every** phase that reads an
-        absence.
+        """Put one absent reading of ``order`` to the gate, and act on its verdict
+        (ADR-0011 inv 3).
 
-        This is the one place a "gone" conclusion may be drawn, which is the
-        point: the startup pass and the open-order cadence ask the same question
-        of the same per-cloid gate, so boot cannot answer it more aggressively
-        than the running engine does. Boot instead *arms* the grace clock — the
-        window is then measured from the boot instant rather than from the first
-        cadence tick, and a boot that re-drives long enough for it to elapse
-        ghosts on the startup pass itself.
+        This is the only place that may conclude an order is gone. Startup asks it
+        too, so boot starts the grace clock and never concludes faster than the
+        running engine.
         """
         verdict = self._ghost_gate.evaluate(
             order.cloid,
@@ -527,15 +455,16 @@ class Reconciler:
             await self._resolve_ghost(order)
 
     async def _resolve_ghost(self, order: Order) -> None:
-        """Terminal resolution for an order continuously absent past the grace
-        window (ADR-0010/0011/0026): our own durable ``cancel_requested`` marker
-        reads the vanish as the cancel landing ack-lost → ``CANCELLED``;
-        otherwise truly gone → ``REJECTED`` from ``LIVE``."""
+        """End an order that stayed absent past the grace window (ADR-0010/0026).
+
+        With our durable cancel mark, the cancel landed and its ack was lost, so
+        ``CANCELLED``. Otherwise the order is gone, so ``REJECTED`` from ``LIVE``.
+        """
         if order.cancel_requested:
             status, reason = OrderState.CANCELLED, "ghost: vanished after a requested cancel"
         elif order.state is OrderState.PARTIALLY_FILLED:
-            # A rejection would deny fills that provably happened: CANCELLED
-            # terminates the remainder while the executed quantity stands.
+            # A rejection would deny fills that happened. CANCELLED ends the
+            # rest and keeps the filled quantity.
             status, reason = OrderState.CANCELLED, "ghost: vanished with fills preserved"
         else:
             status, reason = OrderState.REJECTED, "ghost: vanished from the venue"
@@ -543,24 +472,12 @@ class Reconciler:
         named_event(NamedEvent.GHOST_RECONCILED, resolution=status.value)
 
     def _charge_unreadable(self, ref: OrderRef, unreadable: GraceWindow) -> None:
-        """Hold one unreadable read against ``ref``'s span in ``unreadable``
-        and freeze it — or escalate, once the span says the condition is
-        durable (ADR-0049). A read by a listed oid has a span of its own.
+        """Charge one unreadable read to ``ref``'s span in ``unreadable``, and
+        skip the order. Past the span, fault (ADR-0049).
 
-        A single unreadable body is transient by assumption and stays one: the
-        order is skipped, the pass carries on, and the next cycle re-reads it.
-        What no single sample can show is whether waiting will ever help
-        (ADR-0048 §1) — a truncated response resolves itself, a venue contract
-        change never does — and the span is that waiting, made explicit. More
-        than one sample is structural rather than configured: the first
-        unreadable read only starts the clock, so no setting of
-        ``unreadable_grace_seconds`` can fault on a single body.
-
-        Past the span the answer is in, and the verdict is a fault rather than a
-        resolution: nothing here read the order's state, so there is no terminal
-        to resolve it to that would not be invented. ``read`` has already named
-        each of these reads against this cloid with the body it could not read,
-        so the refusal names the order and leaves the evidence where it is.
+        The first unreadable read only starts the clock, so one bad body can never
+        fault. Past the span, waiting has not helped. Nothing here read the
+        order's state, so any terminal would be invented.
         """
         if not unreadable.record_absent(_span_key(ref), now_ns=self._clock.timestamp_ns()):
             self._freeze(_FreezeScope.ORDER)
@@ -574,10 +491,9 @@ class Reconciler:
         )
 
     def _stop_pass(self, failure: VenueReadFailure) -> PassResult:
-        """Freeze the rest of the pass on a read the venue never answered
-        (ADR-0049). After a failed send, every other read would fail the same
-        way. After a rate limit, every other read would be refused too and
-        spend more of the limit (ADR-0056). So no read behind this one runs.
+        """Freeze the rest of the pass after a failed send or a rate limit
+        (ADR-0049). Every other read would fail the same way. After a rate limit
+        it would also spend more of the limit (ADR-0056).
         """
         self._freeze(_FreezeScope.CYCLE)
         if failure is VenueReadFailure.RATE_LIMITED_IP:
@@ -605,97 +521,67 @@ class Reconciler:
         )
 
     def _freeze(self, scope: "_FreezeScope") -> None:
-        """The connectivity guard tripping (ADR-0011 inv 1): a failed venue read
-        heals nothing — nothing is ghosted, removed, or counted, since an outage
-        must never read as "all orders vanished". The frozen cycle and the order
-        whose read failed ride the ambient context (ADR-0020).
+        """Log that a failed venue read healed nothing (ADR-0011 inv 1).
 
-        ``scope`` is what says **how much** froze, and it is a field rather than
-        a second event name because the catalog is closed (ADR-0045) and nothing
-        routes on the difference — but plenty reads it. Both scopes name the
-        cloid whose read failed, so without this an operator watching
-        ``reconcile.frozen`` cannot tell a pass that stopped dead from a pass
-        that reconciled everything except one order (ADR-0049)."""
+        The cycle comes from the ambient context, and so does the cloid when the
+        read was for one order (ADR-0020). ``scope`` tells an operator whether the
+        pass stopped or only skipped one order (ADR-0049)."""
         named_event(NamedEvent.RECONCILE_FROZEN, scope=scope.value)
 
     async def _adopt(self, order: Order, view: VenueOrderView) -> None:
-        """Align one saga with the venue's view of its cloid.
+        """Align one saga with the venue's view of its order.
 
-        Every phase that reads a venue answer resolves it here: the startup
-        pass, the in-flight budget once it has a record, and the open-order
-        cadence directly. One resolver is what keeps boot from answering an
-        absence faster than the running engine does (ADR-0011 inv 3).
+        Every phase resolves a venue answer here, so boot and the running engine
+        judge an absent order the same way (ADR-0011 inv 3).
 
-        A record resets the grace clock and is replayed as synthetic facts. No
-        record and no fills is positive proof the order never landed, and only
-        an order the venue never acked as working takes that verdict. One it
-        did ack is *gone*, not un-sent, and the ghost taxonomy applies instead
-        (REJECTED from LIVE, CANCELLED with fills preserved or after a requested
-        cancel, ADR-0010). Fills with no record are the cross-check paying out
-        (inv 2/4): they heal first, and the absence left over goes to the gate.
+        - **A record** resets the grace clock and is replayed as synthetic facts.
+        - **No record and no fills**: an order the venue never acked as working
+          never landed, so it is ``FAILED``. One it did ack may be gone, and the
+          ghost gate decides.
+        - **Fills with no record**: they heal first. An order still working after
+          them goes to the gate.
         """
         if view.status is not None:
-            # Presence, and every phase reads it here — so the grace clock is
-            # reset here rather than in each caller. The startup pass arms the
-            # window from the absence branch below; without this it could never
-            # *dis*arm it, since the barrier re-drives the whole rebuild on any
-            # freeze and a record that came back in the meantime would be read
-            # and thrown away. The window would then measure from the first
-            # attempt across an intervening presence, which is not continuous
-            # absence at all.
+            # Reset here, because the startup pass can arm the clock too. The
+            # barrier re-drives that pass, and an order that came back in between
+            # was not continuously absent.
             #
-            # Keyed on the status and not on ``has_record``: a view carrying
-            # fills alone is what the venue answers *after* the record is gone,
-            # and the absence branch arms on it. Resetting on it would be the
-            # one reading that makes boot more willing to forget an absence
-            # than the running engine is.
+            # Keyed on the status, not on ``has_record``. A view with only fills
+            # is what the venue answers once the record is gone, so it is an
+            # absence.
             self._ghost_gate.record_present(order.cloid)
         elif not view.fills and order.state not in WORKING_STATES:
-            # A successful read with no status and no fills is positive proof
-            # the order never landed: resolve FAILED (ADR-0010/0011) — never a
-            # blind resend (ADR-0008 rule 2). Recreating is the strategy's call.
-            # An order the venue acked as working is excluded on purpose: its
-            # absence is a ghost question, and the branch below asks the gate.
+            # Proof the order never landed: FAILED, never a blind resend
+            # (ADR-0008 rule 2, ADR-0010). Placing again is the strategy's call.
             await self._bus.publish(self._failed_verdict(order))
             return
 
         if order.state is OrderState.PENDING:
-            # The venue has a record, so the send provably left the box: walk
-            # the write-ahead intent through SUBMITTED first — the venue's
-            # facts (LIVE, fills, ...) are only legal transitions from there.
+            # The venue knows the order, so the send left. Its facts are only
+            # legal transitions from SUBMITTED, so go there first.
             await self._bus.publish(self._submitted_bridge(order))
 
-        # Replay the venue's facts as synthetic, provenance-flagged replicas;
-        # the ExecutionManager turns them into canonical transitions, deduping
-        # by trade_id/event_id anything the saga already reflects. Fills go
-        # first: a terminal status (CANCELLED after a partial fill) is only
-        # legal once the fills it followed are applied.
+        # Fills go first. A terminal status, such as CANCELLED after a partial
+        # fill, is only legal once the fills before it are applied.
         await self._heal_fills(view)
         if view.status is None:
-            # The order is absent, with or without fills healed above. What is
-            # left is either a saga those fills finished, which is terminal and
-            # has nothing to ghost, or an order the venue once acked and no
-            # longer has: the shape a partially-filled order cancelled while we
-            # were dead reads as, and since #242 the shape of a record the
-            # venue dropped by count. Whether it is gone is the gate's call, on
-            # one absent read no differently at boot than in flight. A saga the
-            # fills finished releases the clock, so a run armed by an earlier
-            # look this boot — the barrier re-drives, so there can be one — is
-            # never left behind a cloid nothing will evaluate again.
+            # The order is absent. A saga still working goes to the gate, which
+            # may not conclude on one read. A saga the fills finished releases
+            # the clock, so no armed run is left behind for it.
             if order.state in WORKING_STATES:
                 await self._judge_ghost(order)
             else:
                 self._ghost_gate.record_present(order.cloid)
             return
         if not (view.status.status is OrderState.LIVE and view.fills):
-            # A LIVE record alongside fills is stale by definition — the venue
-            # reported it working before it executed; the fills are the truth.
+            # A LIVE record beside fills is stale. The venue reported it working
+            # before it executed, and the fills are the truth.
             await self._bus.publish(replace(view.status, reconciliation=True))
 
     async def _heal_fills(self, view: VenueOrderView) -> None:
-        """Replay the view's fill history as reconciliation-flagged replicas —
-        the venue-pushed twin of each carries the same ``event_id``, so a late
-        duplicate collapses under the ``ExecutionManager``'s dedup."""
+        """Replay the view's fills with ``reconciliation`` set. The venue's own
+        push of the same fill has the same ``event_id``, so the
+        ``ExecutionManager`` drops the later one."""
         for fill in view.fills:
             await self._bus.publish(replace(fill, reconciliation=True))
 
@@ -706,8 +592,8 @@ class Reconciler:
         return self._verdict(order, OrderState.SUBMITTED, "venue record proves the send landed")
 
     def _verdict(self, order: Order, status: OrderState, reason: str) -> OrderStatusReport:
-        """A reconciler verdict dressed as the synthetic status report that
-        carries it through the ``ExecutionManager`` — always provenance-flagged."""
+        """A reconciler verdict as the synthetic status report the
+        ``ExecutionManager`` applies. It always has ``reconciliation`` set."""
         now = self._clock.timestamp_ns()
         return OrderStatusReport(
             ts_event=now,
@@ -729,10 +615,9 @@ def _stray_reads(
     A saga with an oid is read by it, since the oid names exactly one order.
     That one read judges every order listed under the cloid. A saga with no
     oid is read once per listed oid, and each read judges only its own order.
-    The venue keeps one order per cloid for each life of the account, and
-    which one a read by cloid answers with is not documented (#652). The read
-    by a listed oid still refuses an order placed before the saga. Paper lists
-    no oid, so it keeps the one read by the saga's own ref.
+    The venue does not document which order a read by cloid answers with (#652).
+    The read by a listed oid still refuses an order placed before the saga.
+    Paper lists no oid, so it keeps the one read by the saga's own ref.
     """
     own = OrderRef.of(order)
     if order.venue_oid is not None or any(entry.venue_oid is None for entry in listed):

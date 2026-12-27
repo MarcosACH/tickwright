@@ -180,6 +180,9 @@ bind run_id
 → reconcile cadences (incl. the ledger cycle) … feed LAST
 ```
 
+**(Corrected by [#777](https://github.com/MarcosACH/tickwright/issues/777):** the engine's own
+handlers now subscribe before `bus.start()`, not after it. ADR-0024 step 5 says why (#563, #565).**)**
+
 **The order barrier already performs most of the ledger's recovery.** ADR-0011's barrier reconciles non-terminal orders by cloid and emits synthetic fills; ADR-0035 routes every fill — synthetic included — through the same fill-apply path that writes Tier-1. By the time the barrier clears, the ledger is healed for **everything this engine placed**, including fills that landed while it was down. The residue is foreign flow, venue-side funding accrued while down, and account cash — and ADR-0041 §2 scopes `position()` to the strategy's *own* overlay with the unattributed partition off the seam entirely (§5), so the residue is invisible through `position()` and surfaces only in `account()`.
 
 **The barrier gains one live-only step: materialising the account row.** ADR-0042 §6 creates the live account row at the first reconcile with `genesis_collateral = accountValue − Σ unrealized_pnl`. If that first reconcile were purely a cadence, a live first run would start strategies with **no account row at all** — while ADR-0041 §6 promises `cash` is Tier-1, "never `None`", and "exempt outright, so cold-start is not a blackout". Those cannot both hold. The barrier therefore performs a single `clearinghouseState` read — **unsigned, by address** (R1 [#108](https://github.com/MarcosACH/tickwright/issues/108)), so it needs no signing key — solely to create the row when absent. On paper the step is a no-op: the row already exists by the time the barrier runs, seeded three steps earlier in the check step (below).

@@ -1,23 +1,22 @@
 """The ``Engine`` host (ADR-0014/0024): ordered startup, supervision, shutdown.
 
-The runner is where the lifecycle knowledge lives that would otherwise smear
-across every component: the barrier-gated startup order (recover the ledger →
-rebuild the order cache → bus → connect the exchange → subscribe engine
-internals raw → reconciliation barrier → strategies pull-then-subscribe → feed
-*last*), ``asyncio.TaskGroup``
-supervision, and the reverse shutdown that converges with crash recovery —
-final strategy snapshots, resting ``LIVE`` orders left alone, store closed last.
+The startup order is a safety rule (ADR-0024):
 
-The Engine consumes seam Protocols only (ADR-0032): the composition root hands
-it already-built concretes and it constructs its own internals (``Checkpointer``,
-``ExecutionManager``, ``Reconciler``, ``StrategyHost``) from them — the two
-read-models included, arriving as the one ``Checkpointer`` that holds them, so
-the order cache and the ledger cannot be pointed at different stores and the
-fill's write is one transaction by construction (ADR-0043 §4). Venue-sim
-wiring that is not a seam — the paper exchange filling off the tick stream — the
-paper adapter owns itself (it self-subscribes at construction, ADR-0012), so
-neither the Engine nor the composition root carries a paper-specific tick line;
-the Engine never knows a concrete.
+1. Recover the ledger, then the order cache.
+2. Subscribe the engine's own handlers, so no old Kafka record meets no handler.
+3. Start the bus, then connect the exchange.
+4. Clear the reconciliation barrier. No order places before this.
+5. Start the strategies, then the feed **last**.
+
+An ``asyncio.TaskGroup`` supervises the run. Shutdown runs in reverse and ends on
+the same recovery path as a crash. Resting ``LIVE`` orders are left alone, and the
+store closes last.
+
+The Engine uses seam Protocols only and never knows a concrete (ADR-0032). It
+builds its own internals from the seams the composition root hands it. Both
+read-models come from one ``Checkpointer`` on one store, so a fill's write is one
+transaction (ADR-0043 §4). The paper exchange subscribes itself to ticks
+(ADR-0012), so nothing here is specific to paper.
 """
 
 import asyncio
@@ -79,27 +78,21 @@ class EngineConfig:
     reconcile: ReconcileConfig = ReconcileConfig()
     """The reconcile cadences and windows (ADR-0011).
 
-    Whole, not ``| None``. The runner paces its cadences off it, and the
-    Hyperliquid adapter waits one open-order interval before it ends a shrunk
-    order (ADR-0057). A ``None`` would need each of them to resolve the same
-    default, and two copies can drift apart.
+    Never ``None``. The Hyperliquid adapter reads the open-order interval too
+    (ADR-0057), and two copies of a default can drift apart.
     """
 
     band: ValuationBand = ValuationBand()
-    """The Tier-2 alert tolerance (ADR-0040 §6), the one knob its cycle owns.
-
-    Whole, not ``| None``: an unconfigured run and a run configured to the
-    defaults are the same run, so there is nothing for the ``None`` to mean.
-    """
+    """The Tier-2 alert tolerance (ADR-0040 §6)."""
 
     run_id: str | None = None
-    """The correlation id for this run (ADR-0020); ``None`` generates one."""
+    """The correlation id for this run (ADR-0020). ``None`` generates one."""
 
     mark_stale_after_seconds: float = 60.0
     """A traded symbol with no new mark for longer than this logs ``feed.mark_stale`` (#717).
 
-    Its own term, not the guard's or the band's ``mark_max_age_seconds``. Those
-    decide orders and alerts. This one only tells the operator the feed is quiet.
+    Not the guard's or the band's ``mark_max_age_seconds``. Those decide orders
+    and alerts. This one only tells the operator the feed is quiet.
     """
 
     def __post_init__(self) -> None:
@@ -115,11 +108,10 @@ class EngineConfig:
 def _first_leaf(exc: BaseException) -> BaseException:
     """The fault itself, out of the ``ExceptionGroup`` a ``TaskGroup`` wraps it in.
 
-    A fault from the inline start sequence arrives raw. One from a supervised
-    task arrives wrapped. So does one from step 6, which runs inside the group.
-    ``engine.faulted`` names the fault the same way in both cases (#338). The
-    group keeps only the first leaf: the first raw-handler exception is what
-    aborted the group, and its siblings were cancelled.
+    A fault from ``_start_sequence`` arrives raw. One from ``_finish_boot`` or a
+    supervised task arrives wrapped, because both run inside the group
+    (ADR-0024). ``engine.faulted`` names them all the same way (#338). The first
+    leaf is the exception that aborted the group.
     """
     while isinstance(exc, BaseExceptionGroup):
         exc = exc.exceptions[0]
@@ -153,27 +145,14 @@ class Engine:
         self._exchange = exchange
         self._feed = feed
         self._config = config if config is not None else EngineConfig()
-        # Resolved here (not left to the ExecutionManager default) because the
-        # runner also drives it from the operator signals below.
+        # Resolved here because the operator signals below drive it too.
         self._guard = guard if guard is not None else NoopGuard()
-        # The engine-internal components, built here from the injected seams —
-        # the composition root knows the concretes, the Engine knows the wiring.
-        # Both read-models come from one object built on the one ``store`` above,
-        # so an Engine whose order cache and ledger write different stores is not
-        # constructible and the fill's write is one transaction by construction
-        # (ADR-0043 §4). Which account the ledger opens against is the venue's
-        # own declaration, taken off the ``Exchange`` seam — and so is the
-        # instrument universe the margin model values against, the exact peer
-        # accessor beside it (ADR-0040 §4). Both are read here rather than
-        # injected by the composition root, because the runner already holds the
-        # ``Exchange`` and a second path for either would be a second thing that
-        # could point the ledger at a venue the orders do not go to. The guard
-        # takes its copy of the same universe from the root (ADR-0031), which is
-        # the one placement where both sides are concrete.
         # The one view per process. The root hands the same one to a venue that
         # prices from the mark, so both read one mark (#714). The mark watch
         # reads it too, so it sees the marks the guard sees.
         self._marks = marks if marks is not None else LatestMarks()
+        # The account and the instrument specs come from the exchange the orders
+        # go to. A second source could point the ledger at another venue.
         self._checkpointer = Checkpointer(
             spec=exchange.account_spec(),
             store=store,
@@ -193,8 +172,6 @@ class Engine:
             # reconciliation (issue #563).
             barrier_cleared=False,
         )
-        # One config for both: the runner also paces the continuous cadences
-        # off the same intervals below.
         self._reconcile_config = self._config.reconcile
         self._reconciler = Reconciler(
             bus=bus,
@@ -204,11 +181,8 @@ class Engine:
             cache=self._checkpointer.cache,
             config=self._reconcile_config,
         )
-        # The account grain's own cycle (ADR-0034), constructed on every path
-        # and *scheduled* on one: it is the live/paper split that is conditional,
-        # not the object, so the predicate lives at the single place the split
-        # is real — the cadence below — rather than turning this attribute
-        # ``None`` and handing every later reader a second thing to unwrap.
+        # Built on every path. Only its cadence is live-only, and
+        # ``_schedule_cadences`` decides that.
         self._ledger_reconciler = LedgerReconciliation(
             exchange=exchange, checkpointer=self._checkpointer, band=self._config.band
         )
@@ -240,34 +214,26 @@ class Engine:
     def fault(self) -> Exception | None:
         """The exception that faulted the run, or ``None`` while it has not.
 
-        ``run()`` returns the exit code (ADR-0024) and names the cause on the
-        trail. Neither says *which* refusal a boot hit in a form code can act
-        on, so the exception itself is kept here for whoever holds the engine.
+        The exit code and the log do not carry the exception itself. It is kept
+        here for whoever holds the engine.
         """
         return self._fault
 
     @property
     def portfolio(self) -> PortfolioProjection:
-        """The accounting read-model, lent for reads by everything that is not a
-        strategy — telemetry, the CLI, and the operator surfaces ADR-0041 §8
-        points at the ``engine`` concrete rather than at the scoped seam.
+        """The accounting read-model, for reads by telemetry, the CLI and the
+        operator surfaces (ADR-0041 §8).
 
-        A strategy gets ``portfolio_for`` below instead: the ``Portfolio``
-        Protocol takes no scope argument precisely because the facade is already
-        bound to one, and handing a strategy this would hand it the reserved
-        unattributed partition the facade exists to keep unreachable.
+        Never hand it to a strategy. It exposes the unattributed partition, which
+        a strategy must not reach. ``portfolio_for`` is the scoped view.
         """
         return self._checkpointer.portfolio
 
     def portfolio_for(self, strategy_id: str) -> Portfolio:
         """The scoped read-facade to hand ``strategy_id``'s constructor.
 
-        The composition root still does the injecting (ADR-0041 §7) — a strategy
-        receives its facade as an ``__init__`` argument, not from the engine and
-        not through the ``Strategy`` Protocol — but it resolves the facade here,
-        off the projection and the ``Cache`` the engine writes, rather than off
-        copies of its own. Only the facade leaves: both concretes stay
-        engine-internal.
+        The composition root injects it (ADR-0041 §7). It is built here so it
+        reads the same projection and ``Cache`` the engine writes.
         """
         return ScopedPortfolio(
             projection=self._checkpointer.portfolio,
@@ -279,11 +245,9 @@ class Engine:
     def emitter_for(self, strategy_id: str) -> SignalEmitter:
         """The emitter to hand ``strategy_id``'s constructor.
 
-        Built here so every strategy gets the same seq write path as the
-        manager: the ``Checkpointer``, which writes the store (ADR-0016). A strategy that built
-        its own could pass a recorder that writes nothing, and #442 would come
-        back without a type error. The composition root still does the
-        injecting, as with ``portfolio_for``.
+        Built here so every seq a strategy sends is written to the store
+        (ADR-0016). A strategy that built its own could pass a recorder that
+        writes nothing, and a restart would reuse the seq (#442).
         """
         return SignalEmitter(
             strategy_id=strategy_id,
@@ -299,17 +263,16 @@ class Engine:
     async def run(self) -> int:
         """The supervised lifecycle: ordered startup, operation, graceful stop.
 
-        Returns the process exit-code contract (ADR-0024). 0 is a graceful stop.
-        1 is ``FAULTED``, the external supervisor's restart signal. 2 is a
+        Returns the process exit code (ADR-0024). 0 is a graceful stop. 1 is
+        ``FAULTED``, the external supervisor's restart signal. 2 is a
         ``BootRefusal``, which a restart would repeat.
 
         An exit run returns the ADR-0060 codes instead. 0 means a final venue
         read confirmed the job done. 1 means it stopped partway. 2 means it
         never booted.
         """
-        # Bind the run correlation first. Every record from here on, the engine's
-        # and every component's, traces to this run. That includes a run that
-        # never boots, whose only line may be the refusal below (ADR-0020).
+        # Bind the run correlation first, so every record traces to this run.
+        # That includes a run that never boots (ADR-0020).
         bind_run_id(self._config.run_id or f"run-{uuid.uuid4().hex[:12]}")
         # The store lock comes before anything that writes, ``recover()`` first
         # among them (ADR-0052). A refusal also skips the teardown, because its
@@ -349,9 +312,8 @@ class Engine:
                 self._finish_boot(tg, self._feed_handle)
                 tg.create_task(self._stop_when_requested())
         except Exception as exc:
-            # The first raw-handler exception aborted the TaskGroup and
-            # cancelled its siblings (ADR-0024): fail fast, but leave a
-            # readable trail and let waiters through before exiting non-zero.
+            # The first raw-handler exception aborted the TaskGroup (ADR-0024).
+            # Log it and release whoever waits before the non-zero exit.
             self._state = ComponentState.FAULTED
             self._fault = exc
             fault = _first_leaf(exc)
@@ -375,9 +337,6 @@ class Engine:
 
     def _schedule_cadences(self, tg: asyncio.TaskGroup) -> None:
         """Start the reconcile cadences of a normal run."""
-        # The continuous reconciliation cadences (ADR-0011/0024), paced
-        # by virtual time (ADR-0033): they run for the life of the
-        # TaskGroup and stop with the reverse shutdown below.
         # Add to the list, never replace it. The mark watch joins it when the
         # feed starts (#717). A replace that ran after that would drop the
         # watch, and the teardown would wait on it forever.
@@ -399,19 +358,9 @@ class Engine:
                 ),
             ]
         )
-        # The account grain joins them on the **live path alone**
-        # (ADR-0034): paper has no second account to compare the ledger
-        # against, and `PaperExchange` answers this read `None` by
-        # construction — the fail-closed value — so a cadence scheduled
-        # there would freeze every cycle and report the default path as
-        # an outage. The predicate is the venue's own declaration, the
-        # same `declares_genesis` the startup checks read (ADR-0042 §6):
-        # declared on paper, ingested on live. It is the
-        # venue kind and not the row, which is what separates it from
-        # the barrier's step one grain up — that one asks whether a
-        # *read is owed* and a live restart answers no, while this asks
-        # whether there is anything to reconcile against at all, and the
-        # answer holds for every cycle of the run.
+        # Live only (ADR-0034). Paper holds no account state and answers this
+        # read ``None``, so a cadence there would freeze every cycle and look
+        # like an outage. A venue that declares its genesis is paper (ADR-0042 §6).
         if not self._exchange.account_spec().declares_genesis:
             self._cadence_tasks.append(
                 tg.create_task(
@@ -453,29 +402,18 @@ class Engine:
 
     def _start_exchange_loop(self, tg: asyncio.TaskGroup) -> None:
         """Supervise the venue's own long-lived half in the run's task group."""
-        # The venue's own long-lived half (ADR-0037's funding loop: paper
-        # generates the payments and Hyperliquid ingests them),
-        # supervised beside the cadences rather than
-        # spawned by the adapter: an exception raised in it aborts this
-        # group and faults the run at the refusal, which is the whole
-        # of why the seam declares ``run`` separately from ``start``.
-        # Awaiting it at step 4 instead is not available — that step
-        # must return so the barrier can run — and a task the adapter
-        # created for itself would have no fault channel at all.
-        # An adapter with no loop returns here immediately and its task
-        # simply completes; nothing downstream distinguishes the two.
+        # The funding loop (ADR-0037). An exception in it aborts this group and
+        # faults the run. A task the adapter made for itself would die alone and
+        # leave the engine running (#226).
         self._exchange_task = tg.create_task(self._exchange.run())
 
     @staticmethod
     async def _start_feed(feed: FeedHandle) -> None:
         """Connect the feed and supervise its loop. Always the last start step."""
-        # The feed starts last (ADR-0024 step 7): the first tick is only
-        # possible after the barrier cleared, so nothing places before
-        # reconciliation completes. Replay end-of-file ends the task but
-        # not the run — like the CLI, the engine stops only when told to.
-        # The connect and the loop are both supervised, so a refused connect
-        # faults the boot and a stop can cancel a slow one. ADR-0024 step 7's
-        # amendments state why.
+        # Last, so no tick arrives before the barrier clears (ADR-0024 step 7).
+        # The end of a replay file ends the task but not the run. The connect
+        # is supervised too, so a refused one faults the boot and a stop can
+        # cancel a slow one.
         await feed.start()
 
     async def _run_exit_job(self, job: ExitJob, feed: FeedHandle) -> None:
@@ -484,10 +422,9 @@ class Engine:
         # turn. The job then never starts, so nothing reaches the venue (ADR-0060).
         if self._stop_requested.is_set():
             return
-        # Built and seeded as the host does it for a strategy, so the operator's
-        # seq cannot be reused after a restart (#442). The fold already holds
-        # every seq a crashed life sent, because the emitter records each one
-        # before its publish (ADR-0016).
+        # Seeded as the host does it for a strategy, so a restart cannot reuse
+        # the operator's seq (#442). The store holds every seq a crashed life
+        # sent, because the emitter records each one before its publish (ADR-0016).
         emitter = self.emitter_for(OPERATOR)
         emitter.set_next_seq(self._store.seq_high_water().get(OPERATOR, 0) + 1)
         context = ExitContext(
@@ -559,8 +496,7 @@ class Engine:
         return 1 if self._exit_job is None else 2
 
     def _close_before_boot(self) -> None:
-        """Closing the store's own connection is the one step left, and it
-        writes nothing."""
+        """Close the store's own connection, the one step left. It writes nothing."""
         try:
             self._store.close()
         except Exception as close_exc:
@@ -574,10 +510,8 @@ class Engine:
         self._stop_requested.set()
         await self._stopped.wait()
 
-    # One handler per operator verb (ADR-0024): SIGINT/SIGTERM stop the run
-    # gracefully; SIGUSR1/SIGUSR2 trip and reset the durable kill switch
-    # (ADR-0026) without touching the run. SIGKILL is uncatchable by design —
-    # crash-only recovery on the next boot.
+    # SIGINT and SIGTERM stop the run gracefully (ADR-0024). SIGUSR1 and SIGUSR2
+    # trip and reset the durable kill switch without touching the run (ADR-0026).
     _SIGNAL_VERBS = (signal.SIGINT, signal.SIGTERM, signal.SIGUSR1, signal.SIGUSR2)
 
     def _install_signal_handlers(self) -> None:
@@ -603,8 +537,7 @@ class Engine:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGUSR1, signal.SIGUSR2})
 
     def _remove_signal_handlers(self) -> None:
-        """Restore default dispositions so a stopped engine never holds the
-        process's signal surface (and a test process gets its own back)."""
+        """Restore the default signal handling once the engine has stopped."""
         loop = asyncio.get_running_loop()
         for sig in self._SIGNAL_VERBS:
             loop.remove_signal_handler(sig)
@@ -634,68 +567,40 @@ class Engine:
 
     async def _start_sequence(self) -> None:
         """ADR-0024 steps 2–5: everything before the feed that waits, in order."""
-        # Restore both read-models from the durable record, ledger first — the
-        # ordering is ADR-0043 §6/§10's and belongs to the ``Checkpointer``,
-        # which is why the rule is stated there rather than reproduced here.
-        # What this step still owns is *when* it runs: ahead of everything else,
-        # so paper's genesis row is written long before ``host.start()`` lets a
-        # strategy read a cash line.
+        # First, so a store that must be refused is refused before any other work.
         self._checkpointer.recover()
         # The saga hears signals before the bus starts. Kafka commits a record
         # that meets no handler, so an old signal polled in the gap before the
         # subscribe would be lost with no trace (issue #563). The saga denies
         # any order it hears before the barrier clears.
         self._bus.subscribe(Signal, self._execution.on_signal)
-        # Fills subscribe early for the same reason. An old fill polled before
-        # its handler is committed, and only reconcile could find it again
-        # (issue #565). A fill writes the account row, so its handler waits
-        # until the barrier has that row open. Kafka commits a record only
+        # Fills, funding and marks subscribe early for the same reason (#565).
+        # A fill or a funding payment writes the account row, so its handler
+        # waits until the barrier has that row open. Kafka commits a record only
         # after its handler returns, so a crash while waiting loses nothing.
-        # Engine-internal handlers subscribe raw (ADR-0024): any exception in
-        # the saga path propagates to the TaskGroup and faults the engine.
+        #
+        # These handlers subscribe raw (ADR-0024). An exception in one reaches
+        # the TaskGroup and faults the engine. For funding that holds only
+        # because its publisher, ``Exchange.run()``, is a supervised task (#226).
         self._bus.subscribe(ExecutionReport, self._on_execution_report)
-        # Funding is the one accounting input that arrives on the bus rather
-        # than on the fill-apply path, because it has no carrier fill (ADR-0037).
-        # It subscribes early and waits for the account row, as fills do. It
-        # subscribes raw, and that containment holds only
-        # because its live publisher is a supervised task: ``Exchange.run()``,
-        # created in the TaskGroup below. A refused ledger write therefore
-        # faults the engine and exits non-zero, rather than killing a generator
-        # the adapter spawned for itself and leaving the run accruing nothing
-        # behind a still-``RUNNING`` state (#226).
         self._bus.subscribe(FundingAccrual, self._on_funding_accrual)
-        # The mark is the other input the ledger subscribes to. It moves no
-        # money and reaches no store, so a refusal has nothing to leave half
-        # done. It subscribes early too, so an old mark is not lost (issue #565).
         # The feed's bus already wrote the view at publish. This second write
         # covers a feed on a raw bus and a mark left in the Kafka backlog. It
         # never replaces a mark the feed published, which is newer (#714).
         self._bus.subscribe(MarkTick, self._on_mark_tick)
-        # Start the bus (ADR-0024 step 3): in-memory a no-op; Kafka connects
-        # the producer/consumer — before anything can publish. The handlers
-        # above are the ones a Kafka backlog can reach, so they come first.
         await self._bus.start()
-        # Connect the exchange (ADR-0024 step 4), after the bus so an adapter
-        # that reports on it has somewhere to publish, and before the barrier
-        # below so a refusal precedes any order and the barrier's own venue
-        # reads observe an already-aligned venue.
+        # After the bus, so an adapter that reports on it can publish. Before the
+        # barrier, so a refusal precedes any order and the barrier reads a venue
+        # that is already aligned (ADR-0024 step 4).
         await self._exchange.start()
-        # The hard gate: nothing places until every proof it holds has cleared.
-        # The sequence is the ordering rule, and it lives here rather than inside
-        # any step — lifecycle ordering is the runner's, and the barrier owns
-        # only the retry-then-fault policy the steps share. Both steps are owned
-        # by the component whose grain each one proves. The runner wraps the
-        # first only to open the account gate below.
+        # The hard gate: nothing places until every step has cleared.
         #
-        # The account row is materialised **before** the mass-rebuild (ADR-0043
-        # §6). The rebuild emits synthetic fills, and every fill's write carries
-        # the account row (§9). The ledger write refuses a row that is not open
-        # (#565), so a rebuild that ran first would fault the boot.
+        # The account row opens **before** the mass rebuild (ADR-0043 §6). The
+        # rebuild emits synthetic fills, and the ledger write refuses a fill
+        # while the row is not open (#565). Run first, it would fault the boot.
         #
-        # An old Kafka record would meet the same refusal, so fill and funding
-        # handlers wait until the first step has the row open. Nothing may
-        # publish and drain before that step, or the bus would wait on a
-        # handler that waits on the barrier.
+        # Nothing may publish and drain before the first step. The bus would
+        # wait on a handler that waits on the barrier.
         await StartupBarrier(
             clock=self._clock,
             steps=(
@@ -711,11 +616,9 @@ class Engine:
         A stop that ended the boot early lands here too, with the barrier never
         cleared. Nothing here awaits, so no stop can land halfway through.
         """
-        # A signal during boot means the operator changed their mind. Orders
-        # stay closed, and nothing long-lived starts. Its strategies never
-        # start, so only a Kafka backlog can still bring it a signal. That
-        # signal is denied, and no order follows the stop. A run told to stop
-        # never ran, so it goes from READY straight to STOPPED.
+        # After a stop during boot, orders stay closed and nothing long-lived
+        # starts. A Kafka backlog can still bring a signal, and it is denied, so
+        # no order follows the stop. The run goes from READY straight to STOPPED.
         if self._stop_requested.is_set():
             self._execution.stopped_during_boot()
             return
@@ -750,19 +653,11 @@ class Engine:
         await self._execution.on_execution_report(report)
 
     async def _on_funding_accrual(self, accrual: FundingAccrual) -> None:
-        """Apply one settled boundary to the ledger — the bus's only ledger entry.
+        """Apply one funding payment to the ledger, once the account row is open.
 
-        The adapting layer between an ``async`` subscriber and a synchronous
-        write verb, and it is deliberately nothing more. The gate, the split and
-        the single transaction all belong to the ``Checkpointer``, which owns
-        every ordering a caller could invert; what this owns is the *wiring* —
-        which event reaches which verb — which is the runner's, exactly as the
-        two saga subscriptions above are.
-
-        Synchronous inside, with no ``await`` between the fold and the write, so
-        no other handler can observe a ledger whose memory and durable states
-        disagree — the same no-yield discipline the fill path keeps. The one
-        ``await`` is the wait for the account row, and it comes before the fold.
+        The one ``await`` comes before the fold. Nothing awaits between the fold
+        and the write, so no other handler sees a ledger whose memory and store
+        disagree.
         """
         await self._account_open.wait()
         self._checkpointer.checkpoint_funding(accrual)
@@ -770,62 +665,30 @@ class Engine:
     async def _on_mark_tick(self, mark: MarkTick) -> None:
         """Hand one mark to the ledger's latest-value cache (ADR-0039).
 
-        The adapting layer between an ``async`` subscriber and a synchronous
-        verb, as ``_on_funding_accrual`` is — and nothing more. It goes to the
-        projection directly rather than through the ``Checkpointer``, and the
-        line is the same one that type draws for itself: what it owns is an
-        ordering a caller could invert, and taking a mark is one in-memory
-        write with no store behind it and no ordering inside it.
-
-        The provenance-agnosticism is the feed's doing, not this method's: paper
-        and live both publish a ``MarkTick``, so there is no branch here and
-        nothing to tell the two deployments apart.
+        It skips the ``Checkpointer``, because a mark is one in-memory write with
+        no store behind it and no order to keep.
         """
         self._checkpointer.portfolio.observe_mark(mark)
 
     def _teardown_steps(self) -> tuple[tuple[str, Callable[[], Awaitable[None] | None]], ...]:
-        """The reverse shutdown, described once (ADR-0024).
+        """The reverse shutdown, in order (ADR-0024). The order is a safety rule:
 
-        Both teardown paths walk this same ordered membership and differ only
-        in failure *policy* (graceful: bounded as a whole, propagate; faulted:
-        bounded per step, record, keep going) — so a new teardown seam adds
-        one entry here, never a second copy that the fault path silently
-        misses. Order: cut the source, silence the cycles that read the venue,
-        release the venue, let in-flight events land in the final snapshots
-        (ADR-0016), then flush the bus and close the store last — resting LIVE
-        orders stay in it for restart reconciliation to re-adopt (crash and
-        graceful stop converge on one recovery path).
+        - The exit job ends first. A replay flatten waits for the feed to end, so
+          a feed stopped first would let it send a close after the stop (#604).
+        - The feed stops next, which cuts the source.
+        - The cadences stop before the venue is released, because they read it.
+        - The venue is released before the drain. Its loop would keep publishing,
+          and the drain would never finish.
+        - The drain runs before ``host.stop``, so events in flight reach the final
+          strategy snapshots (ADR-0016).
+        - The store closes last. Resting ``LIVE`` orders stay in it, and the next
+          boot adopts them as it does after a crash.
 
-        The venue is released *behind* the cadences deliberately: they read it
-        (``fetch_order``), so releasing it first would leave a live cycle
-        querying an adapter this very sequence had just torn down. It stays
-        ahead of the drain, because the venue's supervised long-lived half would
-        otherwise publish into that drain and keep raising its high-water mark,
-        so the cascade never quiesces — both ends of the slot are load-bearing.
-        That half is the runner's to end rather than the adapter's, so the entry
-        is ``_stop_exchange``: the seam's ``stop`` plus the cancellation, exactly
-        as ``feed.stop`` is one entry over two things. The
-        drain still dispatches behind the release, and ``host.stop`` only
-        snapshots, so a late ``Signal`` can still reach the venue: the seam
-        answers for that (``Exchange.stop``), not the order.
+        A late ``Signal`` can still reach the venue during the drain.
+        ``Exchange.stop`` answers for that.
 
-        An exit job ends first, ahead of the feed (#604). A replay flatten waits
-        for the feed to end before it closes, so a feed stopped first would let
-        the job send a close after the stop. A job still inside the feed connect
-        would also start a loop that no step cancels.
-
-        One membership walked twice is the cost of one membership: the faulted
-        pass restarts at the top, so a graceful step that raises drives every
-        step *ahead* of the break a second time. No entry here may treat a
-        second call as an error, in the one window where nothing can act on it.
-        The five that cross a seam say so at that seam — ``MarketFeed.stop``,
-        ``Exchange.stop``, ``EventBus.drain``, ``EventBus.close``,
-        ``Store.close``; the other three are the engine's own and answer for it
-        here (``_stop_cadences`` and ``_stop_exit_job`` re-cancel tasks already
-        done, a no-op, and ``StrategyHost.stop`` retakes the final snapshots into the same
-        latest-wins row per strategy — a rewrite, not a second effect). The two
-        entries that are both — ``feed.stop`` and ``exchange.stop`` wrap a seam
-        call *and* a task cancellation — inherit the property from each half.
+        Both teardown paths walk this list. A faulted one starts again from the
+        top, so **every step must be safe to call twice**.
         """
         # An exit run never starts its strategies, so ``host.stop`` takes no
         # snapshot there. That rule is the host's, not this list's.
@@ -852,10 +715,8 @@ class Engine:
             await self._bus.drain()
 
     async def _stop_cadences(self) -> None:
-        """Cancel the continuous reconciliation loops and wait them out, so no
-        cycle is still publishing heals while the bus drains and the store
-        closes behind it. On the fault path the TaskGroup already cancelled
-        them; cancelling a done task is a no-op.
+        """Cancel the reconcile loops and wait them out, so none still publishes a
+        heal while the bus drains and the store closes.
 
         The strategy wake-ups and the mark watch (#717) share the list, so
         this step ends them too."""
@@ -864,10 +725,10 @@ class Engine:
         await asyncio.gather(*self._cadence_tasks, return_exceptions=True)
 
     async def _stop_exit_job(self) -> None:
-        """End an exit job a signal interrupted, before the feed it waits on
-        and the venue it reads are released. A job that already returned is
-        done, so this is a no-op. A
-        cancel it was sending may or may not land. Its saga mark is already
+        """End an exit job a signal interrupted. A job that already returned is
+        done, so this is a no-op.
+
+        A cancel it was sending may or may not land. Its saga mark is already
         durable, so restart reconciliation reads the truth either way."""
         if self._exit_task is None:
             return
@@ -895,22 +756,13 @@ class Engine:
     ) -> None:
         """Release one seam, then cancel its supervised ``run()`` and wait it out.
 
-        One shape for both seams (#277). The seam's ``stop()`` is a request.
-        Whether the loop returns on it is the adapter's own: a live ``WsSession``
-        does, a ``ReplayFeed`` never does, and a third adapter may do either. The
-        cancel is what ends the loop and the wait is what proves it ended. That
-        proof is what this slot owes the ``bus.drain`` below it. Anything still
-        publishing keeps raising the drain's high-water mark, so cancelling
-        without waiting would leave the guarantee to whichever turn the loop
-        happened to be on.
+        ``stop()`` is only a request, and an adapter's loop may not return on it.
+        The cancel ends the loop, and the wait proves it ended before the drain
+        starts (#277).
 
-        Exceptions are absorbed here rather than raised. A task that died of its
-        own accord already reached the ``TaskGroup``, which is what faulted the
-        run and is where that failure belongs. Reporting it a second time out of
-        the teardown would name a hook for a refusal that happened long before
-        it. On the fault path the group already cancelled the task, and
-        cancelling a done task is a no-op. ``stop()`` still runs there so a live
-        socket cannot leak.
+        The task's own exception is dropped here. It already reached the
+        ``TaskGroup`` and faulted the run. ``stop()`` runs on the fault path too,
+        so a live socket cannot leak.
         """
         await stop()
         if task is not None:
@@ -926,10 +778,9 @@ class Engine:
     async def _stop_when_requested(self) -> None:
         """Wait for the stop request, then reverse the startup (ADR-0024).
 
-        Bounded by ``shutdown_timeout``: a teardown that cannot finish (a
-        wedged venue connection, say) raises out to the TaskGroup and faults
-        non-zero rather than wedging the process. The bound is wall-clock
-        deliberately — it guards against real hangs, not simulated time.
+        One ``shutdown_timeout`` bounds the whole teardown. Past it the run
+        faults instead of hanging. The bound is wall-clock on purpose, because it
+        guards against real hangs, not simulated time.
         """
         await self._stop_requested.wait()
         async with asyncio.timeout(self._config.shutdown_timeout_seconds):
@@ -937,15 +788,11 @@ class Engine:
                 await self._run_step(step)
 
     async def _run_best_effort_stop_hooks(self) -> None:
-        """The faulted teardown: the same steps, best-effort per step.
+        """The faulted teardown: the same steps, each with its own time limit.
 
-        A fault must still stop the feed, take the last strategy snapshots,
-        flush the bus, and close the store where it can — but a failing or
-        hanging step cannot be allowed to mask the fault or block the non-zero
-        exit, so each step is bounded on its own and a break is *recorded*
-        (never swallowed silently): a lost snapshot or an unclosed store on
-        the fault path is exactly the kind of thing an operator must be able
-        to see in the trail (ADR-0020), riding the same run correlation.
+        A step that fails or hangs is logged and the rest still run. It must not
+        hide the fault or block the non-zero exit. The operator has to see a lost
+        snapshot or an unclosed store in the log (ADR-0020).
         """
         for name, step in self._teardown_steps():
             try:
