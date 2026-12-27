@@ -743,9 +743,10 @@ class HyperliquidExchange:
             normalize=normalize_account_state,
         )
         # One grain, one order, no worklist: this read has nothing behind it to
-        # protect, so the two failure causes buy it nothing and it collapses
-        # them (ADR-0049). Its caller — the ``StartupBarrier`` — retries the
-        # whole sequence either way.
+        # protect, so telling the failure causes apart buys it nothing and it
+        # collapses them (ADR-0049). Every caller treats them the same. The
+        # ``StartupBarrier`` retries its whole sequence, and an account reconcile
+        # pass heals nothing and leaves the read to the next pass.
         return None if isinstance(state, VenueReadFailure) else state
 
     async def verify_account_mode(self) -> AccountModeVerdict:

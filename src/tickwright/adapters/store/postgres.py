@@ -2,9 +2,9 @@
 
 The KafkaBus pairing's durability half: identical saga *and* ledger semantics to
 ``SQLiteStore`` over a real Postgres server, proven by the same store contract
-suite. The same six tables — three for the saga and its neighbours, three for
-the ADR-0043 accounting ledger — the same derived seq high-water (no separate
-table), and no processed-event table: dedup is ``Order.apply``'s job (ADR-0025).
+suite. It holds the same tables for the saga and the ADR-0043 accounting ledger,
+and the same ``seq_records`` table for the seq high-water. There is no
+processed-event table: dedup is ``Order.apply``'s job (ADR-0025).
 The members themselves are ``SqlStore``'s (``_sql``), shared with
 ``SQLiteStore``. What lives here is this backend's dialect: ``%s``
 placeholders, the column types the DDL needs (``BIGINT``, ``BYTEA``,

@@ -449,14 +449,16 @@ class Reconciler:
         to ``unreadable``, keyed by the listed oid the ref reads by, else by
         cloid.
 
-        **How much a failed read costs turns on whether the venue answered**
-        (ADR-0049). A dead send says nothing about this order in particular — the
-        venue is unreachable, and every order behind it would pay a full request
-        timeout to learn the same thing — so the pass stops at it. An unreadable
-        body is the opposite: the venue is up and answering at full speed, so it
-        says nothing about the orders behind it, and stopping on it lets one
-        durably unreadable body stall every other order forever. That one order
-        is skipped, its own budget is charged, and the pass carries on.
+        **How much a failed read costs turns on whether the next read can still
+        succeed** (ADR-0049, ADR-0056). A dead send says nothing about this order
+        in particular — the venue is unreachable, and every order behind it would
+        pay a full request timeout to learn the same thing — so the pass stops at
+        it. A rate limit stops the pass too, because the venue would refuse every
+        other read. An unreadable body is the opposite: the venue is up and
+        answering at full speed, so it says nothing about the orders behind it,
+        and stopping on it lets one durably unreadable body stall every other
+        order forever. That one order is skipped, its own budget is charged, and
+        the pass carries on.
 
         The verdict is not ``PROVED`` either way, and that is what keeps the startup
         phase's contract intact (inv 5): a pass that could not prove one order

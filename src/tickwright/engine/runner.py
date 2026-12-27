@@ -453,8 +453,9 @@ class Engine:
 
     def _start_exchange_loop(self, tg: asyncio.TaskGroup) -> None:
         """Supervise the venue's own long-lived half in the run's task group."""
-        # The venue's own long-lived half (ADR-0037's paper funding
-        # generator, today), supervised beside the cadences rather than
+        # The venue's own long-lived half (ADR-0037's funding loop: paper
+        # generates the payments and Hyperliquid ingests them),
+        # supervised beside the cadences rather than
         # spawned by the adapter: an exception raised in it aborts this
         # group and faults the run at the refusal, which is the whole
         # of why the seam declares ``run`` separately from ``start``.

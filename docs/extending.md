@@ -283,11 +283,11 @@ auth, quirk translation — and importing no other adapter. It provides both a `
   **at the moment it happens**. A loop you spawn for yourself in `start()` has no fault channel at
   all — it dies alone while the engine runs on, accruing nothing, and exits 0
   ([#226](https://github.com/MarcosACH/tickwright/issues/226)). `start()` cannot be that loop: the
-  runner awaits it inline and it must return for the barrier to run. Returning at once is the
-  common case and a legitimate implementation rather than an omission — an adapter that only
-  answers requests has nothing to supervise, which is `HyperliquidExchange`; `PaperExchange`
-  settles ADR-0037's funding boundaries there, because a venue with nobody to ask for funding has
-  to generate it. Note the instant: the `TaskGroup` opens *behind* the barrier, so anything `run()`
+  runner awaits it inline and it must return for the barrier to run. Returning at once is a
+  legitimate implementation: an adapter that only answers requests has nothing to supervise. Both
+  shipped adapters run ADR-0037's funding there. `HyperliquidExchange` ingests the payments the
+  venue reports. `PaperExchange` settles the funding boundaries itself, because it has nobody to
+  ask. Note the instant: the `TaskGroup` opens *behind* the barrier, so anything `run()`
   publishes is produced after reconciliation cleared.
   `stop()` is driven once the feed is cut **and** the reconcile cadences are
   cancelled — nothing is left to call `fetch_order` on you — and still ahead of the bus drain,

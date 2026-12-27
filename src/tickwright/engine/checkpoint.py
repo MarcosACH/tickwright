@@ -378,7 +378,8 @@ class Checkpointer:
 
         The same three steps in the same order as ``checkpoint_fill``, and for
         the same reason: the write takes the *folded* state as its input, so the
-        fold cannot precede it and the projections must not. What differs is the
+        fold must come before the write. The projections must come after it, or a
+        reader could see state the store never recorded. What differs is the
         absent order row — a heal has no cloid behind it, because
         ``clearinghouseState`` reports positions and never the trades that made
         them — so ``order`` stays ``None`` and the ledger's three aggregates go

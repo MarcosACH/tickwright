@@ -70,11 +70,11 @@ async def read[T](
     normalize: Callable[[object], T],
     cloids: Sequence[str] = (),
 ) -> T | VenueReadFailure:
-    """One in-flight venue read: send ``query``, and answer the three ways it
-    can come back other than an answer.
+    """One in-flight venue read: send ``query``, and return the answer or how
+    the read failed.
 
     A ``VenueReadFailure`` means the read **failed** — never "the venue said
-    nothing" (ADR-0011 inv 1). Two disjoint causes reach it, and both are named
+    nothing" (ADR-0011 inv 1). Its causes are disjoint, and each is named
     before it is returned, because a freeze an operator cannot attribute is the
     quiet outage that guard exists to prevent:
 
@@ -90,15 +90,14 @@ async def read[T](
       known cause: ``RATE_LIMITED_IP`` (ADR-0056).
 
     All are transient by assumption: the caller retries at its next deadline
-    and nothing was guessed in the meantime. They are **two members and not
-    one** because a caller reading a *worklist* needs to know whether the venue
-    answered at all before deciding how many of its other orders one failure
-    should cost (ADR-0049); a caller reading a single grain ignores the
-    distinction and collapses both. What deliberately does *not* stop here is
-    ``VenueFactUnsupported`` — a fact the venue reported and this engine cannot
-    represent, which a retry re-reads identically forever, so it escalates past
-    every guard here rather than being answered as something time could fix
-    (ADR-0048).
+    and nothing was guessed in the meantime. They are **separate members**
+    because a caller reading a *worklist* acts on the difference. It needs to
+    know whether its next read can still succeed (ADR-0049, ADR-0056). A caller
+    reading a single grain can ignore the distinction and collapse them. What
+    deliberately does *not* stop here is ``VenueFactUnsupported`` — a fact the
+    venue reported and this engine cannot represent, which a retry re-reads
+    identically forever, so it escalates past every guard here rather than being
+    answered as something time could fix (ADR-0048).
 
     Splitting the two ``try`` blocks is what lets the unreadable branch quote the
     body it could not read; splitting them *this* way is what keeps ``normalize``
@@ -186,9 +185,9 @@ def _unreadable_body(
 
 
 def _failed_read(request: str, cloids: Sequence[str], error: str) -> None:
-    """Name a read that yielded no usable answer, either way it failed.
+    """Name a read that yielded no usable answer, however it failed.
 
-    One event for both causes because the caller's verdict is one verdict — a
+    One event for every cause because the caller's verdict is one verdict — a
     frozen cycle, nothing healed — and ``error`` carries which it was. ``cloid``
     is ``None`` on the account grain, which has no order. The key stays so the
     record has one shape (#338).
@@ -197,7 +196,7 @@ def _failed_read(request: str, cloids: Sequence[str], error: str) -> None:
     reconciliation never resends a saga's cancel, so the operator needs every
     cloid (ADR-0055). Only a stray's cancel is sent again (ADR-0063).
 
-    Private, and so are the two causes above since #237: ``read`` is the one way
+    Private, and so are the helpers above since #237: ``read`` is the one way
     in. A caller that reached any of them directly would be choosing its own
     words for a failure the taxonomy already has words for, which is how the
     write path drifted from the read path in the first place.
