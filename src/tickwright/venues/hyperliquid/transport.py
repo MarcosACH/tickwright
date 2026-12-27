@@ -1,12 +1,9 @@
-"""The venue transport seam — one owner for how bytes reach Hyperliquid.
+"""The venue transport seam: how bytes reach Hyperliquid.
 
-Two shapes of traffic, one module: the exchange adapter and the universe POST
-JSON to the venue, while the feed and the funding ingest hold open a websocket.
-Both live here because both are consumed by more than one adapter, and neither
-belongs to the adapter that happened to need it first. Failures surface as
-``OSError`` (``TimeoutError`` included), the connectivity-guard vocabulary every
-caller keys on. The one exception is a JSON body that does not decode. A body
-arrived, so it is ``UnreadableBody``, a ``ValueError`` (ADR-0048 §1).
+It has two parts: JSON over HTTP POST, and a websocket held open. A failure
+surfaces as ``OSError`` (``TimeoutError`` included), which every caller keys on.
+The one exception is a JSON body that does not decode. A body arrived, so it is
+``UnreadableBody``, a ``ValueError`` (ADR-0048 §1).
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -27,12 +24,11 @@ Defaults to the real client; tests inject fakes."""
 
 
 HTTP_TIMEOUT_SECONDS = 30.0
-"""A bounded total per request: a hung venue read must surface as the ``OSError``
-the connectivity guard keys on, not stall its caller.
+"""A bounded total per request, so a hung venue read becomes an ``OSError``
+instead of stalling its caller.
 
-A per-call transport bound and a module constant, for the reasons
-``WS_OPEN_TIMEOUT_SECONDS`` gives below. Named rather than inlined so a test can
-patch it down and pin the timeout path without waiting the full budget."""
+A module constant for the reasons ``WS_OPEN_TIMEOUT_SECONDS`` gives below. Named
+so a test can patch it down."""
 
 
 class IpRateLimited(ConnectionError):
@@ -46,9 +42,8 @@ class IpRateLimited(ConnectionError):
 class UnreadableBody(ValueError):
     """The venue answered with a JSON body that does not decode.
 
-    A body arrived, so this is not a failed send. ADR-0048 §1 files it as an
-    unreadable body, so it is a ``ValueError`` and never an ``OSError``. ``body``
-    is the text that arrived, so the read can quote it.
+    A body arrived, so this is not a failed send and never an ``OSError``
+    (ADR-0048 §1). ``body`` is the text that arrived, so the read can quote it.
     """
 
     def __init__(self, url: str, body: str) -> None:
@@ -58,7 +53,7 @@ class UnreadableBody(ValueError):
 
 async def post_json(url: str, payload: dict[str, Any]) -> object:
     """The real transport. Imported lazily so the package stays light until a
-    live component is actually built (mirrors the feed's websockets import)."""
+    live component is actually built."""
     import aiohttp
 
     try:
@@ -84,8 +79,8 @@ async def post_json(url: str, payload: dict[str, Any]) -> object:
                     # text() sends nothing, and "replace" means it cannot raise.
                     raise UnreadableBody(url, await response.text(errors="replace")) from exc
     except aiohttp.ClientError as exc:
-        # Non-OSError client failures (an HTTP error status, a body cut short)
-        # join the one failure vocabulary the connectivity guard keys on.
+        # Client failures that are not an OSError, such as an HTTP error status or
+        # a body cut short, become one here.
         raise ConnectionError(f"hyperliquid request to {url} failed: {exc}") from exc
     except TimeoutError as exc:
         # aiohttp raises a bare TimeoutError, and str() of it is "". The read logs
@@ -146,29 +141,21 @@ real client; tests inject fakes."""
 
 
 WS_OPEN_TIMEOUT_SECONDS = 10.0
-"""How long a handshake may take before it becomes the ``OSError`` every caller keys on.
+"""How long a handshake may take before it becomes an ``OSError``.
 
-Stated here rather than left to ``websockets`` for the reason ``post_json`` states
-its own ``ClientTimeout``: the number belongs to this repo, and a dependency bump
-must not be able to move it. The value matches the client's long-standing default,
-so this pins today's behaviour rather than changing it.
+Pinned here so a dependency bump cannot move it. It matches the client's default.
+It is a module constant, not config, because it bounds one call. The exchange's
+``startup_timeout_seconds`` is a different thing: a *retry budget* spent across
+the boot guards (ADR-0044 §6).
 
-A per-call transport bound, deliberately a module constant and **not** injected
-config. The exchange's ``startup_timeout_seconds`` is a *retry budget spent across
-boot guards* (ADR-0044 §6), which is a different thing from a ceiling on one call;
-conflating them would give this a knob whose value nothing could reason about.
+It matters most at boot, where the runner puts no bound on ``Exchange.start()`` or
+``MarketFeed.start()``. Without it, a handshake that never completes in
+``Exchange.start()`` would hold the boot until someone stops the engine. In the
+feed, the engine would run with no data (#604).
 
-It matters most where the reconnect loop is *not* underneath it. ``Exchange.start()``
-is awaited inline during the boot (ADR-0024 step 4), and ``MarketFeed.start()`` runs at
-step 7. Neither is retried nor bounded by the runner. A handshake in ``Exchange.start()``
-that never completes holds the boot until the operator stops the engine. Since #614 a
-stop cancels the boot, so SIGTERM ends it (``test_boot_stop_e2e.py``). A feed
-handshake that never completes leaves the engine running with no data until someone stops it (#604).
-
-The timeout surfaces as ``TimeoutError``, which is an ``OSError`` only because Python
-3.11 aliased it — the same load-bearing coincidence ``post_json``'s translation rests
-on. Both transports pin it against a real local socket that never answers
-(``tests/venues/hyperliquid/test_http_shim.py``, ``test_ws_shim.py``).
+The error is ``asyncio``'s ``TimeoutError``. It is an ``OSError`` only since Python
+3.11 made it an alias of the builtin one. ``test_http_shim.py`` and
+``test_ws_shim.py`` pin that against a real socket that never answers.
 """
 
 
@@ -177,14 +164,14 @@ WS_PING_INTERVAL_SECONDS = 20.0
 
 This is the client's keepalive, not the session's JSON ping that keeps the venue
 from closing an idle socket. Pinned for the reason ``WS_OPEN_TIMEOUT_SECONDS``
-gives. The value matches the client's default, so behavior does not change.
-A test patches it down to make a keepalive timeout fire fast (#686)."""
+gives. It matches the client's default. A test patches it down to make a keepalive
+timeout fire fast (#686)."""
 
 WS_PING_TIMEOUT_SECONDS = 20.0
 """How long the client waits for a pong before it closes the socket itself.
 
 Such a close is the client's, with code 1011. The drop log says so (#686).
-The value matches the client's default, so behavior does not change."""
+It matches the client's default."""
 
 WS_CLOSE_TIMEOUT_SECONDS = 2.0
 """How long the client waits for the peer to answer its close frame.

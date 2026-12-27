@@ -1,44 +1,29 @@
-"""``WsSession`` — one venue subscription held open for the life of a run,
-across as many sockets as that takes.
+"""``WsSession``: one venue subscription held open for the life of a run, across
+as many sockets as that takes.
 
-Two adapters in this package keep a socket open and they kept the same loop
-twice: the feed's public market-data channels (ADR-0021/0023) and the funding
-ingest's ``userFundings`` (ADR-0037). Connect, pace a refused connect on the
-injected ``Clock``, reset the pacing after a good one, resubscribe, read until
-the socket dies, tell a stop from a hangup, and back off before going round —
-that sequence is not incidental. It decides whether a ``stop()`` reconnects,
-whether a retry storm can hammer the venue, and whether a reconnect resumes or
-idles subscribed to nothing, and a copy of it is a second chance to get one of
-those wrong. Only the funding copy was ever driven by a test.
-
-What varies between the two is the socket's *use*, so that is what the session
-takes: a ``subscribe`` run on every connection (which is what makes a reconnect
-resume rather than idle) and a ``consume`` that returns when the connection
-dies. Everything else is this module's, once.
+The market-data feed (ADR-0021, ADR-0023) and the funding ingest (ADR-0037) both
+run on it. Each passes a ``subscribe``, run on every connection, and a ``consume``
+that returns when the connection dies. The session does the rest: connect, pace a
+refused connect, resubscribe, and tell a stop from a hangup.
 
 A consumer may also end a socket itself. The feed closes one that has sent no
 market data for ``MARKET_DATA_SILENCE_SECONDS`` (#729). The session treats that
-close like any other drop: it logs it, backs off, and reconnects. The funding
-socket has no such limit, because it is quiet between hourly payments (#672).
+close like any other drop. The funding socket has no such limit, because it is
+quiet between hourly payments (#672).
 
-Each failed reconnect logs ``venue.reconnect_failed`` with how long the socket
-has been down. A reconnect fails when the connect is refused, or when the venue
-closes the new socket before the subscribe goes out (#674). The funding socket
-has no stale mark to show an outage, so this record is the only sign that it
-cannot come back (#726).
+An outage logs these events:
 
-When a reconnect works after at least one failed try, it logs
-``venue.reconnected`` once, with how long the socket was down. That gives the
-outage a known end (#737). A reconnect that works on its first try logs
-nothing new, because the drop already logged ``venue.socket_dropped``.
+- ``venue.socket_dropped`` at the drop.
+- ``venue.reconnect_failed`` for each failed try, with how long the socket has
+  been down. For the funding socket it is the only sign that it cannot come back
+  (#726).
+- ``venue.reconnected`` once, if at least one try failed first (#737).
 
 **Only a dead socket is answered here.** That is a failed connect, or a
-``ConnectionError`` from a reconnect's ``subscribe`` (#674). Anything else raised by
-``subscribe`` or ``consume`` leaves the session untouched, because both adapters are supervised
-in the runner's ``TaskGroup`` (ADR-0024) and that is their fault channel: the
-funding ingest's refusal of a payment it cannot represent has to reach it
-(ADR-0037), and a session that caught it would reconnect forever against a venue
-whose contract had changed.
+``ConnectionError`` from a reconnect's ``subscribe`` (#674). Anything else raised
+by ``subscribe`` or ``consume`` escapes and faults the run through the runner's
+``TaskGroup`` (ADR-0024). Catching it would hide a venue contract change behind
+endless reconnects.
 """
 
 import asyncio
@@ -56,8 +41,7 @@ PING_INTERVAL_SECONDS = 30
 
 Hyperliquid closes a socket it has had nothing to send on for 60 s. Each ping
 makes it answer with a ``pong``, so the socket never goes quiet. The funding
-socket hears from the venue only on the hour, so without a ping it was dropped
-and resubscribed about once a minute (#672). Source:
+socket hears from the venue only on the hour, so it needs this (#672). Source:
 https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/timeouts-and-heartbeats
 
 Half the venue's limit leaves room for a late wake-up. A fixed value, not
@@ -69,15 +53,13 @@ _NS_PER_SECOND = 1_000_000_000
 
 type Subscribe = Callable[[WsConnection], Awaitable[None]]
 """Sends this subscription's ``subscribe`` messages on a freshly-opened socket.
-
-Run again on every reconnect, never once at startup: a resubscribe is what makes
-a recovered socket carry the same channels the lost one did."""
+Run again on every reconnect."""
 
 type Consume = Callable[[WsConnection], Awaitable[None]]
 """Reads the socket until it ends, and owns everything the frames mean.
 
-Returning is how a consumer says the connection is over — however it ended, and
-whether or not a ``stop()`` is behind it, which is the session's to tell apart."""
+Returning says the connection is over, however it ended. The session decides
+whether a ``stop()`` was behind it."""
 
 
 class WsSession:
@@ -110,18 +92,12 @@ class WsSession:
     async def start(self) -> None:
         """Open and subscribe the first socket now, and return.
 
-        Both adapters call this at boot, because a *refused* first connect has
-        to be an error rather than a retry: inside ``run()`` the same failure
-        is paced and gone round again, which is right for a reconnect and wrong
-        for a boot (#226, #300). ``OSError`` propagates untouched — the whole
-        point is that someone above can see it, and pace a retry on the boot's
-        own budget. A socket whose subscribe failed is closed before the raise,
-        so that retry never leaves one open behind it.
+        A *refused* first connect is an error, so its ``OSError`` propagates to the
+        boot (#226, #300). A socket whose subscribe failed is closed before the
+        raise, so a retry never leaves one open behind it.
 
-        The socket it opens is handed to ``run()`` rather than consumed here, so
-        a caller that starts and never runs holds an idle subscribed socket that
-        ``stop()`` still closes. A ``run()`` without a ``start()`` refuses, so
-        no caller can skip the boot by not writing the line.
+        The socket is handed to ``run()``. If ``run()`` is never called, ``stop()``
+        still closes it.
         """
         connection = await self._connect(self._config.ws_url)
         await self._subscribe_or_close(connection)
@@ -130,17 +106,12 @@ class WsSession:
     async def run(self) -> None:
         """Hold the subscription open until ``stop()``, reconnecting as needed.
 
-        Returns only on a stop — a return is never the venue hanging up, which
-        is the property both adapters' supervised tasks rest on (ADR-0024): a
-        task that completed on its own would leave the engine ``RUNNING`` with
-        nothing arriving.
+        Returns only on a stop, never because the venue hung up (ADR-0024). If it
+        did, the engine would stay ``RUNNING`` with nothing arriving.
 
-        Raises ``RuntimeError`` if ``start()`` never handed a socket over. The
-        first connect is the boot's, where a refusal is an error. Opened here
-        it would be paced and retried instead, and that is #300: a caller that
-        skipped ``start()`` ran forever behind a ``RUNNING`` engine, ingesting
-        nothing. A session stopped before it started has no boot to refuse and
-        returns at once, which the teardown after a faulted boot relies on.
+        Raises ``RuntimeError`` if ``start()`` never handed a socket over, so no
+        caller can skip the boot's connect check (#300). A session stopped before
+        it started returns at once. The teardown after a faulted boot needs that.
         """
         if self._stopping:
             return
@@ -202,10 +173,9 @@ class WsSession:
 
         Returns ``None`` when the try failed. A try fails in two ways: the
         connect is refused, or the venue closes the new socket before the
-        subscribe goes out (#674). To an operator both are the same outage, so
-        both log ``venue.reconnect_failed`` with the time since ``dropped_ns``
-        (#726). A try that fails after a stop is a shutdown, not an outage, so
-        it logs nothing.
+        subscribe goes out (#674). Both log ``venue.reconnect_failed`` with the
+        time since ``dropped_ns`` (#726). A try that fails after a stop is a
+        shutdown, not an outage, so it logs nothing.
         """
         try:
             connection = await self._connect(self._config.ws_url)
@@ -249,8 +219,7 @@ class WsSession:
     def _log_drop(self, connection: WsConnection) -> None:
         """Name the drop, with who closed the socket and why (#686).
 
-        A socket that cannot say how it ended logs as ``unknown``. That is
-        the honest answer, and it keeps one shape for the event.
+        A socket that cannot say how it ended logs as ``unknown``.
         """
         close = connection.close_info or NO_CLOSE_FRAME
         named_event(
@@ -283,10 +252,9 @@ class WsSession:
     async def _hold(self, connection: WsConnection) -> None:
         """Consume one connection and ping it, until the consumer is done.
 
-        Returns when the consumer returns. Whichever of the two fails first
-        ends both, and the error leaves wrapped in an ``ExceptionGroup``. The
-        runner unwraps it (#338). A ping bug therefore faults the run at once.
-        It does not wait for the venue to drop the socket it left unpinged.
+        Whichever of the two fails first ends both, and the error leaves wrapped in
+        an ``ExceptionGroup``. The runner unwraps it (#338). So a ping bug faults
+        the run at once, instead of waiting for the venue to drop the socket.
         """
         async with asyncio.TaskGroup() as group:
             heartbeat = group.create_task(self._ping_until_cancelled(connection))
@@ -302,9 +270,9 @@ class WsSession:
         a ``sleep`` advances time itself, so this loop would spin and drag
         virtual time forward on its own.
 
-        A ``ConnectionError`` means the socket died between two reads. That is
-        the venue hanging up, and the consumer's ended iteration is what
-        answers it with a reconnect. So pinging stops and nothing is raised.
+        A ``ConnectionError`` means the socket died between two reads. The
+        consumer's ended iteration answers that with a reconnect, so pinging just
+        stops.
         """
         while True:
             wake_ns = self._clock.timestamp_ns() + PING_INTERVAL_SECONDS * _NS_PER_SECOND
@@ -317,15 +285,10 @@ class WsSession:
     async def stop(self) -> None:
         """End the run: refuse further reconnects and close the live socket.
 
-        Safe on a session that never started and on one already stopped — the
-        flag is what ``run()`` reads, and there is a socket to close only if a
-        connect ever succeeded.
+        Safe on a session that never started and on one already stopped.
 
-        Returning does **not** mean the consumer has observed the close. That
-        gap is the runner's to close, and the seam says how: `stop()` is a
-        request, and the cancel and wait behind it are what end `run()`
-        (`MarketFeed.run`, `Exchange.run`, #277). Whether `run()` had already
-        returned on the close by then is timing, and nothing depends on it.
+        This is a request. Returning does **not** mean ``run()`` has ended. The
+        runner's cancel and wait behind it do that (#277).
         """
         self._stopping = True
         if self._connection is not None:

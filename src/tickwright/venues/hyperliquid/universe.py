@@ -1,10 +1,8 @@
 """The venue's instrument universe (ADR-0030): specs plus asset indexing.
 
-Perps are indexed by position in the meta ``universe`` array, and every order
-action addresses the asset by that index — venue knowledge the adapter needs
-alongside the venue-agnostic ``InstrumentSpec``s the guard consumes. One
-value object carries both, so the composition root fetches once and wires
-each half where it belongs (ADR-0031).
+Every order action addresses a perp by its position in the meta ``universe``
+array. One value object carries those indices beside the ``InstrumentSpec``s, so
+the composition root fetches once and wires each half where it belongs (ADR-0031).
 """
 
 from collections.abc import Mapping
@@ -39,16 +37,12 @@ async def fetch_instrument_specs(
 ) -> HyperliquidUniverse:
     """Source the ``InstrumentSpec`` universe from the venue meta endpoint.
 
-    The venue is the authority on its own instruments (ADR-0031): each
-    ``universe`` entry becomes one spec (``szDecimals`` from the venue, the
-    perp price-grid constants, the $10 minimum), and its array position is the
-    asset index order actions address. Read once by the composition root,
-    which wires specs into the venue-agnostic guard and the whole universe
-    into the exchange adapter.
+    Each ``universe`` entry becomes one spec, and its array position is the asset
+    index order actions address (ADR-0031). The composition root reads this once.
+    Nothing above it retries, so any failure raises.
     """
-    # Late-bound default: resolving ``transport.post_json`` at call time keeps
-    # the HTTP boundary patchable where injection has no path (the composition
-    # root's arm), unlike a def-time-bound default argument.
+    # Resolved at call time. A default argument would capture the real client, and
+    # a test could not patch it.
     send = post if post is not None else transport.post_json
     response = await send(f"{config.api_url}/info", {"type": "meta"})
     match response:
@@ -60,13 +54,9 @@ async def fetch_instrument_specs(
     asset_indices: dict[str, int] = {}
     for index, entry in enumerate(entries):
         name = str(entry["name"])
-        # The venue's own leverage cap, and the flat tier-0 maintenance rate it
-        # implies (ADR-0040 §4). Defaulted to ``1`` for an entry that publishes
-        # no cap, matching ``InstrumentSpec``'s own default rather than inventing
-        # a permissive one — but only for an entry that publishes *none*: a cap
-        # that is present and non-positive is a value this adapter cannot read,
-        # and is refused below rather than defaulted to the same ``1``, which
-        # would silently invent a bound the venue never published.
+        # The venue's own leverage cap (ADR-0040 §4). An entry that publishes no cap
+        # gets ``1``, the strictest one. A cap that is present and non-positive is
+        # refused, because defaulting it would invent a bound.
         max_leverage = int(entry.get("maxLeverage", 1))
         if max_leverage < 1:
             raise ValueError(
@@ -90,20 +80,10 @@ def _flat_maintenance_rate(max_leverage: int) -> Decimal:
     """Hyperliquid's tier-0 maintenance fraction: half the initial margin at the
     asset's max leverage, i.e. ``1/(2·max_leverage)`` (ADR-0040 §4).
 
-    Computed **here**, in the venue adapter, so the rule stays venue knowledge
-    and ``domain``'s maintenance helper reads a plain ``notional ×
-    margin_maint`` — the same split ADR-0036 made carrying the fee rates
-    explicitly rather than re-deriving a fee tier.
+    Flat tier-0 only. It is exact **below** an asset's first margin-tier band and
+    under-reports above it, where ``meta.marginTables`` takes over. Support for
+    those tables is deferred, and ``InstrumentSpec`` has no field for them yet.
 
-    Flat tier-0 only: exact **below** an asset's first margin-tier band, and
-    under-reporting above it, where ``meta.marginTables`` and the
-    ``notional·mmr − deduction`` form take over. That extension point is
-    deferred to ``InstrumentSpec.margin_table_id`` and deliberately not
-    anticipated here.
-
-    Takes ``max_leverage >= 1``, which its one caller refuses the response to
-    establish: the denominator is why a non-positive cap cannot be carried, so
-    the check belongs where the venue's value is read rather than here, where a
-    second guard would only restate it one frame deeper.
+    Needs ``max_leverage >= 1``, which the caller has already checked.
     """
     return Decimal(1) / (2 * max_leverage)

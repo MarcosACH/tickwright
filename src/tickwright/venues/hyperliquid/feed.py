@@ -1,19 +1,15 @@
-"""``HyperliquidFeed`` — the live ``MarketFeed``: async WS market-data client.
+"""``HyperliquidFeed``: the live ``MarketFeed``, an async WS market-data client.
 
-Connects to the venue WS endpoint directly with an async client — no SDK on
-the hot path (ADR-0021) — and subscribes **two public channels per configured
-coin**, and per coin added with ``add_symbols()``:
+It connects to the venue directly, with no SDK (ADR-0021), and subscribes two
+public channels per coin:
 
 * ``trades`` → one ``MarketTick`` per venue trade (ADR-0027 field mapping:
   ``px``/``sz`` → ``Decimal``, ``time`` ms → engine ns, ``tid`` → the live dedup
   key's trade id);
 * ``activeAssetCtx`` → one ``MarkTick`` per update, from ``ctx.markPx``
-  (ADR-0039) — the venue's own robust-median valuation price, which is what it
-  margins and liquidates against.
+  (ADR-0039). That is the price the venue margins and liquidates against.
 
-Both are unauthenticated, so the feed holds no key material at all. The
-connection factory is injectable, so the default suite drives recorded frames
-through the real parse/publish path with no network.
+Both are unauthenticated, so the feed holds no key material at all.
 """
 
 import asyncio
@@ -101,10 +97,9 @@ class HyperliquidFeed:
     async def _consume(self, connection: WsConnection) -> None:
         """Read one connection's frames to the bus, for as long as it lives.
 
-        A fresh ingress per connection: the reader offers ticks, the drain
-        publishes them, conflating under backpressure so a slow subscriber never
-        stalls the socket (ADR-0023). Separate coroutines; either one failing
-        cancels both. A new buffer means no stale tick survives a reconnect.
+        The reader and the drain are separate coroutines, so a slow subscriber
+        never stalls the socket (ADR-0023). Either one failing cancels both. The
+        buffer is new per connection, so no stale tick survives a reconnect.
         """
         ingress = ConflatingIngress(bus=self._bus)
         self._heard_ns = self._clock.timestamp_ns()
@@ -143,9 +138,9 @@ class HyperliquidFeed:
                     self._heard_ns = self._clock.timestamp_ns()
                 for tick in ticks:
                     ingress.offer(tick)
-                    # One turn of the loop per trade: a keeping-up drain publishes
-                    # each tick before the next lands, so conflation only ever
-                    # bites under real backpressure (ADR-0023).
+                    # One turn of the loop per tick, so a drain that keeps up
+                    # publishes each one. Conflation then happens only under real
+                    # backpressure (ADR-0023).
                     await asyncio.sleep(0)
         finally:
             ingress.close()
@@ -154,13 +149,7 @@ class HyperliquidFeed:
 
     async def _subscribe(self, connection: WsConnection) -> None:
         """Both public channels, per coin: the trades that make ticks and the
-        per-coin context that carries the mark (ADR-0027/0039).
-
-        Neither is authenticated, so the live feed still holds no key material
-        at all (ADR-0021) — the mark is public market data exactly as the trade
-        is, and reading it off the *account* endpoint instead would have needed
-        one.
-        """
+        per-coin context that carries the mark (ADR-0027, ADR-0039)."""
         for symbol in self._symbols:
             for channel in ("trades", "activeAssetCtx"):
                 message = {"method": "subscribe", "subscription": {"type": channel, "coin": symbol}}
@@ -169,15 +158,12 @@ class HyperliquidFeed:
     def _parse(self, frame: str) -> list[MarketData]:
         """Parse a WS frame into market data, skipping (and naming) the malformed.
 
-        A corrupt frame or row must never fault the feed: the live stream is
-        lossy by contract (ADR-0023), so data we cannot read emits one
-        ``feed.frame_dropped`` (ADR-0020) and is skipped — good rows in the same
-        batch still flow. Frames from channels this feed does not source are
-        *ignored*, not dropped (the venue's ``subscriptionResponse``/``pong``).
+        A corrupt frame or row must never fault the feed, because the live stream
+        is lossy by contract (ADR-0023). It emits one ``feed.frame_dropped`` and is
+        skipped. Good rows in the same batch still flow.
 
-        The two channels are shaped differently and the branch is the venue's,
-        not a choice: ``trades`` batches rows into a list, ``activeAssetCtx``
-        sends one context object per update.
+        A frame from another channel is *ignored*, not dropped. The venue's
+        ``subscriptionResponse`` and ``pong`` are such frames.
         """
         try:
             message = json.loads(frame)
@@ -185,9 +171,8 @@ class HyperliquidFeed:
             self._drop_frame(frame)
             return []
         if not isinstance(message, dict):
-            # Malformed, not housekeeping: a frame that is valid JSON but not an
-            # object is the venue breaking its own contract, so it answers like
-            # the garbage above and not like the unsourced channels below.
+            # Valid JSON that is not an object breaks the venue's contract. So it
+            # is dropped by name, not ignored like the other channels below.
             self._drop_frame(frame)
             return []
         if message.get("channel") == "activeAssetCtx":
@@ -209,33 +194,20 @@ class HyperliquidFeed:
     def _parse_mark(self, frame: str, data: Any) -> list[MarketData]:
         """One ``activeAssetCtx`` update → one ``MarkTick`` (ADR-0039).
 
-        ``ctx.markPx`` and nothing else in that context: ``oraclePx`` is
-        funding's price and ``midPx`` is the book's, both riding the same frame,
-        and either would value a position against a number the venue does not
-        margin it with. ``allMids`` stays rejected for the same reason.
+        Only ``ctx.markPx`` is read. ``oraclePx`` is funding's price and ``midPx``
+        is the book's. The venue margins a position with neither.
 
-        The channel carries no timestamp, so ``ts_event`` is receipt time — the
-        instant this process learned the mark, which is also the freshness a
-        strategy judges against its own clock (ADR-0005).
+        The channel carries no timestamp, so ``ts_event`` is receipt time. That is
+        the freshness a strategy judges against its own clock (ADR-0005).
 
-        No shape check ahead of the read, unlike the ``trades`` arm above: that
-        one needs to know whether it has a *list to iterate*, so a malformed
-        batch is a different fact from a malformed row in it. Here there is one
-        value and one way to fail, and every shape it could fail in — a ``data``
-        that is not an object, a missing ``ctx``, a ``ctx`` that is a string —
-        already lands in ``UNREADABLE`` as the ``TypeError``/``KeyError`` it is.
-        A guard in front would be a second spelling of the same refusal — which
-        is why ``data`` is typed as the unparsed body it is: the refusal here is
-        the ``except``, not a narrowing.
+        There is no shape check first. Every malformed ``data`` or ``ctx`` already
+        raises into ``UNREADABLE``.
         """
         try:
             symbol = str(data["coin"])
             price = figure(data["ctx"]["markPx"])
         except UNREADABLE:
-            # A mark we cannot stand behind is worse than a trade we cannot: it
-            # would not merely mis-publish but propagate into every Tier-2
-            # number recomputed from it, surfacing as an ``InvalidOperation``
-            # out of some comparison far downstream.
+            # A bad mark would spread into every Tier-2 number computed from it.
             self._drop_frame(frame, data)
             return []
         now = self._clock.timestamp_ns()
@@ -244,15 +216,9 @@ class HyperliquidFeed:
     def _drop_frame(self, frame: str, row: object = None) -> None:
         """Name one unparseable market-data frame or row and skip it (ADR-0020/0023).
 
-        Both arms reach here — a ``trades`` batch or one of its rows, and an
-        ``activeAssetCtx`` context whose mark could not be read — because a
-        refusal is one fact however it was shaped.
-
-        **Both** sourced channels are public and unauthenticated (no key
-        material anywhere in either payload), so echoing the offending body —
-        truncated — is safe and aids triage. That is what licenses the echo, so
-        it is stated of the set rather than of one member: a future channel that
-        carried key material would have to answer this line before reusing it."""
+        The offending body is logged, truncated. That is safe only because both
+        channels are public and carry no key material. Check that again before a
+        new channel uses this."""
         named_event(
             NamedEvent.FEED_FRAME_DROPPED,
             frame=frame[:_MAX_LOGGED_FRAME],
@@ -265,13 +231,8 @@ class HyperliquidFeed:
         self._seq_by_symbol[symbol] = seq + 1
         return MarketTick(
             symbol=symbol,
-            # ``figure`` is what makes an unreadable ``px``/``sz`` a *dropped row*
-            # rather than a tick built on a value we cannot stand behind — a
-            # non-finite one that would signal an ``InvalidOperation`` out of some
-            # guard's comparison far downstream, or a re-typed one whose digits and
-            # scale ``json.loads`` already dropped into a ``float`` before we saw
-            # it. It raises into ``UNREADABLE``, which the caller's row guard
-            # already catches, so no new control flow is added.
+            # ``figure`` raises into ``UNREADABLE``, so a ``px`` or ``sz`` we cannot
+            # trust drops the row instead of making a tick.
             price=figure(trade["px"]),
             size=figure(trade["sz"]),
             aggressor_side=AggressorSide.BUY if trade["side"] == "B" else AggressorSide.SELL,
