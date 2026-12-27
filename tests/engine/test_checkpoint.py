@@ -217,6 +217,17 @@ def test_a_leftover_move_on_an_unopened_ledger_is_refused_and_writes_nothing() -
     assert portfolio.partition_sizes("BTC") == (("trivial", Decimal("0.5")),)
 
 
+def test_a_leftover_move_with_nothing_to_move_is_still_refused_on_an_unopened_ledger() -> None:
+    """A wrong boot order must fail every time, not only when a strategy holds size."""
+    store = SQLiteStore(":memory:")
+    checkpointer = _unopened_live_ledger(store)
+
+    with pytest.raises(InvariantViolation, match="account row is not open"):
+        checkpointer.checkpoint_leftover("BTC")
+
+    assert store.load_account() is None
+
+
 def test_an_accrual_makes_the_funding_line_and_its_mark_durable_together() -> None:
     """The mark lands in the same write as the line it guards (ADR-0043 §5.2).
 

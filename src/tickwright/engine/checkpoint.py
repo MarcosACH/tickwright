@@ -273,6 +273,7 @@ class Checkpointer:
         zero or negative. No order and no fee, and every partition moves in one
         transaction.
         """
+        self._require_open_ledger()
         ts_ns = self._clock.timestamp_ns()
         pieces: list[tuple[PartitionFill, Side]] = []
         moved = cost = Decimal(0)
@@ -289,7 +290,6 @@ class Checkpointer:
             pieces.append(_leftover_piece(None, symbol, moved, price=cost / moved, ts_ns=ts_ns))
         if not pieces:
             return
-        self._require_open_ledger()
         changes = [self._portfolio.apply_fill(piece, side=side) for piece, side in pieces]
         try:
             self._store.checkpoint_ledger(
