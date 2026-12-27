@@ -412,8 +412,8 @@ def test_same_seed_and_tick_stream_replays_a_byte_identical_fill_sequence() -> N
 
 
 def test_default_params_are_valid_and_inert() -> None:
-    # The all-default bundle must construct: it is the config default, and an
-    # unseeded stochastic model has to behave optimistically like ImmediateFillModel.
+    # The all-default bundle must construct, because it is the config default. With
+    # it, the stochastic model has to fill like ImmediateFillModel.
     params = StochasticParams()
     assert params.partial_fill_fraction == Decimal("1")
     assert params.prob_fill_on_limit == 1.0
