@@ -97,7 +97,9 @@ class AccountView:
 
     One term per symbol, at the size the venue holds, and never one per strategy.
     Two strategies with offsetting legs post no margin (ADR-0035). Isolated
-    buckets are included, which keeps them out of ``free_margin`` (ADR-0040 §7)."""
+    buckets are included, which keeps them out of ``free_margin`` (ADR-0040 §7).
+    ``None`` when any term is, a live bucket the venue has not posted included
+    (#516). ``free_margin`` is then ``None`` too."""
     total_maintenance_margin: Decimal | None
     """Σ ``maintenance_margin`` over every position, the floor the whole account
     must stay above (ADR-0041 §4).

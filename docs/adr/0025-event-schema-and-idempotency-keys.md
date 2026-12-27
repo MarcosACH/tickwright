@@ -32,6 +32,9 @@ carry only their *domain* identity (`signal_id` on a `Signal`, `cloid` on an `Or
 the correlation source. The `reconciliation: bool` flag (ADR-0011 inv 6) lives on `OrderEvent` only —
 ticks and signals are never synthetic.
 
+**(Corrected by ADR-0062:** `Wake` is not symbol-scoped. Its `partition_key` is the `strategy_id`, so
+one strategy's wake-ups stay in order. Every other event still returns `symbol`.**)**
+
 ## Taxonomy: typed variant classes, both layers
 
 Both event layers of ADR-0015 use **typed variant classes** over a single type with a status enum —
