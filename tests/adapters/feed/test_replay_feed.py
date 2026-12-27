@@ -397,6 +397,7 @@ def test_every_market_feed_member_carries_a_claim_in_the_replay_suite() -> None:
 
     A new seam member is exactly the arrival this gate exists for. When ``run()``
     was added, every adapter had to implement it for the engine to boot at all, so
-    conformance went green the moment it existed, while what each member *does* on this adapter was nobody's to notice. The live suite
-    answers the same gate in its own idiom."""
+    conformance went green the moment it existed, while what each member
+    *does* on this adapter was nobody's to notice. The live suite answers the same
+    gate in its own idiom."""
     assert_every_member_is_claimed(MarketFeed, _SEAM_CLAIMS, suite=Path(__file__).parent)
