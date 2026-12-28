@@ -1,8 +1,9 @@
 """One error contract for the whole ``Store`` seam (ADR-0019).
 
 A store member, read or write, either reaches durable storage or raises
-``InvariantViolation``. Only that type faults the run (ADR-0024). The engine would
-survive a raw driver exception, although it can no longer save its state.
+``InvariantViolation``. Only that type gets through the containment net around
+strategy code (ADR-0024). A raw driver exception there would be logged as a
+strategy bug. The engine would go on, although it can no longer save its state.
 
 ``close()`` is not covered. A failed close leaks a resource, but it loses no write.
 """

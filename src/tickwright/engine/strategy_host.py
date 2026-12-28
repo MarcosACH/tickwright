@@ -1,8 +1,9 @@
 """``StrategyHost`` runs the user's strategies behind the engine's safety net.
 
 - It refuses strategies that clash on an id or a symbol (ADR-0018, ADR-0034).
-- It gives each strategy only its own ticks, order events and wakes, and drops
-  duplicates and stale ones (ADR-0025, ADR-0062).
+- It gives each strategy only its own ticks, order events and wakes.
+- It drops duplicate and stale ticks and wakes (ADR-0025, ADR-0062). It does not
+  drop a repeated order event.
 - It contains a strategy's errors (ADR-0024).
 - It saves and restores each strategy's state and seq (ADR-0016).
 """
