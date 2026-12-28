@@ -53,7 +53,8 @@ from tickwright.engine.marks import LatestMarks, MarkingBus
 from tickwright.engine.runner import Engine
 
 # Safe at module top, unlike Kafka and Postgres. The venue package loads its
-# network and signing libraries only when a live connection opens.
+# network and signing libraries only when a live exchange is built or a
+# connection opens.
 from tickwright.venues.hyperliquid import (
     HyperliquidExchange,
     HyperliquidFeed,
