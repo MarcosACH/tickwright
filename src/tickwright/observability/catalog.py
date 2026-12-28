@@ -133,7 +133,8 @@ class NamedEvent(StrEnum):
     # - ``unvalued``: Tier-2 figures not compared, because the symbol has no mark
     #   or no ``InstrumentSpec`` (ADR-0041 §6).
     # - ``suppressed``: Tier-2 gaps not alerted, because the mark was too old
-    #   (ADR-0040 §6). A rising count means the marks have stopped.
+    #   (ADR-0040 §6). A count above 0 on pass after pass means the marks are not
+    #   fresh.
     # - ``deferred``: Tier-1 findings held back because a fill landed during the
     #   venue read, or a ledger write landed during the mode check (#700). A cash
     #   finding that waits for unconfirmed sizes counts here too (#582). It clears

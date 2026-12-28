@@ -48,5 +48,5 @@ class PaperExchangeConfig(BaseModel):
     """The label in the ``paper-<label>`` account id (ADR-0042 §5).
 
     It has no hyphen, so a paper id always has two parts and a live id three.
-    Never derive it from the environment. Two runs of one config must open the
-    same account."""
+    Never derive it from the machine, such as the hostname, the user or the time.
+    Two runs of one config must open the same account."""
