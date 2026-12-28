@@ -87,7 +87,7 @@ src/tickwright/
 
 ### Cache (`engine/cache.py`)
 
-**Interface:** The in-memory read-model of current order state — a write-through projection of the `Store`, **never** the source of truth. Callers must know: rebuilt from the `Store` on startup (recovery step 2); reads are direct method calls, and a strategy cannot make them because it imports only `domain` (#417); writes flow only through the `ExecutionManager`'s checkpoint path. Memory holds only working orders. A finished order leaves it, and `get_order` reads the store for one that is not in memory (#728).
+**Interface:** The in-memory read-model of current order state — a write-through projection of the `Store`, **never** the source of truth. Callers must know: rebuilt from the `Store` on startup (recovery step 2); reads are direct method calls, and a strategy cannot make them because it imports only `domain` (#417). Orders are written only by the `Checkpointer`. The `ExecutionManager` sets the marks for open place calls directly, and the store never holds them. Memory holds only working orders. A finished order leaves it, and `get_order` reads the store for one that is not in memory (#728).
 
 **Responsibilities:** Projecting saga records into "what is true now" queries (open orders per strategy/symbol, saga lookup by cloid, last-event recency per cloid for the ghost cycle's protection window) for the reconciler and the manager.
 

@@ -327,7 +327,7 @@ class SqlStore(ABC):
     @_member
     def funding_mark(self, symbol: str) -> int | None:
         """The last funding boundary applied to ``symbol``. ``None`` means none ever
-        was, so any boundary is accepted (ADR-0043 §9)."""
+        was, so the mark blocks nothing. The genesis time still can (ADR-0043 §5.2)."""
         row = self._one(
             f"SELECT last_funding_ts_ns FROM funding_marks WHERE symbol = {self._p}", (symbol,)
         )
