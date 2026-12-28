@@ -251,11 +251,12 @@ class StrategyHost:
 
         # A slot at or before the last one delivered is a duplicate (ADR-0062).
         last_slot: int | None = None
-        # A Wake older than one interval is left over from before a restart. The next
-        # slot is already due, so dropping it loses nothing. A Wake ahead of the
-        # clock is from an earlier run too, because this run publishes a slot only
-        # once the clock reaches it. If the wall clock steps back, a good Wake can
-        # be dropped. The strategy then wakes one interval late, but never twice.
+        # A Wake older than one interval is a backlog, for example from before a
+        # restart or behind a slow handler. The next slot is already due, so dropping
+        # it loses nothing. A Wake ahead of the clock is from an earlier run, because
+        # this run publishes a slot only once the clock reaches it. If the wall clock
+        # steps back, a good Wake can be dropped. The strategy then wakes one interval
+        # late, but never twice.
         interval = self._wake_intervals[strategy.strategy_id]
         max_age_ns = None if interval is None else duration_ns(interval, name="wake_interval")
 
