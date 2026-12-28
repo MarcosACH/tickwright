@@ -1,14 +1,10 @@
-"""``StrategyHost`` — the engine-side strategy runtime (issue #17).
+"""``StrategyHost`` runs the user's strategies behind the engine's safety net.
 
-Hosts N third-party ``Strategy`` instances behind the engine's safety net:
-a unique-id registry (ADR-0018), per-strategy subscription wrappers that
-route each strategy only its declared symbols' ticks and its own
-``OrderEvent``s, the per-symbol monotonic tick gate plus staleness threshold
-(ADR-0025), the origin-based containment net (ADR-0024), and the
-snapshot-persist/restore and seq high-water recovery of ADR-0016. Routing,
-gating, and containment are wrapper concerns, never bus features — pub/sub
-stays type-keyed. The engine runner (issue #19) composes this host into the
-full ADR-0024 lifecycle.
+- It refuses strategies that clash on an id or a symbol (ADR-0018, ADR-0034).
+- It gives each strategy only its own ticks, order events and wakes, and drops
+  duplicates and stale ones (ADR-0025, ADR-0062).
+- It contains a strategy's errors (ADR-0024).
+- It saves and restores each strategy's state and seq (ADR-0016).
 """
 
 from collections.abc import Awaitable, Callable, Iterable
@@ -60,67 +56,41 @@ class StrategyHost:
     ) -> None:
         self._bus = bus
         self._clock = clock
-        # The store holds the snapshots and the seq high-water. The order
-        # cache cannot answer the high-water, because it holds only working
-        # orders (issue #728).
         self._store = store
-        # The staleness gate (ADR-0025): a tick older than this against the
-        # clock is a redelivered backlog — dropped, so a restart cannot trade
-        # on pre-crash prices. ``None`` disables it; the live composition root
-        # picks the policy, the paper/replay path needs none (the ReplayFeed
-        # advances the clock to each tick, so replay ticks are never stale).
+        # A tick older than this is dropped, so a restart cannot trade on prices
+        # from before the crash (ADR-0025). ``None`` turns the check off.
         self._tick_staleness_ns = tick_staleness_ns
         self._strategies: dict[str, Strategy] = {}
         self._symbols: dict[str, frozenset[str]] = {}
-        # The wake interval that register checked (ADR-0062). The loop and the
-        # gate read this copy, because restore() runs after register and could
-        # change the strategy's own attribute past the check.
+        # The wake intervals that ``register`` checked. Read this copy, because
+        # ``restore()`` runs later and could change the strategy's own attribute.
         self._wake_intervals: dict[str, float | None] = {}
-        # The last bytes persisted per strategy. A callback that left the
-        # state where it was costs a ``snapshot()`` call and no store write.
+        # The last bytes saved per strategy, so an unchanged state writes nothing.
         self._persisted: dict[str, bytes] = {}
-        # The inverse of ``_symbols``, which is what the disjointness gate
-        # actually asks: not "what does this strategy trade" but "who already
-        # owns this symbol". A ``domain`` value rather than a dict here because
-        # ``AppConfig`` refuses the same overlap at load and must refuse it in
-        # the same words (ADR-0034; see ``domain/ownership.py``).
+        # Which strategy owns each symbol. ``AppConfig`` checks with the same type.
         self._ownership = SymbolOwnership()
         self._phase = _Phase.REGISTERING
 
     def open_orders_readable(self) -> bool:
         """Whether a strategy may read its open orders yet.
 
-        A method, so the engine can hand it to each ``ScopedPortfolio`` and the
-        facade asks at read time, not at build time."""
+        A method, so each ``ScopedPortfolio`` can ask at read time."""
         return self._phase is not _Phase.REGISTERING
 
     def register(self, strategy: Strategy, *, symbols: Iterable[str]) -> None:
-        """Add ``strategy`` to the registry with its declared symbol set.
+        """Add ``strategy`` with its declared symbols, or raise ``InvariantViolation``.
 
-        A duplicate ``strategy_id`` is a composition-root wiring bug: ids key
-        seqs, snapshots, and ``OrderEvent`` routing, so two strategies sharing
-        one would silently corrupt each other's state (ADR-0018 — fail fast).
+        Refused:
 
-        The reserved ``UNATTRIBUTED`` id is refused for the same reason one step
-        further down: it keys the ledger partition holding flow the engine never
-        placed, so a strategy taking that name would have its book folded into
-        foreign flow rather than into another strategy's (ADR-0043 §2).
-        ``StrategyConfig`` refuses it earlier; a strategy registered without a
-        config only ever meets this one. ``OPERATOR`` is refused the same way
-        (ADR-0054). Both gates read ``reserved_id_refusal``, so they cannot
-        disagree about which ids are reserved.
+        - A reserved id. It would mix the strategy's ledger with flow it does not
+          own (ADR-0043 §2, ADR-0054).
+        - A duplicate id. The two would corrupt each other's state (ADR-0018).
+        - A symbol another strategy owns. The venue would net both into one
+          position (ADR-0034).
+        - A bad ``wake_interval_seconds`` (ADR-0062).
 
-        A symbol another registered strategy already owns is refused for a
-        reason that is not about ids at all: on a ``NET`` venue two strategies
-        over one symbol are netted into one real position, so isolating them
-        needs a separate account (ADR-0034). Both the rule and the sentence it
-        refuses with belong to ``SymbolOwnership``, because ``AppConfig``
-        refuses a *configured* overlap at load and the two gates must not come
-        to disagree about what an overlap is.
-
-        A bad ``wake_interval_seconds`` is refused in the loader's own words. The
-        loader only checks strategies built from config, and both read
-        ``wake_interval_refusal`` (ADR-0062).
+        ``app`` refuses all of these earlier for a strategy from config. A strategy
+        registered by hand meets only this check.
         """
         reserved = reserved_id_refusal(strategy.strategy_id)
         if reserved is not None:
@@ -147,9 +117,6 @@ class StrategyHost:
     def wake_schedules(self) -> list[tuple[float, Callable[[int], Awaitable[None]]]]:
         """One pair per waking strategy: its interval, and a function that
         publishes its ``Wake`` for a slot (ADR-0062).
-
-        The runner paces the pairs and knows nothing about ``Wake``. A strategy
-        with no interval is left out, so it gets no loop.
         """
         return [
             (interval, self._wake_publisher(strategy_id))
@@ -168,19 +135,17 @@ class StrategyHost:
         return publish
 
     def start(self) -> None:
-        """Recover each strategy — snapshot, then seq, then subscriptions.
+        """Recover each strategy: snapshot, then seq, then subscriptions.
 
-        The seq high-water mark comes from the saga store, never the snapshot
-        (ADR-0016): a stale snapshot restored a moment earlier can therefore
-        never re-emit a consumed ``signal_id``. The store reads it without
-        building any saga (issues #233, #728).
+        The seq comes from the store, never the snapshot. So a stale snapshot can
+        never reuse a ``signal_id`` (ADR-0016).
         """
         self._phase = _Phase.RESTORING
         high_water = self._store.seq_high_water()
         for strategy in self._strategies.values():
             self._restore(strategy)
-            # Probe once before any tick: a strategy the host cannot persist
-            # cannot recover, so it must not get to place an order first.
+            # Try a snapshot before any tick. A strategy that cannot be saved cannot
+            # recover, so it must not place an order.
             self._snapshot(strategy)
             strategy.set_next_seq(high_water.get(strategy.strategy_id, 0) + 1)
             self._subscribe(strategy)
@@ -189,16 +154,13 @@ class StrategyHost:
     def _restore(self, strategy: Strategy) -> None:
         """Feed the persisted snapshot to ``strategy.restore()``, if one exists.
 
-        A restore failure is *not* an invariant violation (ADR-0016): the
-        strategy's code changed shape between runs — log
-        ``strategy.snapshot_incompatible`` and start fresh. Seq-safety is
-        unaffected; it comes from the saga store, never the snapshot.
+        A failed restore does not stop the engine. The strategy's code may have
+        changed since the last run. It is logged, and the strategy starts fresh
+        (ADR-0016).
         """
         data = self._store.load_strategy_snapshot(strategy.strategy_id)
         if data is None:
             return
-        # What the store holds is what ``_persist`` compares against, so a
-        # restart whose first tick changes nothing writes nothing.
         self._persisted[strategy.strategy_id] = data
         try:
             strategy.restore(data)
@@ -212,16 +174,11 @@ class StrategyHost:
             )
 
     def stop(self) -> None:
-        """Take the final ``snapshot()`` of every strategy and persist it.
+        """Save the final snapshot of every strategy (ADR-0016).
 
-        The graceful-stop half of ADR-0016's cadence: the engine owns
-        durability, so the strategy's last state content outlives the process.
-
-        A no-op until ``start()`` returns. The runner walks the same teardown when
-        the boot faults before or inside ``start()``, and a strategy that was never restored
-        holds only its blank state. Persisting that would overwrite the previous
-        life's snapshot, so the refusal's own remedy ("restore the declared
-        values to resume") would resume a strategy that forgot what it did.
+        A no-op until ``start()`` returns. The runner also calls this when the boot
+        faults. A strategy that was never restored holds only its blank state, and
+        saving that would overwrite the good snapshot of the last run.
         """
         if self._phase is not _Phase.RUNNING:
             return
@@ -229,17 +186,12 @@ class StrategyHost:
             self._persist(strategy)
 
     def _persist(self, strategy: Strategy) -> None:
-        """Save ``strategy.snapshot()`` if it moved since the last save.
+        """Save ``strategy.snapshot()`` if it changed since the last save.
 
-        The crash half of ADR-0016's cadence (issue #348): a callback that
-        changed the state is followed by a write, so a ``KILL`` a moment later
-        cannot lose it. A strategy that fired once is still fired on restart.
-
-        The write and the saga checkpoint are two writes, so one callback is
-        still a crash window. On both buses the Signal the callback published
-        waits until the callback returns, so this write lands first. A crash
-        in between loses the order, not the memory of it. Never a double.
-        ADR-0016 names the window; the Kafka half is issue #350.
+        Runs after every callback, so a crash cannot make a strategy forget that it
+        fired. The bus holds a Signal the callback published until this write is
+        done. A crash in between loses the order, but never places it twice
+        (ADR-0016).
         """
         data = self._snapshot(strategy)
         if self._persisted.get(strategy.strategy_id) == data:
@@ -251,12 +203,10 @@ class StrategyHost:
 
     @staticmethod
     def _snapshot(strategy: Strategy) -> bytes:
-        """``strategy.snapshot()``, with a raise turned into a fault.
+        """``strategy.snapshot()``. If it raises, the engine faults.
 
-        Third-party code, but not a contained handler (ADR-0024): a snapshot
-        the host cannot take is a failed checkpoint. Containing it would let
-        the strategy trade on with nothing durable, which is the #348 double
-        waiting for the next crash. So it pierces, named after the strategy.
+        It is strategy code, but it is not contained. The strategy would trade on
+        with nothing saved, and could place an order twice after a crash (ADR-0016).
         """
         try:
             return strategy.snapshot()
@@ -269,14 +219,9 @@ class StrategyHost:
 
     def _subscribe(self, strategy: Strategy) -> None:
         symbols = self._symbols[strategy.strategy_id]
-        # The per-symbol monotonic gate (ADR-0025): the last (ts_event, seq)
-        # dispatched to this strategy, per symbol. A tick at or below it is a
-        # redelivery or a reorder — dropped, so on_tick is structurally
-        # idempotent with no strategy-author effort. Sound because per-symbol
-        # ordering (ADR-0003) means a duplicate can only arrive in order, and
-        # ``seq`` (the feed's per-symbol source sequence, ADR-0027) breaks a
-        # same-nanosecond tie monotonically — unlike ``trade_id``, whose string
-        # order need not follow source order across distinct same-ns trades.
+        # The last (ts_event, seq) given to this strategy, per symbol. A tick at or
+        # below it is a duplicate and is dropped (ADR-0025). ``seq`` orders ticks in
+        # the same nanosecond. ``trade_id`` cannot, as its text order may differ.
         high_water: dict[str, tuple[int, int]] = {}
 
         async def on_tick(tick: MarketTick) -> None:
@@ -296,26 +241,18 @@ class StrategyHost:
             self._persist(strategy)
 
         async def on_order_event(event: OrderEvent) -> None:
-            # Events return only to the owning strategy (ADR-0018): another
-            # strategy's saga transitions are never its business.
             if event.strategy_id != strategy.strategy_id:
                 return
             await self._contained(strategy, strategy.on_order_event, event)
             self._persist(strategy)
 
-        # The wake gate, the tick gate's twin (ADR-0062). A slot at or before the
-        # last one delivered is a redelivery or a reorder, so on_wake is
-        # idempotent with no effort from the strategy author.
+        # A slot at or before the last one delivered is a duplicate (ADR-0062).
         last_slot: int | None = None
-        # A Wake older than one interval is a backlog, for example one redelivered
-        # after a restart. The next slot is due by then, so dropping it loses
-        # nothing. A strategy with no interval never wakes, so it drops them all.
-        # A Wake ahead of the clock is also from an earlier life. This life only
-        # publishes a slot once the clock has reached it. A replay clock reads 0
-        # until the first tick, so without this check an old Wake has a negative
-        # age and passes (#561). This assumes the clock never steps back. If the
-        # wall clock does, this life's own Wake can be dropped, and the strategy
-        # wakes one interval late. Nothing runs twice, so that trade is accepted.
+        # A Wake older than one interval is left over from before a restart. The next
+        # slot is already due, so dropping it loses nothing. A Wake ahead of the
+        # clock is from an earlier run too, because this run publishes a slot only
+        # once the clock reaches it. If the wall clock steps back, a good Wake can
+        # be dropped. The strategy then wakes one interval late, but never twice.
         interval = self._wake_intervals[strategy.strategy_id]
         max_age_ns = None if interval is None else duration_ns(interval, name="wake_interval")
 
@@ -340,13 +277,11 @@ class StrategyHost:
     async def _contained[E: Event](
         strategy: Strategy, handler: Callable[[E], Awaitable[None]], event: E
     ) -> None:
-        """Run a third-party handler inside the containment net (ADR-0024).
+        """Run a strategy's handler so its bugs cannot stop the engine (ADR-0024).
 
-        A strategy bug is logged as ``strategy.error`` — correlated by the
-        triggering event's identity — and the engine continues; one bad handler
-        must never fault the engine or starve its sibling strategies. Only an
-        ``InvariantViolation`` (a broken *engine* assumption) pierces and
-        faults, and ``BaseException`` (cancellation, exit) is never swallowed.
+        An error is logged as ``strategy.error`` and the engine goes on. An
+        ``InvariantViolation`` still faults the engine, because it means the engine
+        itself is broken. A cancellation also passes through.
         """
         try:
             await handler(event)
