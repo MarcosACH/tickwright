@@ -1,36 +1,24 @@
 """``PaperExchange`` — the deterministic in-process ``Exchange`` and default v1
 target (ADR-0012).
 
-A *real* exchange, never a mock: it caches the latest tick per symbol, fills a
-MARKET order on receipt against that price, and holds a book of resting LIMITs
-re-checked on every tick — a fill decision it delegates to the injected
-``FillModel``, then emits the raw ``FillReport``/``OrderStatusReport`` on the bus.
-LIMIT semantics: a marketable order fills on arrival; ``post_only`` that would
-cross is rejected; an unfilled IOC is cancelled on receipt; a GTC rests (LIVE)
-until a later tick crosses it. ``cancel`` lifts a resting order off the book. It
-owns no saga — the ``ExecutionManager`` turns these raw facts into canonical
-``OrderEvent``s (ADR-0015).
+It fills orders against the latest tick per symbol and publishes raw
+``FillReport`` and ``OrderStatusReport`` facts. The injected ``FillModel`` decides
+price and quantity. The ``ExecutionManager`` owns the saga (ADR-0015).
 
-It also stamps each fill's signed **fee**, the one economic figure it computes
-rather than observes: the matching semantics above already say which side
-provided liquidity, so the maker/taker bit is read off them and never configured
-(ADR-0036). Margin and PnL remain deferred (ADR-0013).
+Order rules:
 
-**Funding** is the second thing it produces rather than observes, and the first
-that arrives on no carrier: ``run()`` — the seam's supervised long-lived half —
-*is* the boundary generator, so its life is the engine's ``TaskGroup`` and a
-refused ledger write faults the run rather than killing a task nobody watches
-(ADR-0037, ADR-0044 §7, ADR-0024). The loop lives in ``funding.py``;
-what stays here is the pricing — the last tick and the instrument's rate — while
-the *size* each accrual is computed from is read from the ledger through the
-injected ``account_net``. So this venue **holds no position state at all**,
-which is ADR-0043 §4 verbatim rather than narrowed: after a crash it reports
-nothing, the ``Store`` remains the sole authority for the paper ledger, and
-``fetch_account_state`` still has no account truth to answer with.
+- A MARKET fills on receipt.
+- A LIMIT that crosses on arrival fills then, or is rejected if ``post_only``.
+- An IOC never rests. Whatever did not fill on arrival is cancelled.
+- A GTC rests until a later tick crosses it.
 
-The one thing it keeps is short-lived. A fill it published is not in the store
-until the bus delivers it, so the venue counts its own unapplied fills on top of
-the store net. It drops each one once the store shows it applied (ADR-0057).
+It also computes each fill's signed fee (ADR-0036) and generates funding
+(ADR-0037, ``funding.py``).
+
+The venue holds no position state. The ``Store`` is the only authority for the
+paper ledger (ADR-0043 §4), and sizes are read from it through ``account_net``.
+A published fill is not in the store until the bus delivers it. So the venue
+counts its own unapplied fills on top of the store net (ADR-0057).
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -109,64 +97,39 @@ class PaperExchange:
         self._bus = bus
         self._clock = clock
         self._fill_model = fill_model
-        # Where this venue's funding notional comes from: the **account net
-        # size** per symbol, read from the ledger that owns it rather than
-        # tallied here (ADR-0034's Σ-invariant, ADR-0043 §4). Required, and for
-        # the same reason ``genesis_collateral`` is — a venue defaulted to
-        # holding nothing is not a neutral default but a silent decision to
-        # charge no funding, which is indistinguishable from a correct run right
-        # up until it isn't.
+        # The account net size per symbol, read from the ledger (ADR-0043 §4).
+        # Required, because an empty default would silently charge no funding.
         self._account_net = account_net
-        # ``applied_fills`` is required for the same reason as ``account_net``:
-        # a default would let two quick reduce-only orders both fill past the
-        # position (ADR-0057).
+        # Required, because a default would let two quick reduce-only orders
+        # both fill past the position (ADR-0057).
         self._unapplied = UnappliedFills(applied=applied_fills)
-        # The orders an earlier run left resting, read at ``start()``. Required
-        # for the same reason: an empty default is a venue that silently forgot
-        # every order it held when the process restarted (#484).
+        # The orders an earlier run left resting, read at ``start()``. Required,
+        # because an empty default would silently forget them on restart (#484).
         self._resting_orders = resting_orders
         self._funding_interval_ns = funding_interval_ns
-        # The account's opening cash is the operator's declaration, never the
-        # venue's: the paper exchange has nobody to ask, and the engine supplies
-        # no collateral of its own (ADR-0042 §1). Required rather than defaulted
-        # for exactly that reason — a plausible-looking number nobody chose is
-        # the silent fiction the whole surface refuses everywhere else.
+        # The operator declares the opening cash. It has no default, because
+        # nobody would have chosen that number (ADR-0042 §1).
         self._account_spec = AccountSpec(
             account_id=f"paper-{account_label}",
             genesis_collateral=genesis_collateral,
         )
-        # Config-sourced venue metadata (ADR-0031). The exchange owns venue
-        # knowledge, so min-notional a MARKET can only be judged at its fill
-        # price is enforced here; the Engine also reads these to wire the guard.
+        # Config-sourced venue metadata (ADR-0031).
         self._specs = dict(instrument_specs or {})
-        # The **resolved** per-symbol map, complete over the strategy-traded set
-        # (ADR-0044 §2) — the composition root resolves the sparse config against
-        # that set and injects the same map here and into the margin model, so
-        # the two cannot disagree about an unconfigured symbol. Defaulted to
-        # empty rather than required, unlike ``account_net`` and
-        # ``genesis_collateral``: an empty map is not a silent decision about
-        # money, it is a venue with nothing configured to validate, and every
-        # direct construction that does not exercise ``start()``'s bound would
-        # otherwise carry a resolution only the root can do.
+        # The resolved map, complete over every strategy-traded symbol. The
+        # margin model gets the same one, so the two cannot disagree about an
+        # unconfigured symbol (ADR-0044 §2). An empty default is safe: it only
+        # means ``start()`` has nothing to validate.
         self._leverage = leverage
         self._latest_tick: dict[str, MarketTick] = {}
         self._fill_counts: dict[str, int] = {}
-        # Resting LIMITs and their working remainders. The fill model may
-        # partial-fill a crossing LIMIT, so the book caps each fill to what is
-        # still working and lifts the order off once it converges (ADR-0012).
         self._book = RestingBook()
-        # The venue's own memory, per cloid: the last status and every fill it
-        # reported. This is what ``fetch_order`` answers reconciliation from —
-        # a real venue remembers the orders it saw; so does the paper one.
+        # What this process knows per cloid: the last status and every fill.
+        # ``fetch_order`` answers reconciliation from it.
         self._statuses: dict[str, OrderStatusReport] = {}
         self._fills: dict[str, list[FillReport]] = {}
-        # Filling off the tick stream *is* what a paper venue is (ADR-0012), so
-        # it wires its own tick subscription here rather than leaving a line for
-        # the composition root and every test to repeat (and be able to forget).
-        # A real venue would not — it fills off its own matching engine, not our
-        # replayed ticks — which is exactly why this lives in the paper adapter
-        # and not on the ``Exchange`` seam. Safe against ordering: the feed
-        # starts last (ADR-0024), so no tick is ever published before this.
+        # Subscribed here so no caller can forget it. Only paper fills off our
+        # ticks, so this is not on the ``Exchange`` seam. The feed starts last
+        # (ADR-0024), so no tick is published before this.
         bus.subscribe(MarketTick, self.on_tick)
         # On Kafka, a fill published just before a crash comes back after the
         # restart. Paper must book it on the order it rebuilt, or it fills that
@@ -174,23 +137,14 @@ class PaperExchange:
         bus.subscribe(FillReport, self._on_fill_report)
 
     async def start(self) -> None:
-        """Nothing to connect — the venue is in-process and its one link, the
-        tick subscription, is wired at construction — but the leverage bound
-        this step hosts on **both** paths (ADR-0044 §9).
+        """Check the leverage bounds, then put back the orders an earlier run left resting.
 
-        Paper validates and never writes. That is not an inconsistency but the
-        venue-agnostic half of a check whose venue-specific half (the
-        ``updateLeverage`` push) has nothing to act on here: leaving the whole
-        check to the venue would let paper accept an impossible leverage
-        *silently* and compute margin, liquidation price and effective leverage
-        off it, so a strategy would behave one way in paper and fail at boot on
-        promotion — the divergence ADR-0034's identical-compute grain exists to
-        prevent. Refusing here precedes the barrier, so no order is ever placed
-        against a leverage the venue would reject.
+        Both run before the barrier. A leverage past the instrument's cap is
+        refused before any order can go out. Without this, paper would accept a
+        leverage that fails at boot on live (ADR-0044 §9).
 
-        It also puts back the orders an earlier run left resting. A live venue
-        still holds them after a restart, so paper must too (#484). This runs
-        before the barrier, so reconcile reads the same book a live venue gives.
+        A live venue still holds its resting orders after a restart, so paper
+        must too (#484). Reconcile then reads the same book a live venue gives.
         """
         self._leverage.validate_against(self._specs)
         for saga in self._resting_orders():
@@ -228,27 +182,12 @@ class PaperExchange:
         self._unapplied.record(report, order.side)
 
     async def run(self) -> None:
-        """Settle funding boundaries for as long as the engine supervises this.
+        """Settle funding boundaries until the runner cancels this (ADR-0037).
 
-        The funding generator is what this venue *runs* rather than what it is
-        connected to (ADR-0037): a real venue pushes funding at its own
-        boundaries, and paper has nobody to ask, so it settles them itself off
-        the injected clock.
-
-        Awaited **inline** rather than spawned, which is the whole of what this
-        member buys. The loop's one failure mode is a ledger write the store
-        refuses — ``InMemoryBus.publish`` re-raises the handler's
-        ``InvariantViolation`` into its caller, and on this path the caller is
-        this loop — and this venue runs nothing else that would notice. A task
-        this adapter owned could therefore die alone, leaving an engine that
-        ran on accruing nothing; awaited here, the refusal reaches the runner's
-        ``TaskGroup`` and faults the run at the moment it happens, exactly as
-        the fill path's does (ADR-0024 containment, ADR-0043 §4).
-
-        So the loop's life is the runner's supervision rather than this class's
-        bookkeeping, and the cancellation that ends it is the runner's too — the
-        reference that used to live here, and the cancel-and-wait helper behind
-        it, are both gone rather than merely unused.
+        The loop is awaited here and never spawned as a task. ``InMemoryBus``
+        re-raises a refused ledger write into this loop. Awaited, that reaches
+        the runner's ``TaskGroup`` and faults the run (ADR-0024). A spawned task
+        could die alone, and the engine would run on without charging funding.
         """
         await run_funding(
             bus=self._bus,
@@ -259,51 +198,21 @@ class PaperExchange:
         )
 
     async def stop(self) -> None:
-        """Nothing to release: this venue is in-process, and the one loop it runs
-        is the engine's to cancel (``run`` above), not this call's.
-
-        Empty again, which is what ADR-0044 §7 originally said of it and stopped
-        saying when the generator arrived owning a task. The teardown that
-        section wanted still exists — it is simply the runner's cancellation of
-        the supervised half, in this step's slot, ahead of the bus drain — and a
-        release verb with nothing to release is the honest shape for an adapter
-        that holds no connection.
-        """
+        """Nothing to release. The runner cancels ``run()`` itself, before the bus
+        drain (ADR-0044 §7)."""
         return None
 
     def _funding_basis(self) -> tuple[FundingBasis, ...]:
         """What each held symbol's accrual is computed from, as of now.
 
-        The size is the **account net** the ledger reports; the price and the
-        spec are the venue's own. That split is the decision: a paper venue is
-        in-process and non-durable, so a size it tallied itself would survive
-        exactly as long as the process — and a position outlives processes.
-        Tallying here would put a second, unpersisted answer to "how much of
-        this symbol is held" beside the durable one, and every way the two can
-        drift is a wrong number nobody is watching: after a restart the tally
-        reads flat while the ledger holds a position, and after a restart
-        *followed by a trade* it reads that trade alone, which for a partial
-        close is the wrong **sign**.
+        The size is the ledger's account net, read fresh on each call. A tally
+        kept here would be lost on restart while the position lives on. After a
+        partial close it could even have the wrong sign (ADR-0043 §4).
 
-        Reading it per span rather than seeding it once is what makes that
-        structural instead of merely fixed: there is no second copy to keep in
-        step, so no path — recovery, a reconciliation heal, an absorbed
-        unattributed fill — can move the ledger without moving this.
-
-        A flat symbol is **not** filtered out: it produces a zero, and the
-        generator's single "a zero accrues nothing" rule then covers both the
-        flat position and the default ``funding_rate`` of ``0`` — one rule for
-        one fact, rather than the same skip expressed twice in two places that
-        could disagree.
-
-        A symbol with no cached tick is genuinely absent rather than
-        zero-priced: paper cannot price what it has never seen trade. That is
-        reachable now in a way it was not when the size was local — a recovered
-        position is held before this life has seen a single tick in its symbol —
-        and it is still the right answer, since the alternative is to invent a
-        price for a boundary. The next tick restores pricing, and the boundaries
-        crossed before it are the restart gap the loop already skips
-        (ADR-0043 §5.1).
+        A flat symbol stays in, and ``run_funding`` skips its zero amount. A
+        symbol with no spec or no tick yet is left out, because paper must not
+        invent a rate or a price. A recovered position has no tick at first. The boundaries
+        before its first tick are part of the restart gap (ADR-0043 §5.1).
         """
         return tuple(
             FundingBasis(
@@ -317,7 +226,6 @@ class PaperExchange:
         )
 
     async def on_tick(self, tick: MarketTick) -> None:
-        # Cache the latest price per symbol; MARKET fills read it (ADR-0027).
         self._latest_tick[tick.symbol] = tick
         # A plain order never reads the net, so nothing else drains the fills
         # the store has applied since the last tick (ADR-0057).
@@ -325,8 +233,6 @@ class PaperExchange:
         await self._match_book(tick)
 
     async def _match_book(self, tick: MarketTick) -> None:
-        # Re-check resting LIMITs for this symbol: any the tick now crosses fills.
-        # The book lifts a fully-filled order off itself, so a partial just stays.
         for snapshot in self._book.resting():
             # An earlier fill on this tick can cancel or shrink this order, so
             # read it again. The fill model must see the size it works now.
@@ -334,32 +240,24 @@ class PaperExchange:
             if order is None:
                 continue
             if order.symbol == tick.symbol and self._crosses(order, tick):
-                # Off the book on a later tick: this order was the resting side,
-                # so it *made* liquidity (ADR-0036). ``post_only`` reaches a fill
-                # only down this path — one that would have crossed on arrival is
-                # already rejected — so its maker-only guarantee is structural
-                # here rather than a flag anyone has to re-read.
+                # The order was resting, so it is the maker (ADR-0036). A
+                # ``post_only`` order can fill only here.
                 await self._fill_crossing_limit(order, tick, maker=True)
 
     async def _fill_crossing_limit(
         self, order: LimitOrder, tick: MarketTick, *, maker: bool
     ) -> bool:
-        """Fill a crossing LIMIT per the model against its working remainder.
+        """Fill a crossing LIMIT by the model, and say whether it is now complete.
 
-        Returns ``True`` once the order is fully filled. A ``None`` decision (a
-        queue miss) or a partial returns ``False``; the book keeps the reduced
-        remainder resting for a later tick. The order must already be on the
-        book — the book caps the fill and lifts it off on completion.
+        ``False`` means a queue miss or a partial, and the remainder stays on the
+        book. The order must already be on the book, which caps the fill.
 
-        ``maker`` rides in from the caller because this is the one path both
-        boundaries share and neither the order nor the book records which it
-        came down: an arrival that crosses took liquidity, a later tick lifting a
-        resting order provided it. The bit is consumed here and not stored — it
-        selects the rate, and no v1 consumer reads it back (ADR-0036).
+        ``maker`` picks the fee rate. It is ``False`` for a fill on arrival and
+        ``True`` for a fill off the book on a later tick (ADR-0036).
         """
         fill = await self._fill_model.limit_fill(order, tick)
         if fill is None:
-            return False  # queue miss (ADR-0012): nothing fills this tick.
+            return False  # A queue miss (ADR-0012).
         quantity, complete, shrunk = self._book.apply_fill(order.cloid, fill.quantity)
         await self._bus.publish(
             self._fill_report(order, Fill(quantity=quantity, price=fill.price), maker=maker)
@@ -430,17 +328,15 @@ class PaperExchange:
             reduce_only=order.reduce_only,
             account_net=self._net(order.symbol),
         ):
-            # Only the venue knows a MARKET's fill price, so it is the one that
-            # can judge min-notional (ADR-0017): a too-small order is REJECTED
-            # (sent, venue-adjudicated), the twin of the guard's LIMIT DENIED.
+            # Only the venue knows a MARKET's price, so min-notional is judged
+            # here. The guard denies a LIMIT that is too small (ADR-0017).
             await self._bus.publish(
                 self._status_report(order, OrderState.REJECTED, reason="below min notional")
             )
             return
 
         fill = await self._fill_model.market_fill(order, tick)
-        # A MARKET fills on arrival against the price the venue already holds: it
-        # takes liquidity by definition, so there is no maker branch (ADR-0036).
+        # A MARKET always takes liquidity (ADR-0036).
         await self._bus.publish(self._fill_report(order, fill, maker=False))
         if order.quantity < asked:
             # A MARKET always fills in full, in both fill models. So a shrunk
@@ -471,44 +367,33 @@ class PaperExchange:
     async def _place_limit(self, order: LimitOrder, tick: MarketTick) -> None:
         if self._crosses(order, tick):
             if order.post_only:
-                # post_only is a maker-only guarantee: crossing on arrival would
-                # take liquidity, so the venue refuses it rather than filling.
                 await self._bus.publish(
                     self._status_report(
                         order, OrderState.REJECTED, reason="post_only order would cross"
                     )
                 )
                 return
-            # Marketable on arrival. Rest it first so the book owns its
-            # remainder, then fill: a full fill lifts it right back off; the
-            # model may only partial-fill, and the remainder is then handled
-            # exactly like a resting order's — GTC keeps it, IOC cancels it.
+            # Rest it before the fill, because the book caps each fill and
+            # keeps the remainder.
             working = self._book.rest(order, working=self._working_size(order))
-            # Marketable on arrival: it crossed the moment it landed, so this
-            # fill took liquidity exactly as a MARKET's does (ADR-0036). A
-            # remainder that survives to a later tick is a *different* fill and
-            # comes back down ``_match_book`` as a maker.
+            # It crossed on arrival, so it is the taker. A remainder that fills
+            # on a later tick is a maker (ADR-0036).
             if await self._fill_crossing_limit(working, tick, maker=False):
-                return  # fully filled on arrival: the book already lifted it off.
+                return
             if order.time_in_force is TimeInForce.IOC:
-                # IOC never rests: drop whatever remainder didn't fill now.
                 self._book.remove(order.cloid)
                 await self._bus.publish(self._status_report(order, OrderState.CANCELLED))
                 return
-            # GTC keeps the remainder resting for a later crossing tick. Announce
-            # it working only if *nothing* filled (a queue miss); a partial
-            # already drove the saga to PARTIALLY_FILLED, itself a working state.
+            # A partial already moved the saga to PARTIALLY_FILLED, which is a
+            # working state. So report LIVE only when nothing filled.
             if not self._book.has_partial(order.cloid):
                 await self._bus.publish(self._status_report(order, OrderState.LIVE))
             return
 
         if order.time_in_force is TimeInForce.IOC:
-            # IOC never rests: an unfilled remainder is cancelled on receipt.
             await self._bus.publish(self._status_report(order, OrderState.CANCELLED))
             return
 
-        # Not marketable on arrival: rest on the book and report it working (LIVE).
-        # A later tick that crosses it fills it (see ``on_tick``).
         self._book.rest(order, working=self._working_size(order))
         await self._bus.publish(self._status_report(order, OrderState.LIVE))
 
@@ -520,8 +405,8 @@ class PaperExchange:
                 continue
             order = self._book.remove(ref.cloid)
             if order is None:
-                # Nothing resting under this cloid: already filled/cancelled or never
-                # placed. A benign no-op — the venue has nothing to report (ADR-0026).
+                # Already filled, already cancelled or never placed. Also a
+                # benign no-op.
                 continue
             await self._bus.publish(self._status_report(order, OrderState.CANCELLED))
 
@@ -542,39 +427,26 @@ class PaperExchange:
         return self._account_net().get(symbol, Decimal("0")) + unapplied
 
     def _crosses(self, order: LimitOrder, tick: MarketTick) -> bool:
-        """Whether a trade at ``tick.price`` matches ``order``'s LIMIT price.
-
-        A BUY fills when the market trades at or below its limit; a SELL when the
-        market trades at or above it.
-        """
+        """Whether a trade at ``tick.price`` reaches ``order``'s limit. Equal counts."""
         if order.side is Side.BUY:
             return tick.price <= order.price
         return tick.price >= order.price
 
     def instrument_specs(self) -> Mapping[str, InstrumentSpec]:
-        """The config-sourced per-symbol specs (ADR-0031), for the Engine to wire
-        into the guard. A copy, so a caller can never mutate the venue's config."""
+        """The per-symbol specs from config (ADR-0031). A copy, so a caller cannot
+        change the venue's own."""
         return dict(self._specs)
 
     def account_spec(self) -> AccountSpec:
-        """The paper account's static declaration (ADR-0038/0042).
-
-        ``paper-<label>`` is deliberately **two** segments where a live venue's
-        id is three (venue + network + address), and the label's slug
-        constraint is what keeps that distinction unambiguous to a reader and to
-        a parser. Netting is ``NET`` — the paper book fills one signed position
-        per symbol, which is what the v1 model assumes throughout.
-        """
+        """The paper account's id and opening cash (ADR-0038, ADR-0042)."""
         return self._account_spec
 
     async def fetch_order(self, ref: OrderRef) -> VenueOrderView | VenueReadFailure:
-        """Venue truth for ``ref``: last reported status plus every fill.
+        """The last status and every fill this process holds for ``ref.cloid``.
 
-        In-process reads cannot fail, so this never returns a
-        ``VenueReadFailure`` — the startup reconciliation barrier always clears
-        on paper (ADR-0024). An unknown cloid gets an empty view: positive proof
-        of no record. The paper book never drops a record, so the cloid is the
-        only part of the ref it reads.
+        An in-process read cannot fail, so this never returns a
+        ``VenueReadFailure``. An unknown cloid gets an empty view, which is
+        proof that the venue has no record of it.
         """
         return VenueOrderView(
             status=self._statuses.get(ref.cloid),
@@ -596,40 +468,20 @@ class PaperExchange:
         return {symbol: net for symbol, net in nets.items() if net != 0}
 
     async def fetch_account_state(self) -> VenueAccountState | None:
-        """``None`` **always — by construction, not by failure**.
+        """Always ``None``: this venue holds no cash, equity or position state
+        (ADR-0043 §4).
 
-        Unlike ``fetch_order`` above, which answers an empty view because this
-        venue genuinely knows every cloid it was asked to place, there is no
-        account truth here to answer with at all: this venue holds resting
-        orders, per-cloid fill reports and the latest tick, and no position, cash
-        or equity state (ADR-0043 §4). The ledger lives in the engine, and
-        reconciling it against itself would answer nothing.
-
-        ``None`` is therefore the only value that stays fail-closed under every
-        wiring, including a future one that mistakenly points the reconcile
-        cadence at paper: it freezes and heals nothing (ADR-0011 inv 1). A
-        zero-filled ``VenueAccountState`` would be fail-*open* — precisely the
-        fabricated flat ADR-0034 forbids — and would heal a restored ledger down
-        to flat. This is not the outage sentinel abused; it is the same contract,
-        *no truth to compare against ⇒ never heal*, reached by a different route.
+        ``None`` means there is nothing to compare, so reconcile freezes and
+        heals nothing (ADR-0011 inv 1). Never return a zero-filled state here. It
+        would heal a restored ledger down to flat.
         """
         return None
 
     async def verify_account_mode(self) -> AccountModeVerdict:
-        """``VERIFIED`` **always**, and for the mirror of the reason above.
+        """Always ``VERIFIED``: paper has no account abstraction mode (ADR-0046 §4).
 
-        The guard exists because a live venue's ``accountValue`` means something
-        different under a pooled account abstraction mode (ADR-0046 §1). This
-        venue has no abstraction mode to be in, no ``accountValue`` to be
-        misread, and — by the method above — no account truth for a Tier-1 cash
-        heal to move the ledger toward. So there is nothing to verify, which is
-        a different answer from nothing verified.
-
-        Fail-closed does not apply here the way it does to the read above: this
-        verdict gates a heal that reads ``fetch_account_state``, so a paper
-        cadence is already frozen one step earlier. Refusing here would add no
-        safety and would make a venue that answers the question look like one
-        that was never asked (ADR-0046 §4: paper performs no check).
+        This cannot let a wrong heal through. The heal it gates needs
+        ``fetch_account_state``, which answers ``None`` here.
         """
         return AccountModeVerdict.VERIFIED
 
@@ -667,17 +519,10 @@ class PaperExchange:
         return report
 
     def _fee(self, symbol: str, fill: Fill, *, maker: bool) -> Decimal:
-        """This fill's signed fee, or zero for a symbol carrying no spec.
+        """This fill's signed fee, computed after matching (ADR-0036).
 
-        Computed **after** matching, off the fill the model already decided, so
-        the ``FillModel`` seam still emits price and quantity only and no money
-        math enters the matching path — the principle ADR-0013 was protecting
-        and ADR-0036 carries forward while lifting its fee deferral.
-
-        An unspecced symbol charges nothing rather than raising: the venue is
-        already tradable without a spec — min-notional is skipped the same way in
-        ``_place_market`` — so a spec is what an operator adds to *model* venue
-        friction, not a precondition for filling.
+        A symbol with no spec pays zero. A fill does not need a spec, and
+        ``_place_market`` skips min-notional the same way.
         """
         spec = self._specs.get(symbol)
         if spec is None:

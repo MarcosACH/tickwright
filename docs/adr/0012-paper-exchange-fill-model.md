@@ -18,6 +18,10 @@ The fill behavior is a seam with **two implementations, no more**:
   **partial fills**, and **latency** via the injected `Clock` (ADR-0005). Seeded ⇒ deterministic
   per seed; mirrors the standard probabilistic `FillModel` approach.
 
+  **(Corrected by [#787](https://github.com/MarcosACH/tickwright/issues/787):** slippage is not one
+  tick. With probability `prob_slippage`, a MARKET price moves against the order by a random
+  fraction of the price, between 0 and `max_slippage`.**)**
+
 Both the RNG and the `Clock` are injected, so every fill path is deterministic in tests
 (boundary-mock-randomness, ADR-0005). This **keeps the `PARTIALLY_FILLED` state** of ADR-0007:
 the `StochasticFillModel` is what exercises it; the default never partials.

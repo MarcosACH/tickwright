@@ -1,14 +1,8 @@
-"""The named-event catalog — the one importable, walkable list of every named
-lifecycle event the engine may emit (ADR-0020).
+"""The catalog of every named event the engine may emit (ADR-0020).
 
-Membership is the contract. ``named_event`` accepts only a ``NamedEvent`` (or a
-string equal to one), so a typo or an undocumented name raises at the call site
-rather than shipping a silent, un-asserted log record. The catalog is
-deliberately *closed*: a change that adds a state-affecting path adds its name
-here too. The catalog-walk test then forces a path and a test to exist for it.
-
-Only names whose emitting path already ships live here; the ADR-0020 vocabulary
-is the roadmap, this enum is what is wired today.
+``named_event`` raises on a name that is not here. A change that adds a
+state-affecting path adds its name here too, and the catalog-walk test then
+requires a test that emits it. Add a name only together with the code that emits it.
 """
 
 from enum import StrEnum
@@ -33,26 +27,22 @@ class NamedEvent(StrEnum):
     # (ADR-0063).
     ORDER_PLACE_ANSWER_AFTER_TERMINAL = "order.place_answer_after_terminal"
 
-    # Position changes (``PortfolioProjection``, ADR-0045 §2). A position change
-    # is an *output* derived from a fill already on the bus, so it is
-    # deliberately not a bus event — which makes this catalog the only place it
-    # is observable from outside. A flip through zero emits ``closed`` then
-    # ``opened``: the residual opens a fresh average-cost record.
+    # Position changes (``PortfolioProjection``, ADR-0045 §2). They are not bus
+    # events, so the log is the only place to see them from outside. A flip
+    # through zero emits ``closed``, then ``opened``.
     POSITION_OPENED = "position.opened"
     POSITION_CHANGED = "position.changed"
     POSITION_CLOSED = "position.closed"
 
-    # The live account row created at the startup barrier from the venue's own
-    # account read (``PortfolioProjection``, ADR-0042 §6/ADR-0043 §6). Named
-    # because the derivation happens once and is never checked again: live
-    # genesis is provenance only, so this record is the only account of where a
-    # ledger's opening balance came from. Paper's genesis seed emits nothing —
-    # its number is in the operator's own config, not read from anywhere.
+    # A live ledger's opening balance, read once from the venue at the startup
+    # barrier (``PortfolioProjection``, ADR-0042 §6). Nothing checks that number
+    # again, so this line is the record of where it came from. Paper emits
+    # nothing here, because its number is in the operator's config.
     ACCOUNT_MATERIALISED = "account.materialised"
 
-    # Live-feed ingress: a conflation drop under backpressure, and a
-    # malformed-frame drop that is skipped instead of faulting the engine
-    # (``HyperliquidFeed``, ADR-0023).
+    # Drops at the live feed (``HyperliquidFeed``, ADR-0023). ``lagged`` means the
+    # engine was slow and a newer event replaced a waiting one. ``frame_dropped``
+    # means the feed could not read a frame and skipped it.
     FEED_LAGGED = "feed.lagged"
     FEED_FRAME_DROPPED = "feed.frame_dropped"
     # A mark outage (#717): a traded symbol had no new mark for longer than
@@ -133,169 +123,81 @@ class NamedEvent(StrEnum):
     # It logs at ``warning``, because only the operator can cancel it (#656).
     RECONCILE_EXTERNAL_ORDER = "reconcile.external_order"
 
-    # One completed account-grain cycle (``LedgerReconciliation``, ADR-0034).
-    # Emitted on every pass, agreeing or not: the cycle is the *only* evidence
-    # the ledger was cross-checked against the venue at all, and a record that
-    # appeared solely on disagreement could not tell a healthy book from a
-    # cadence that stopped running.
+    # One completed check of the ledger against the venue account
+    # (``LedgerReconciliation``, ADR-0034). It logs even when both sides agree.
+    # If these lines stop, the check has stopped. Every field is a count:
     #
-    # Carries what the pass *found* — ``tier_1``/``tier_2`` counts, as its two
-    # order-grain siblings carry their ``resolution``. The heals and the alerts
-    # have their own records below. ``unvalued`` is the third
-    # outcome those counts would hide: a Tier-2 figure the ledger cannot compute.
-    # Its mark is absent, or its ``InstrumentSpec`` is. It is dropped and not
-    # reported (ADR-0041 §6). Without the count, a pass that never looked would
-    # read like one that agreed.
-    # ``suppressed`` is the fourth, and the other half of that pair: a figure
-    # that *was* computed, cleared the band, and was withheld anyway because the
-    # mark behind it was too old to band (ADR-0040 §6). The two range over
-    # different sets — dropped before the band against withheld after it — which
-    # is what lets an operator tell a book that was never valued from one whose
-    # mark stream froze. Either count alone reads as the silence a healthy book
-    # also produces.
-    #
-    # ``deferred`` and ``unpriced`` do the same for Tier-1 (#335). A finding
-    # the pass held back is still inside ``tier_1``, so a pass that deferred
-    # read like one that healed. ``deferred`` counts the findings a fill inside
-    # the venue read held back, and the heals a write inside the mode check made
-    # stale (#700). It clears on the next pass. ``unpriced`` counts
-    # the size findings the venue posts no entry price for. It persists while
-    # the venue does not price the symbol. Two counts and not one, because a
-    # stuck symbol must not read like a busy one. A cash finding can also wait
-    # for a size finding (#582). It is counted in ``unpriced`` when a size has no
-    # price, and in ``deferred`` when the sizes are only unconfirmed.
-    #
-    # ``unconfirmed`` counts the Tier-1 findings the last pass did not see. Each
-    # one heals on the next pass if the same gap is still there (#574).
-    #
-    # ``cleared`` counts the Tier-2 alerts dropped by the checks in the wait for
-    # new marks (#682). It is 0 or every alert, because one check must clear
-    # them all (#690).
+    # - ``tier_1``: gaps in stored state, held-back ones included. These heal.
+    # - ``tier_2``: gaps in computed figures, small ones included. These never
+    #   heal, and only a gap past the band can alert.
+    # - ``unvalued``: Tier-2 figures not compared, because the symbol has no mark
+    #   or no ``InstrumentSpec`` (ADR-0041 §6).
+    # - ``suppressed``: Tier-2 gaps not alerted, because the mark was too old
+    #   (ADR-0040 §6). A count above 0 on pass after pass means the marks are not
+    #   fresh.
+    # - ``deferred``: Tier-1 findings held back because a fill landed during the
+    #   venue read, or a ledger write landed during the mode check (#700). A cash
+    #   finding that waits for unconfirmed sizes counts here too (#582). It clears
+    #   on a later pass.
+    # - ``unconfirmed``: Tier-1 findings the last pass did not see. Each heals on
+    #   the next pass if the same gap is still there (#574).
+    # - ``unpriced``: size findings with no entry price from the venue, and a cash
+    #   finding that waits for one. It stays until the venue prices the symbol.
+    # - ``cleared``: Tier-2 alerts dropped after a check on new marks (#682). It is
+    #   0 or every alert, because one check must clear them all (#690).
     ACCOUNT_RECONCILED = "account.reconciled"
-    # The same grain's failed read: the account anchor came back empty, so
-    # nothing was inferred from it rather than reading an outage as a flat book
-    # (ADR-0011 inv 1). Its own name beside the order grain's ``reconcile.frozen``
-    # because the grain differs: this one froze a whole account cross-check, not
-    # an order read. Both carry a ``scope`` field, but its values differ.
-    #
-    # Covers **both** of the account read's callers, deliberately: the cadence,
-    # where a freeze costs one pass, and the startup barrier's materialisation,
-    # where it exhausts the startup budget and faults the process. One anchor
-    # failing one way is one name — an operator telling an outage at boot from
-    # an outage an hour in reads the ``scope`` field (``barrier``/``cadence``),
-    # not a second vocabulary. That is the same call ``reconcile.frozen`` makes
-    # one grain up: the catalog is closed and nothing routes on the difference,
-    # but the cost differs by the whole run, so plenty reads it.
+    # The venue account read failed, so nothing was compared or healed (ADR-0011
+    # inv 1). ``scope=cadence`` costs one pass. ``scope=barrier`` is a failed read
+    # at boot, which is retried until the startup budget runs out and the engine
+    # faults.
     ACCOUNT_RECONCILE_FROZEN = "account.reconcile_frozen"
-    # One Tier-1 heal the cycle actually booked — the "why did it move" record
-    # ADR-0034 requires of every correction, emitted once per heal rather than
-    # once per pass because the pass's own record counts findings and a count
-    # cannot answer what a moved ledger moved *between*.
-    #
-    # Carries both sides (``ledger``/``venue``) for ``Divergence``'s reason: a
-    # delta alone tells a missed fill from a duplicated one in neither
-    # direction. ``symbol`` is ``None`` on the cash correction, which is held at
-    # the account grain (ADR-0041 §2), and ``field`` distinguishes the two.
-    #
-    # ``event_id`` is the key the synthetic was applied under, not a fresh id
-    # for the record: it is what joins a healed partition in the store back to
-    # the pass that booked it, and what identifies a redelivered heal as the one
-    # that was deduped rather than a second correction.
-    #
-    # A finding the cycle could not heal emits nothing here — it stays a
-    # Divergence on the pass's own count — because a record of a heal that never
-    # landed is worse than the silence: it would close the audit question it
-    # exists to answer with the wrong answer. What it was held back for is
-    # counted on ``account.reconciled`` (``deferred``, ``unconfirmed``,
-    # ``unpriced``) instead.
+    # One Tier-1 heal that was booked (ADR-0034). ``ledger`` and ``venue`` are the
+    # two sides before the heal. ``symbol`` is ``None`` for a cash heal.
+    # ``event_id`` is the key the heal was applied under. It says which pass made
+    # the heal. The store does not keep it, so this line is the only record of the
+    # heal. A finding that was not healed logs nothing here. It is counted on
+    # ``account.reconciled``.
     ACCOUNT_HEALED = "account.healed"
-    # The cash heal the cycle refused because the venue's account abstraction
-    # mode could no longer be verified (ADR-0046 §4). The account grain's
-    # cross-check has stopped; the position grain and the local ledger carry on.
+    # A cash heal was refused, because the venue's account abstraction mode is not
+    # verified (ADR-0046 §4). Cash is no longer corrected. Position heals go on.
     #
-    # Deliberately **not** a ``*_DIVERGENCE``. Its two neighbours report a
-    # number disagreeing with the venue; this one reports that the two numbers
-    # can no longer be compared at all, which is a different thing to page on —
-    # a divergence asks which side is wrong, this asks nobody anything until an
-    # operator puts the account back.
-    #
-    # ``reason`` carries ``changed`` against ``unreadable``, the one distinction
-    # the control flow does *not* make: both fail closed, because an unverified
-    # mode is not evidence of an unchanged one. It exists for the operator, who
-    # is sent to the venue UI by one and to the network by the other.
-    #
-    # The ``unreadable`` half arrives **beneath** an ``EXCHANGE_REQUEST_FAILED``
-    # naming the ``userAbstraction`` read that failed, since a mode the adapter
-    # could not read is a failed venue read like any other. Two records rather
-    # than one because they answer different questions: that one says why the
-    # venue could not be read and quotes the body, this one says what the engine
-    # stopped doing about it. A ``changed`` mode has no such pair — the venue
-    # answered, and the answer was a mode we refuse.
+    # ``reason=changed``: the venue answered with a mode we do not support. Put
+    # the mode back in the venue UI.
+    # ``reason=unreadable``: the read failed. The ``exchange.request_failed`` line
+    # just before it says why.
     ACCOUNT_MODE_UNVERIFIED = "account.mode_unverified"
-    # A Tier-2 figure the cycle recomputed and the venue's own number disagreed
-    # with by more than the band allows (ADR-0040 §6). **Alert-only, always**:
-    # Tier-2 is recomputed from ``(position, mark)`` on every read and never
-    # stored, so there is nothing here to heal — a stale mark is not a wrong
-    # ledger, and a correction would be one applied to a number that will be
-    # thrown away and derived again on the next read.
-    #
-    # Carries ``field``/``symbol``/``ledger``/``venue``, the shape
-    # ``account.healed`` carries and for the same reason: a delta cannot tell a
-    # mark the engine has not seen yet from a position it has mis-valued. It
-    # deliberately does **not** carry the band it broke, because the band is
-    # config an operator already has.
-    #
-    # ``marks`` names the mark behind each term of the figure and its age (#682).
-    # ``rechecked`` is the number of checks made in the wait for new marks. Zero
+    # A computed figure differs from the venue's by more than the band allows
+    # (ADR-0040 §6). It only alerts. Tier-2 figures are never stored, so there is
+    # nothing to heal. ``marks`` names the mark behind each term and its age
+    # (#682). ``rechecked`` is how many checks ran in the wait for new marks. Zero
     # means no new mark was checked (#690).
     VALUATION_DIVERGENCE = "valuation.divergence"
-    # The venue's stored leverage or margin mode for a held symbol no longer
-    # equal to the pair config asked for (ADR-0044 §10). Its neighbour above
-    # reports a *computed* number drifting inside a tolerance; this reports a
-    # discrete **operator setting**, so the comparison is an exact match and
-    # there is no band — a pair has nothing to measure a tolerance in.
+    # The venue's leverage or margin mode for a held symbol is not the configured
+    # pair (ADR-0044 §10). It only alerts and never pushes the config again. An
+    # operator may have lowered the leverage in the venue UI to cut risk. The
+    # margin model keeps using the ``configured_*`` pair.
     #
-    # **Alert-only, and specifically never a re-push.** An operator who lowers a
-    # leverage in the venue UI to de-risk a live position is making a decision
-    # about live risk with more context than a config file has; an engine that
-    # re-imposed the boot-time value would undo that silently, and at the moment
-    # it matters most. Config wins at startup, the venue wins in flight.
-    #
-    # Carries ``symbol`` plus **both** pairs, spelled out —
-    # ``configured_mode``/``configured_leverage`` against
-    # ``venue_mode``/``venue_leverage``. Configured rather than "ledger",
-    # because the engine's side of this comparison is what an operator wrote and
-    # not a figure the ledger accumulated, which is the one place this record's
-    # vocabulary parts from its two neighbours'. Both sides ride it for the
-    # reason they do: the operator who made the change is being told which of
-    # the two settings the margin model keeps computing against.
-    #
-    # Plus one bit, ``declared``, which is the caveat on that word. The check
-    # ranges over the venue's rows, so it reaches a symbol the resolved book
-    # never named — a leftover position, or one opened by hand — where the
-    # engine's side is the safe fallback rather than a choice. Still alerted,
-    # because the fallback is what the margin model really computes that row
-    # against once the Tier-1 heal books it in; but ``declared=false`` is
-    # different advice, and an operator sent to reconcile a config that does not
-    # mention the symbol is being sent to the wrong file.
+    # ``declared=false`` means no config names this symbol, as with a position
+    # opened by hand. The ``configured_*`` pair is then the default, so there is
+    # no config entry to fix.
     LEVERAGE_DIVERGENCE = "leverage.divergence"
 
-    # A live-exchange request that yielded no usable answer, on either path and
-    # for either reason (``HyperliquidExchange``): a send or read that failed in
-    # **transport** — outcome unknown, no report emitted — or a 200-OK body the
-    # adapter cannot **parse**, which is a failed read and never venue truth
-    # (ADR-0011 inv 1). ``request`` names the venue request (``place``,
-    # ``cancel``, ``userFills``, ``clearinghouseState``, …); ``cloid`` is
-    # ``None`` where the request has no order, as on the account-grain read.
-    # Nothing is reported either way — reconcile-by-cloid resolves an
-    # in-flight order (ADR-0008 rule 2) and the account-grain cycle freezes.
+    # A live request got no usable answer (``HyperliquidExchange``). Either the
+    # transport failed and the outcome is unknown, or the body could not be
+    # parsed. Neither is venue truth (ADR-0011 inv 1), so no order status is
+    # reported. Reconcile resolves an in-flight order later (ADR-0008 rule 2). A
+    # placement whose send failed also publishes an ``OrderRefusedReport``, which
+    # moves no saga (ADR-0056).
+    # ``request`` names the venue request, such as ``place`` or ``userFills``.
+    # ``cloid`` is ``None`` when the request has no order.
     EXCHANGE_REQUEST_FAILED = "exchange.request_failed"
-    # Live-exchange write path: the venue refused the whole action envelope (bad
-    # nonce/signature, an action rate-limit) at HTTP 200 — distinct from a failed
-    # transport and from a per-order REJECTED. No report; reconcile-by-cloid owns
-    # the in-flight order (``HyperliquidExchange``, ADR-0008 rule 2). ``oid`` is
-    # the order's venue id where it has one. A hand-placed order has no cloid,
-    # so ``oid`` is the only thing that names it.
+    # The venue refused a whole action at HTTP 200, for a bad nonce, a bad
+    # signature or a rate limit (``HyperliquidExchange``). It judged no order, so
+    # no order status is reported and reconcile resolves the order (ADR-0008 rule
+    # 2). A refused placement also publishes an ``OrderRefusedReport``, which moves
+    # no saga (ADR-0056).
+    # ``oid`` is the order's venue id where it has one. A hand-placed order has no
+    # cloid, so ``oid`` is the only thing that names it.
     EXCHANGE_ACTION_REJECTED = "exchange.action_rejected"
     # The venue judged one order and refused it (a per-order REJECTED). The
     # engine's ``order.rejected`` carries only the reason. This line adds the
@@ -312,29 +214,18 @@ class NamedEvent(StrEnum):
     # The engine trades perps only, so cancel all does not pull it. Named so an
     # operator sees what stays resting (``HyperliquidExchange``, #470).
     EXCHANGE_SPOT_ORDER_SKIPPED = "exchange.spot_order_skipped"
-    # The boot-time leverage push declining to write: the venue already holds a
-    # position at the configured mode and leverage, so nothing was sent
-    # (``preflight.push_leverage``, ADR-0044 §7). Carries ``symbol``/``mode``/
-    # ``leverage`` — the grain an operator compares against config.
-    #
-    # Named from the **skip** branch and only from it, which is not where a
-    # reader expects to find it. A no-op ``updateLeverage`` returns the identical
-    # ``ok`` envelope a real change does (measured in #142), so the write path
-    # cannot tell the two apart; the branch that declined to write is the one
-    # place "already aligned" is knowable at all. There is deliberately no
-    # counterpart naming a push that *did* land — the push runs once at boot and
-    # never again, so the absence of this name over a symbol in the book is what
-    # says the venue was moved.
+    # At boot, a held position already had the configured mode and leverage, so
+    # nothing was sent (``push_leverage``, ADR-0044 §7). A flat symbol logs
+    # nothing. Its pair is always sent, and the venue's answer does not say
+    # whether that changed anything (#142).
     EXCHANGE_LEVERAGE_UNCHANGED = "exchange.leverage_unchanged"
 
 
-# The field set each event carries, pinned beside its name (#338). The name
-# alone let a field's presence or spelling vary per call site with no test going
-# red. A field that is sometimes absent is declared and sent as ``None``: one
-# shape per event, so an operator can key on it.
+# The exact fields each event carries (#338). A field with no value is sent as
+# ``None`` and never left out, so an operator can rely on one shape per event.
 FIELDS: dict[NamedEvent, frozenset[str]] = {
-    # Correlation ids (cloid, signal_id) ride the ambient context, so a saga
-    # transition carries nothing of its own but a terminal's ``reason``.
+    # The ambient context adds the cloid and signal_id to these, so they are not
+    # listed.
     NamedEvent.ORDER_PLACED: frozenset(),
     NamedEvent.ORDER_SUBMITTED: frozenset(),
     NamedEvent.ORDER_LIVE: frozenset(),
@@ -418,7 +309,6 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
             "venue_leverage",
         }
     ),
-    # ``cloid`` is ``None`` on the account-grain read, which has no order.
     NamedEvent.EXCHANGE_REQUEST_FAILED: frozenset({"request", "cloid", "error"}),
     NamedEvent.EXCHANGE_ACTION_REJECTED: frozenset({"request", "cloid", "oid", "reason"}),
     NamedEvent.EXCHANGE_ORDER_REJECTED: frozenset(
@@ -432,29 +322,14 @@ FIELDS: dict[NamedEvent, frozenset[str]] = {
 }
 
 
-# The events logged at ``warning``. Every other event is ``info``. The level
-# belongs to the event, not the call site, so one name always has one level.
-# An event lands here when the engine keeps running but an operator must act.
+# The events logged at ``warning``. Every other event is ``info`` (ADR-0020).
+# An event goes here when the engine keeps running but an operator must act.
+#
+# ``venue.socket_dropped`` is here although the engine reconnects by itself. One
+# drop needs nothing, but a drop every minute does (#672).
 #
 # ``reconcile.stray_cancelled`` stays ``info``, even with unbooked fills. The
 # engine cancels the order itself, and ledger reconciliation books the position.
-#
-# ``venue.socket_dropped`` is a warning even though the engine reconnects by
-# itself. One drop needs nothing. A drop every minute does, and the operator
-# can only see that pattern if each drop is visible (#672, ADR-0020).
-#
-# ``feed.mark_stale`` is a warning because the log is the only place a quiet
-# feed shows (#717).
-#
-# ``venue.reconnect_failed`` is a warning for the same reason. The funding
-# socket is quiet between hourly payments, so it has no stale mark to show an
-# outage. Only this record says it cannot come back (#726).
-#
-# ``venue.reconnected`` stays ``info``. The socket came back by itself, so the
-# operator has nothing to do (#737).
-#
-# ``strategy.foreign_cancel`` is a warning. Nothing moved, but the strategy has
-# a bug its author must fix (#740).
 WARNINGS: frozenset[NamedEvent] = frozenset(
     {
         NamedEvent.FEED_MARK_STALE,
