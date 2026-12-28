@@ -163,7 +163,7 @@ def restore_history(history_json: str | None) -> list[tuple[OrderState, int]]:
 
 
 def acked_ts_from_history(history_json: str | None) -> int | None:
-    """The first ``LIVE`` checkpoint's time, or ``None`` if the venue never acked.
+    """The first ``LIVE`` checkpoint's time, or ``None`` if the history has none.
 
     Backfills ``acked_ts_ns`` on a database older than the column (ADR-0011).
     The checkpoint follows the ack on the same clock, and the gap is well inside
@@ -182,7 +182,7 @@ def created_ts_from_history(history_json: str | None) -> int | None:
     Backfills ``created_ts_ns`` on a database older than the column (ADR-0011).
     The first checkpoint follows creation on the same clock, within the write
     latency. Left at ``None``, a saga with no oid would take any record the venue
-    holds under its cloid, even one from an earlier life of the account.
+    holds under its cloid. That record can be from an earlier life of the account.
     """
     history = restore_history(history_json)
     return history[0][1] if history else None

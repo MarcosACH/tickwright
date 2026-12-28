@@ -82,8 +82,10 @@ class StrategyHost:
 
         Refused:
 
-        - A reserved id. It would mix the strategy's ledger with flow it does not
-          own (ADR-0043 §2, ADR-0054).
+        - The reserved ``__unattributed__`` id. It would mix the strategy's ledger
+          with flow the engine never placed (ADR-0043 §2).
+        - The reserved ``__operator__`` id. Its reduce-only orders would skip the
+          kill switch (ADR-0054).
         - A duplicate id. The two would corrupt each other's state (ADR-0018).
         - A symbol another strategy owns. The venue would net both into one
           position (ADR-0034).
