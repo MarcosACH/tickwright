@@ -1,7 +1,10 @@
 """Trackers for how long something has been absent, one run per key.
 
-The ``Reconciler`` never acts on one absent reading, because an outage could look
-like proof. Absence must be continuous. One present reading clears the run.
+One absent reading can come from a venue that is behind, so absence must be
+continuous here. One present reading clears the run.
+
+The startup pass does not use a tracker for an order the venue never acked. One
+read with no record and no fills resolves it ``FAILED`` (ADR-0011).
 
 "Absent" is the caller's to define. It can be a venue record missing from a read,
 or a body that could not be parsed (ADR-0049).
