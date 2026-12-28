@@ -1,23 +1,14 @@
-"""``KafkaBus`` — the ADR-0023 topology over one keyed topic (ADR-0028).
+"""``KafkaBus``: the ``EventBus`` over one keyed topic (ADR-0023, ADR-0028).
 
-Same observable contract as ``InMemoryBus`` — at-least-once delivery,
-per-symbol ordering only, pub/sub only — with durability and replay under it.
-One ``tickwright.events`` topic, records keyed by ``event.partition_key`` so a
-symbol's whole causal chain lands on one partition, a single consumer group
-(no competing consumers, ADR-0001). The wire format lives in ``serde``; the
-``aiokafka`` client classes are injected as factories so tests can stand a
-fake at the exact process boundary (ADR-0022).
+It has the same contract as ``InMemoryBus``: at-least-once delivery, ordered per
+``event.partition_key`` only. Delivery follows one order for each record:
 
-The poll loop is the delivery half of the parity story: it dispatches one
-decoded record at a time to every matching subscriber — the same inner loop as
-``InMemoryBus``'s drain — and commits the offset only *after* the handlers
-finished, so a crash mid-dispatch redelivers (at-least-once) instead of losing
-the event. A handler publishing reentrantly does not produce at once. The
-bus holds the event until that dispatch returns, then sends it, then commits
-the offset (issue #350). So a handler's own durable writes land before
-anything it published is in the topic, and a dispatch fault drops what the
-handler published. The poll loop reaches the held records after the current
-cascade generation, mirroring the in-memory FIFO's breadth-first order.
+1. Run every matching handler. An event a handler publishes is held, not sent.
+2. Send the held events.
+3. Commit the offset.
+
+So a handler's own durable writes land before anything it published is in the
+topic. A crash before step 3 redelivers the record instead of losing it.
 """
 
 import asyncio
@@ -86,21 +77,19 @@ class KafkaBus:
         # How long a handler may hold the poll loop before Kafka drops this
         # consumer from its group. The default is aiokafka's own.
         self._max_poll_interval_seconds = max_poll_interval_seconds
-        # Looked up here, not bound as defaults, so a test can stand a fake
-        # at the client boundary of a bus the composition root built.
+        # Looked up here, not bound as defaults, so a test can patch the client
+        # of a bus the composition root built.
         self._producer_factory = producer_factory or AIOKafkaProducer
         self._consumer_factory = consumer_factory or AIOKafkaConsumer
         self._producer: _ProducerLike | None = None
         self._consumer: _ConsumerLike | None = None
         self._poll_task: asyncio.Task[None] | None = None
         self._subscriptions = Subscriptions()
-        # The drain fence: produced-vs-committed offsets per partition. Single
-        # process, single group (ADR-0001) — we are the only producer, so "our
-        # records are committed" is exactly "the topic went idle".
+        # What ``drain`` waits on. This process is the only producer (ADR-0001), so
+        # once its records are done, the topic is idle.
         self._ledger = DrainLedger()
         self._dispatch_fault: BaseException | None = None
-        # What the handlers of the record being dispatched published. Sent
-        # once the dispatch returns, before the record's offset is committed.
+        # What the handlers of the current record published, not yet sent.
         self._held: list[Event] = []
 
     def subscribe[E: Event](self, event_type: type[E], handler: Handler[E]) -> None:
@@ -124,22 +113,15 @@ class KafkaBus:
     async def publish(self, event: Event) -> None:
         if self._producer is None:
             raise RuntimeError("KafkaBus.publish before start()")
-        # A publish from inside a handler runs in the poll task. It is held
-        # until that dispatch returns (issue #350): a handler's own durable
-        # writes, such as the strategy snapshot, must land before anything it
-        # published becomes durable in the topic. Otherwise a crash in between
-        # leaves a Signal the restart consumes and a strategy that does not
-        # remember emitting it. Holding also mirrors the in-memory reentrant
-        # FIFO, where a fault clears what a handler published.
+        # A publish from inside a handler runs in the poll task. Sent at once, a
+        # crash could leave a Signal in the topic from a strategy whose snapshot
+        # does not remember it. That strategy would fire twice (ADR-0016).
         if asyncio.current_task() is self._poll_task:
             self._held.append(event)
             return
         await self._send(event)
-        # The parity trick (ADR-0023): a top-level publish returns only after
-        # the whole cascade it began was delivered — exactly the in-memory
-        # drain-to-quiescence contract, so callers observe one behavior on
-        # both backends (and a handler exception surfaces *here*, in the
-        # publish that caused it).
+        # As in memory, a top-level publish returns only after its whole cascade
+        # was delivered (ADR-0023). A handler's exception is raised here.
         await self.drain()
 
     async def _send(self, event: Event) -> None:
@@ -150,14 +132,10 @@ class KafkaBus:
         self._ledger.record_produced(placed.partition, placed.offset)
 
     async def drain(self) -> None:
-        """Wait until every record this process produced was dispatched and committed.
+        """Wait until every record this process produced was handled or dropped.
 
-        A handler publishing mid-drain raises the high-water mark, so the wait
-        naturally extends to the whole reentrant cascade — the Kafka face of
-        the in-memory drain-to-quiescence contract (ADR-0023/0024). A fault is
-        re-raised only once the cascade has drained to quiescence (its tail
-        dropped, below), so the bus is idle and the next publish starts clean —
-        the boundary InMemoryBus gets by clearing its FIFO before it re-raises.
+        That includes what handlers publish during the wait. A fault is re-raised
+        only once the topic is idle, so the next publish starts clean.
         """
         while True:
             if not self._ledger.in_flight():
@@ -166,13 +144,10 @@ class KafkaBus:
             await self._ledger.wait_for_progress()
 
     def _reraise_dispatch_fault(self) -> None:
-        """Containment parity (ADR-0024): on the in-memory bus a raw handler
-        exception propagates into the publish that caused it — raised once,
-        and the bus survives. Here dispatch runs in the poll loop, so the fault
-        is stored, its cascade tail dropped, and the fault handed to the drain
-        that fenced the cascade (normally the top-level publish, which drains)
-        and *popped*: the next publish works again, matching the in-memory
-        contract."""
+        """Raise the stored fault once, then forget it, so the bus keeps working.
+
+        Handlers run in the poll loop, so their exception cannot reach the publish
+        that caused it by itself (ADR-0024)."""
         if self._dispatch_fault is not None:
             fault, self._dispatch_fault = self._dispatch_fault, None
             raise fault
@@ -183,7 +158,7 @@ class KafkaBus:
         self._held.clear()
 
     async def close(self) -> None:
-        """Stop consuming, then flush and disconnect — buffered writes survive."""
+        """Stop consuming, then flush and disconnect."""
         if self._poll_task is not None:
             self._poll_task.cancel()
             try:
@@ -191,10 +166,9 @@ class KafkaBus:
             except asyncio.CancelledError:
                 pass
             self._poll_task = None
-            # The cancel may have landed mid-dispatch. What that handler
-            # published was never sent, and its trigger was never committed,
-            # so a later start() redelivers the trigger and the handler
-            # publishes again. A stale copy here would land twice.
+            # The cancel may have landed mid-dispatch, before the commit. A later
+            # start() redelivers that record and its handler publishes again, so a
+            # copy kept here would land twice.
             self._held.clear()
         if self._consumer is not None:
             await self._consumer.stop()
@@ -204,25 +178,19 @@ class KafkaBus:
             self._producer = None
 
     async def _poll(self, consumer: _ConsumerLike) -> None:
-        """Deliver one record at a time; commit only after its handlers ran.
+        """Deliver one record at a time, and commit only after its handlers ran.
 
-        Once a record in a cascade faults — a handler raising, or a payload
-        that will not decode — the rest of that cascade is *dropped* rather
-        than delivered: the Kafka face of InMemoryBus clearing its FIFO on a
-        fault (containment parity, ADR-0024). Dropped records advance local
-        accounting so the drain fencing the cascade terminates, but are left
-        broker-uncommitted, so a restart redelivers them (at-least-once,
-        ADR-0002). The first fault is the one the draining publisher re-raises;
-        because every later record in the cascade is skipped *before* dispatch,
-        a second fault can never overwrite it — first-fault-wins is structural.
+        A handler that raises, a payload that does not decode or a failed send is
+        a fault. The bus stores it for ``drain`` to raise. Until then it drops
+        every record, as ``InMemoryBus`` clears its FIFO.
+
+        A faulted or dropped record is not committed, only counted as done so
+        ``drain`` can end. A restart redelivers it only if no later record was
+        committed first. ``commit()`` covers everything consumed so far.
         """
         while True:
             record = await consumer.getone()
             if self._dispatch_fault is not None:
-                # A cascade faulted; drop its tail. Advance accounting so the
-                # drain terminates; leave the offset uncommitted (restart
-                # redelivers). The fault is popped when the drain re-raises it,
-                # after which the next cascade dispatches normally again.
                 self._ledger.record_committed(record.partition, record.offset)
                 continue
             try:
@@ -232,14 +200,8 @@ class KafkaBus:
             except asyncio.CancelledError:
                 raise
             except BaseException as exc:
-                # Stored for the draining publisher to re-raise (containment
-                # parity), then keep serving — the in-memory bus survives a
-                # handler fault too. A malformed record surfaces here the same
-                # way instead of silently killing the poll loop. The record is
-                # *not* broker-committed (a restart redelivers it); local
-                # accounting still advances so the drain terminates. What the
-                # handlers published is still held, and it is dropped with the
-                # cascade: the in-memory FIFO clear (ADR-0023).
+                # Never let it kill the poll loop. What the handlers published is
+                # dropped with the record (ADR-0023).
                 self._dispatch_fault = exc
                 self._held.clear()
                 self._ledger.record_committed(record.partition, record.offset)

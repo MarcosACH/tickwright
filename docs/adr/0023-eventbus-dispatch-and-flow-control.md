@@ -89,3 +89,8 @@ records, then commits the offset. Three rules follow.
 
 The held list is the in-memory FIFO with one difference: it is flushed per dispatch, not drained
 to quiescence, because each hop of a Kafka cascade is its own record and its own drain step.**)**
+
+**(Corrected by [#788](https://github.com/MarcosACH/tickwright/issues/788): a restart does not always
+redeliver a record that faulted.** The second rule above holds only until the next commit. The bus
+calls `commit()` with no offsets, and that covers everything consumed so far. If the bus keeps
+serving and a later record succeeds, its commit also covers the faulted record.**)**
