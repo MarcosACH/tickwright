@@ -410,10 +410,10 @@ class Store(Protocol):
         """The last funding boundary applied to ``symbol``, or ``None`` if none
         ever was (ADR-0043 §5.2).
 
-        This is how a restart knows a payment is already counted. ``None`` admits
-        any boundary. **Only the write that applies an accrual may advance the
-        mark**, so it goes through ``checkpoint_ledger``, in one transaction with
-        the funding line."""
+        This is how a restart knows a payment is already counted. With ``None`` the
+        mark blocks nothing, but the genesis time still can. **Only the write that
+        applies an accrual may advance the mark**, so it goes through
+        ``checkpoint_ledger``, in one transaction with the funding line."""
         ...
 
     def load_account(self) -> Account | None:

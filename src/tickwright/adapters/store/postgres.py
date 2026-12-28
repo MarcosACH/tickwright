@@ -1,28 +1,12 @@
-"""``PostgresStore`` — the production-parity durable ``Store`` (ADR-0019).
+"""``PostgresStore``: the durable ``Store`` for the Kafka pairing (ADR-0019).
 
-The KafkaBus pairing's durability half: identical saga *and* ledger semantics to
-``SQLiteStore`` over a real Postgres server, proven by the same store contract
-suite. It holds the same tables for the saga and the ADR-0043 accounting ledger,
-and the same ``seq_records`` table for the seq high-water. There is no
-processed-event table: dedup is ``Order.apply``'s job (ADR-0025).
-The members themselves are ``SqlStore``'s (``_sql``), shared with
-``SQLiteStore``. What lives here is this backend's dialect: ``%s``
-placeholders, the column types the DDL needs (``BIGINT``, ``BYTEA``,
-``BOOLEAN``) and this driver's transaction and cursor handling. The one member
-written here is ``lock()``. It is an advisory lock on the write connection
-(ADR-0052).
+``SqlStore`` holds the members, shared with ``SQLiteStore``. This file holds the
+Postgres dialect and ``lock()``. Money is ``TEXT``, not ``NUMERIC``, because
+``NUMERIC`` does not keep the exact representation (ADR-0043 §7).
 
-Money stays ``TEXT`` here rather than ``NUMERIC`` (ADR-0043 §7). ``NUMERIC``
-normalises representation — ``1000`` for ``1E+3``, ``0.00000000`` for ``0E-8`` —
-so it would fork the value mapping per backend, which is precisely what
-``_records`` exists to prevent. The cost is no bare ``SELECT SUM(realized_pnl)``;
-nothing in the engine needs SQL-side arithmetic, and the cast is standard.
-
-The connection is synchronous and each checkpoint is one ``conn.transaction()``
-block — the atomic write the crash-safety argument rests on (ADR-0008), widened
-by ``checkpoint_ledger`` to cover the order row and the ledger together. The
-connection runs in autocommit mode so reads never leave a transaction idle open;
-the explicit transaction blocks wrap exactly the read-modify-write checkpoints.
+The connection is synchronous. It runs in autocommit mode, so a read never leaves
+a transaction open. Every write runs in one explicit ``conn.transaction()`` block,
+and crash safety depends on that (ADR-0008).
 """
 
 from collections.abc import Sequence
@@ -51,11 +35,10 @@ _HOLDER_QUERY = """
       AND l.classid = 0 AND l.objid::bigint = %s AND l.objsubid = 1
 """
 
-# Server-side keepalives for the store's session (ADR-0052). With the defaults,
-# the server keeps a dead engine's session, and its lock, for about two hours.
-# These drop it in about 25 seconds. They are set after connecting so a DSN's own
-# ``options`` stay as the operator wrote them. ``PostgresStore.__init__`` reads
-# the same values for the engine's side, so the two sides cannot drift apart.
+# Keepalives for both sides of the store's session (ADR-0052). They drop a dead
+# engine's session, and its lock, in about 25 seconds. The default is about two
+# hours. The server side is set after connecting, so a DSN's own ``options`` stay
+# as the operator wrote them.
 _KEEPALIVES = {
     "tcp_keepalives_idle": "10",
     "tcp_keepalives_interval": "5",
@@ -79,8 +62,7 @@ def _holder_of(store: str, pid: int, client: object, started: datetime | None) -
     )
 
 
-# Individual DDL statements: psycopg's extended protocol runs one command per
-# ``execute``, so the schema is applied statement by statement.
+# One command per entry. psycopg's extended protocol runs one per ``execute``.
 _SCHEMA: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS orders (
@@ -168,8 +150,7 @@ _SCHEMA: tuple[str, ...] = (
     """,
 )
 
-# This dialect's type for each column in ``_records.ADDED_ORDER_COLUMNS``. The
-# column is also in ``_SCHEMA`` for a fresh database.
+# This dialect's type for each column in ``_records.ADDED_ORDER_COLUMNS``.
 _ADDED_COLUMN_TYPES: dict[str, str] = {
     "acked_ts_ns": "BIGINT",
     "created_ts_ns": "BIGINT",
@@ -184,8 +165,6 @@ _ADDED_COLUMN_TYPES: dict[str, str] = {
 class PostgresStore(SqlStore):
     """A ``Store`` over one Postgres database, addressed by a libpq DSN."""
 
-    # The one thing this adapter contributes to the seam's error contract
-    # (``_durability``): the base its driver raises from.
     _driver_error = psycopg.Error
     _placeholder = "%s"
 

@@ -1,16 +1,8 @@
 """The typed application config (ADR-0021/0032).
 
-Two classes, one shape. ``AppConfig`` is the pure model ``build_engine`` takes,
-composed of the per-adapter ``*Config``s that live in their own packages; it
-reads nothing ambient. ``AppSettings`` subclasses it with the env/``.env``
-reading the CLI needs. In ``src``, only ``app/cli.py`` builds it (issue #71).
-Tests build the pure type, except the few that check the env reading itself. The
-verify skill's ``run_strategy.py`` mirrors the CLI, so it builds the skin too.
-
-The ``Literal`` discriminants below are the whole selection surface: an unknown
-value fails validation with a readable error before any wiring happens, and
-adding an impl widens exactly one ``Literal`` plus one ``match`` arm in
-``build.py``.
+``AppConfig`` is the pure model ``build_engine`` takes. It reads no environment.
+``AppSettings`` adds env and ``.env`` reading for the CLI. Tests build
+``AppConfig``, except the few that check the env reading itself.
 """
 
 from collections import Counter
@@ -32,13 +24,12 @@ from tickwright.venues.hyperliquid import HyperliquidConfig
 class StrategyConfig(BaseModel):
     """One hosted strategy: the class to import, its identity, its symbols, its settings.
 
-    The entry never imports the class. That happens in ``build_engine``, so this
-    model stays pure (issue #71) and ``settings`` stays raw until the class's own
-    ``Settings`` model checks it (ADR-0061).
+    ``build_engine`` imports the class. Until then ``settings`` is unchecked. The
+    class's own ``Settings`` model checks it (ADR-0061).
     """
 
-    # An old entry that still sets ``kind`` or ``side`` must refuse. Ignoring
-    # those fields would boot a strategy with none of the settings it was given.
+    # An unknown field must refuse. Ignoring one, such as the old ``side``, would
+    # boot a strategy without a setting it was given.
     model_config = ConfigDict(extra="forbid")
 
     strategy: str
@@ -49,8 +40,7 @@ class StrategyConfig(BaseModel):
     @field_validator("strategy")
     @classmethod
     def _path_must_be_module_colon_class(cls, path: str) -> str:
-        # Shape only. A bad shape would otherwise reach the import step and
-        # refuse with a message that names no real problem.
+        # Shape only. The import step would give a bad shape a confusing error.
         module_name, colon, class_name = path.partition(":")
         if not (
             colon
@@ -62,11 +52,8 @@ class StrategyConfig(BaseModel):
 
     @model_validator(mode="after")
     def _id_may_not_be_a_reserved_owner(self) -> Self:
-        # ADR-0043 §2, ADR-0054: the reserved ids are made uncollidable rather
-        # than merely conventional. Refused here and again at
-        # ``StrategyHost.register`` — this is the earliest the id exists, that
-        # is the last point before it keys a ledger row, and a strategy built
-        # without a config only meets the second.
+        # ``StrategyHost.register`` refuses it too, for a strategy built without a
+        # config (ADR-0043 §2, ADR-0054).
         refusal = reserved_id_refusal(self.strategy_id)
         if refusal is not None:
             raise ValueError(refusal)
@@ -74,24 +61,19 @@ class StrategyConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    """Everything the composition root needs. Pure: reads nothing ambient.
+    """Everything the composition root needs. Pure: reads no environment.
 
-    Deliberately *not* a ``BaseSettings``. Both ambient sources — an exported
-    ``TICKWRIGHT_*`` var and a ``.env`` on the cwd — outrank a class default in
-    the pydantic-settings chain, so a config class that reads them cannot also
-    be the class tests build by hand: a developer ``.env`` selecting a live
-    venue would silently wire one into a paper test (issue #71). Env-reading
-    lives in ``AppSettings`` alone, and this class has no machinery to do it.
+    Never make this a ``BaseSettings``. An exported ``TICKWRIGHT_*`` variable or a
+    developer ``.env`` would then outrank the defaults, and could wire a live venue
+    into a paper test (issue #71).
     """
 
-    # Dropping BaseSettings drops the strictness it carried, and only the
-    # env-reading was meant to go: a plain BaseModel ignores unknown fields,
-    # which would silently swallow a mistyped keyword. A refusal's message
-    # quotes its input by default, and the CLI prints it before log redaction
-    # exists, so the input stays out or a signing key can reach stderr.
+    # ``extra``: a mistyped field must refuse, not be ignored.
+    # ``hide_input_in_errors``: the CLI prints a refusal before log redaction
+    # exists, so quoting the input could put a signing key on stderr.
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    # The seam discriminants (ADR-0032): each names the impl for one Protocol.
+    # Which implementation each seam uses (ADR-0032). ``build.py`` matches on them.
     bus: Literal["in_memory", "kafka"] = "in_memory"
     store: Literal["sqlite", "postgres"] = "sqlite"
     exchange: Literal["paper", "hyperliquid"] = "paper"
@@ -110,17 +92,10 @@ class AppConfig(BaseModel):
     engine: EngineConfig = EngineConfig()
 
     leverage: dict[str, LeverageSpec] = Field(default_factory=dict)
-    """Per-symbol leverage & margin mode — venue-agnostic, top-level (ADR-0044 §2).
+    """Per-symbol leverage and margin mode, for paper and live (ADR-0044 §2).
 
-    A peer of ``strategies`` and ``engine``, deliberately **not** nested under
-    ``paper`` or ``hyperliquid``: its consumer is the venue-agnostic margin
-    model, which needs it on both paths, and no live run may read a paper block
-    (ADR-0042 §1).
-
-    **Sparse.** It carries only the symbols the operator named; the composition
-    root resolves it against the strategy-declared set into the *complete* map
-    both consumers receive, so neither can invent its own reading of an
-    unconfigured symbol."""
+    It holds only the symbols the operator named. ``resolve_leverage`` in
+    ``build.py`` fills in the rest."""
 
     limits: PreTradeLimits = NO_LIMITS
     """The pre-trade caps the real guard enforces (ADR-0051). Off unless set."""
@@ -134,19 +109,14 @@ class AppConfig(BaseModel):
                 "feed='hyperliquid' needs at least one symbol: set TICKWRIGHT_HYPERLIQUID__SYMBOLS"
             )
         if self.exchange == "hyperliquid" and self.hyperliquid.signing_key is None:
-            # The paper default needs no key at all (ADR-0021); only the live
-            # write path signs.
             raise ValueError(
                 "exchange='hyperliquid' needs a signing key: "
                 "set TICKWRIGHT_HYPERLIQUID__SIGNING_KEY"
             )
         if self.exchange == "paper" and self.paper.genesis_collateral is None:
-            # The paper account has no venue to ask for its opening balance, so
-            # the operator states it or the run does not start (ADR-0042 §1).
-            # The demand lives here, keyed on the discriminant, because this
-            # validator is the only scope where ``exchange`` and the paper block
-            # are both visible — a required field on ``PaperExchangeConfig``
-            # would fire first and force a paper number onto a live run.
+            # Paper has no venue to ask for an opening balance (ADR-0042 §1). A
+            # required field on ``PaperExchangeConfig`` would demand it from a live
+            # run too, so the check is here.
             raise ValueError(
                 "exchange='paper' needs a starting collateral: "
                 "set TICKWRIGHT_PAPER__GENESIS_COLLATERAL"
@@ -166,23 +136,11 @@ class AppConfig(BaseModel):
 
     @model_validator(mode="after")
     def _no_two_strategies_may_share_one_id(self) -> Self:
-        """ADR-0018's uniqueness gate, refused at load rather than at wiring.
+        """Refuse duplicate ids, and name them all at once (ADR-0018).
 
-        The third of this model's cross-strategy identity rules and the oldest:
-        ids key seqs, snapshots, ledger partitions and ``OrderEvent`` routing,
-        so two strategies sharing one silently corrupt each other's state.
-        ``StrategyHost.register`` has refused it since it existed and stays the
-        gate for a strategy the composition root never saw — this is the mirror
-        the other two already have, and it is here for the same reason they are:
-        a ``StrategyConfig`` alone cannot see a collision, this is the smallest
-        scope that can, and ``build_engine`` opens the store, resolves the
-        leverage book and constructs the venue before its registration loop.
-
-        Ordered ahead of the disjointness check below because a duplicate id is
-        the more fundamental fault and reads badly through the other's wording:
-        two ``alpha`` entries on one symbol would otherwise be refused as
-        ``alpha`` colliding with ``alpha``. Every duplicated id at once, in
-        declaration order, for the reason each check here reports in full.
+        ``StrategyHost.register`` refuses them too, but by then the store and the
+        venue exist. This must run before the symbol check below. Otherwise two
+        ``alpha`` entries on one symbol read as ``alpha`` clashing with ``alpha``.
         """
         counts = Counter(strategy.strategy_id for strategy in self.strategies)
         duplicates = [strategy_id for strategy_id, count in counts.items() if count > 1]
@@ -192,25 +150,11 @@ class AppConfig(BaseModel):
 
     @model_validator(mode="after")
     def _no_two_strategies_may_declare_one_symbol(self) -> Self:
-        """ADR-0034's disjointness rule, refused at load rather than at wiring.
+        """Refuse a symbol two strategies declare, and name every clash (ADR-0034).
 
-        ``StrategyHost.register`` is the gate for a strategy the composition
-        root never saw, and stays it. But a *configured* overlap is visible
-        right here, and ``build_engine`` opens the store, resolves the leverage
-        book and constructs the venue before it reaches the registration loop —
-        so leaving this to the host alone means a typo'd ``TICKWRIGHT_STRATEGIES``
-        creates a database file, or a live signing exchange, on its way to being
-        refused. Two gates for one rule, the placement the reserved
-        ``__unattributed__`` id already has: earliest where the value exists,
-        last before it keys a ledger row.
-
-        Every offending declaration at once, like the dead-entry check below.
-        The book keeps folding past a refusal rather than stopping at the first,
-        so each offender is measured against the strategies that legitimately
-        own their symbols and never against another offender.
-
-        The rule and its wording are ``SymbolOwnership``'s, not this
-        validator's: the exception type is all the two gates may differ in.
+        ``StrategyHost.register`` refuses it too, but by then a typo has already
+        created a database file or a live signing exchange. A refused strategy
+        claims nothing, so each clash is checked only against real owners.
         """
         ownership = SymbolOwnership()
         refusals: list[str] = []
@@ -227,21 +171,10 @@ class AppConfig(BaseModel):
 
     @property
     def traded_symbols(self) -> tuple[str, ...]:
-        """What this process can place orders on: the strategy-declared symbols.
+        """The symbols the strategies declare, in order and without duplicates.
 
-        Named once because two things ask it and must not answer differently
-        (ADR-0044 §3): the dead-entry validator below, which rejects a
-        ``leverage`` key outside this set, and the composition root's
-        resolution, which completes ``leverage`` *over* it. Two comprehensions
-        in two modules is how those two come to disagree about the set one
-        validates and the other fills.
-
-        Deliberately not the feed's subscription list (which may carry context
-        symbols nothing trades) and not the venue's instrument universe (which
-        says nothing about what is traded). Ordered by declaration, and
-        duplicate-free by the validator above rather than by this comprehension:
-        the dedupe is unreachable from a valid config and stays only so that the
-        set is well-defined for a model built field-by-field mid-validation.
+        This is what the process can place orders on. It is not the feed's symbol
+        list, which may hold symbols nothing trades (ADR-0044 §3).
         """
         return tuple(
             dict.fromkeys(symbol for strategy in self.strategies for symbol in strategy.symbols)
@@ -249,19 +182,10 @@ class AppConfig(BaseModel):
 
     @model_validator(mode="after")
     def _every_leverage_entry_must_name_a_traded_symbol(self) -> Self:
-        """Reject config that cannot take effect (ADR-0044 §3).
+        """Refuse leverage for a symbol no strategy trades (ADR-0044 §3).
 
-        An entry reaches the model and the venue only through a strategy that
-        trades its symbol, so one naming a symbol no strategy declares is dead —
-        nearly always a typo, and the dangerous kind, since the operator
-        believes they raised the leverage on a symbol still running at the
-        ``1x`` default. ``extra="forbid"`` above already settles that
-        silently-ignored configuration is a bug here, not a convenience.
-
-        Fires at load, before any component is built, so the root's resolution
-        never meets a dead entry and neither path reaches ``start()`` carrying
-        one. Every offending key at once: an operator who typo'd two learns both
-        on the first run rather than one per run.
+        It is almost always a typo. The operator would believe a symbol has the
+        leverage they set, while it still runs at the ``1x`` default.
         """
         dead = sorted(set(self.leverage) - set(self.traded_symbols))
         if dead:
@@ -286,27 +210,18 @@ class AppConfig(BaseModel):
     def secrets(self) -> tuple[str, ...]:
         """Every secret value this config carries, for log redaction (ADR-0020).
 
-        The config is the one place that knows which of its fields are key
-        material, so it owns the inventory the CLI hands ``configure_logging``.
-        The default paper path carries none.
+        Add any new secret field here, or the logs can print it.
         """
         key = self.hyperliquid.signing_key
         return (key.get_secret_value(),) if key is not None else ()
 
 
 class AppSettings(AppConfig, BaseSettings):
-    """The one env-reading skin. In ``src``, only ``app/cli.py`` builds it.
+    """``AppConfig`` read from the environment and ``.env``.
 
-    An ``AppConfig`` in every way that matters — ``build_engine`` takes the
-    pure type and this satisfies it — plus the ability to resolve fields from
-    the environment and ``.env``. Nested fields use ``__``, e.g.
-    ``TICKWRIGHT_REPLAY__PATH=ticks.jsonl`` or
-    ``TICKWRIGHT_ENGINE__SHUTDOWN_TIMEOUT_SECONDS=5``.
-
-    This is the *only* legitimate place a config reads ambient state. It stays
-    internal to ``tickwright.app`` and out of ``__all__`` on purpose: exporting
-    it would advertise a second env-reading entry point, which is the bug class
-    issue #71 closed.
+    Nested fields use ``__``, e.g. ``TICKWRIGHT_REPLAY__PATH=ticks.jsonl``. In
+    ``src``, only ``app/cli.py`` may build it. It stays out of ``__all__``, so nothing
+    else reads the environment by accident (issue #71).
     """
 
     model_config = SettingsConfigDict(

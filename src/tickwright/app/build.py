@@ -1,14 +1,8 @@
-"""The composition root (ADR-0032): one explicit builder, ``match`` selection.
+"""The composition root: builds every part and wires the ``Engine`` (ADR-0032).
 
-The one module at the top of the graph that knows every concrete. Each seam
-has a public per-seam builder with an explicit ``match`` over its config
-discriminant; ``build_engine`` composes them and hands the ``Engine``
-already-built dependencies. Adding an impl is one ``Literal`` value in
-``config.py`` and one ``match`` arm here — no registry, no discovery.
-
-Strategies are the one exception. A user's strategy lives in the user's own
-code, which no arm here can name, so config names each one by import path and
-this module imports that one class (ADR-0061).
+Each seam has a builder that matches on its config field. To add an
+implementation, add a ``Literal`` value in ``config.py`` and a ``match`` arm here.
+A strategy is the user's own code, so config names it by import path (ADR-0061).
 """
 
 import asyncio
@@ -58,9 +52,9 @@ from tickwright.engine.guard import NoopGuard, RealGuard
 from tickwright.engine.marks import LatestMarks, MarkingBus
 from tickwright.engine.runner import Engine
 
-# Imported at module top, unlike the kafka/psycopg arms: the venue package is
-# light — the websockets/aiohttp/signing stacks load only when a live
-# connection or exchange is actually opened.
+# Safe at module top, unlike Kafka and Postgres. The venue package loads its
+# network and signing libraries only when a live exchange is built or a
+# connection opens.
 from tickwright.venues.hyperliquid import (
     HyperliquidExchange,
     HyperliquidFeed,
@@ -75,18 +69,17 @@ def build_bus(config: AppConfig) -> EventBus:
         case "in_memory":
             return InMemoryBus()
         case "kafka":
-            # Imported here, not at module top: selecting the hermetic default
-            # must not load the wire stack (serde/aiokafka) at all.
+            # Imported here, so the default path never loads aiokafka.
             from tickwright.adapters.bus.kafka import KafkaBus
 
             return KafkaBus(
                 bootstrap_servers=config.kafka.bootstrap_servers,
                 topic=config.kafka.events_topic,
                 group_id=config.kafka.group_id,
-                # An old fill waits in the poll loop through the venue's start
-                # and the barrier's first step (#565). Each can use a whole
-                # startup budget. Kafka's own 300s default stays on top, as
-                # room for retries that end late.
+                # An old fill can hold the poll loop through the venue's start and
+                # the barrier's first step, one startup timeout each (ADR-0024).
+                # Past this limit Kafka drops the consumer and the commit fails.
+                # Kafka's 300s default is added as room for a late retry.
                 max_poll_interval_seconds=300.0
                 + 2 * config.engine.startup_reconciliation_timeout_seconds,
             )
@@ -99,8 +92,7 @@ def build_store(config: AppConfig) -> Store:
         case "sqlite":
             return SQLiteStore(config.sqlite.path)
         case "postgres":
-            # Imported here, not at module top: selecting the hermetic default
-            # must not load the psycopg driver at all.
+            # Imported here, so the default path never loads psycopg.
             from tickwright.adapters.store.postgres import PostgresStore
 
             return PostgresStore(config.postgres.dsn)
@@ -119,30 +111,16 @@ def build_exchange(
 ) -> Exchange:
     """Select the venue.
 
-    ``marks`` is the process's one latest-mark view. The live venue caps a
-    MARKET by it, so it must be the view the engine holds (#714).
-
-    ``leverage`` is **required**, unlike the adapters' own defaulted parameter:
-    this is the root's builder, and the one thing it can do that a direct
-    construction cannot is hand the venue the *resolved* book
-    (``resolve_leverage`` below). A default here would let its own public builder skip the resolution
-    and produce a venue configured differently from ``build_engine``'s.
-
-    ``store`` is the paper arm's alone, and it is a **read**: the paper venue is
-    in-process, so the only durable answer to "how much of this symbol is held"
-    is the ledger's, and its funding generator needs one (ADR-0034's
-    Σ-invariant). Wiring it here rather than handing the venue a ledger of its
-    own is what keeps that answer single — the live venue is asked nothing,
-    because a real one knows.
+    - ``marks`` must be the view the engine holds. The live venue caps a MARKET
+      order by it (ADR-0039).
+    - ``leverage`` must be the book from ``resolve_leverage``. It has no default, so
+      no caller can skip that step.
+    - ``store`` is only read, and only by paper. Paper keeps no positions of its
+      own, so it asks the ledger (ADR-0043 §4).
     """
     match config.exchange:
         case "paper":
-            # The paper venue subscribes itself to the tick stream (it fills off
-            # ticks, a real venue would not) — no tick-wiring line to keep here.
-            # The one place the paper genesis narrows from ``Decimal | None``
-            # to ``Decimal``: ``AppConfig``'s validator has already refused a
-            # paper run without one, and this arm is the single reader of
-            # ``config.paper`` (ADR-0042 §1).
+            # ``AppConfig`` already refused a paper run without one (ADR-0042 §1).
             assert config.paper.genesis_collateral is not None
             reads = paper_store_reads(store)
             return PaperExchange(
@@ -155,16 +133,11 @@ def build_exchange(
                 account_net=reads.account_net,
                 applied_fills=reads.applied_fills,
                 resting_orders=reads.resting_orders,
-                # The resolved book, the same object the margin model receives
-                # below — paper validates its bounds in ``start()`` and writes
-                # nothing (ADR-0044 §9).
                 leverage=leverage,
             )
         case "hyperliquid":
-            # The venue authors its own specs from the meta endpoint
-            # (ADR-0031). Composition is the one read-once moment (no event
-            # loop is running yet), so the fetch runs to completion here and
-            # the guard gets the specs through exchange.instrument_specs().
+            # The venue gives its own instrument specs (ADR-0031). No event loop is
+            # running yet, so ``asyncio.run`` is safe here.
             universe = asyncio.run(fetch_instrument_specs(config.hyperliquid))
             return HyperliquidExchange(
                 config=config.hyperliquid,
@@ -172,19 +145,12 @@ def build_exchange(
                 clock=clock,
                 marks=marks,
                 universe=universe,
-                # The boot guards run before the barrier and so cannot be
-                # barrier steps, but they face the same boot-time venue and
-                # must not mint a budget of their own to disagree with it
-                # (ADR-0044 §6, ADR-0046 §3) — handed the engine's, from the
-                # one place that holds both configs.
+                # The boot guards run before the barrier, with the same timeout as
+                # the barrier (ADR-0044 §6, ADR-0046 §3).
                 startup_timeout_seconds=config.engine.startup_reconciliation_timeout_seconds,
                 # An order's cut part ends only once its fill total holds for one
-                # open-order pass (ADR-0057, #629). The adapter cannot read the
-                # engine's config, so the interval is handed over here.
+                # open-order pass (ADR-0057).
                 cut_part_wait_seconds=config.engine.reconcile.open_order_interval_seconds,
-                # The same resolved book the paper arm and the margin model get:
-                # live validates the identical bound before pushing anything, so
-                # the two paths cannot disagree about a leverage (ADR-0044 §9).
                 leverage=leverage,
             )
         case unreachable:
@@ -202,34 +168,29 @@ class PaperStoreReads(NamedTuple):
 def paper_store_reads(store: Store) -> PaperStoreReads:
     """Wire paper to the ledger.
 
-    Tests that build ``PaperExchange`` by hand call this too. A hand copy would
-    keep testing the old wiring after this one changes (issue #468).
+    Tests that build ``PaperExchange`` by hand must call this too. A copy would keep
+    testing the old wiring after this one changes.
     """
     return PaperStoreReads(
-        # Read per funding span, never cached: the mass-read is the ledger's own
-        # recovery read (ADR-0043 §9) and this asks it once an hour, so there is
-        # nothing to buy by holding a copy and a drift to own if we did.
+        # Read from the store each time. A cached copy could drift from the ledger.
         account_net=lambda: account_net_size(store.all_positions()),
-        # The fill ids the store has applied to one order. Paper counts its own
-        # fills on top of the net until they show up here (ADR-0057).
+        # Paper adds its own fills to the net until they show up here (ADR-0057).
         applied_fills=lambda cloid: _applied_fills(store, cloid),
-        # Paper keeps its book in memory only, so a restart rebuilds it from the
-        # order rows an earlier run left resting (#484).
+        # Paper's book is in memory only, so a restart rebuilds it (ADR-0012).
         resting_orders=lambda: _resting_orders(store),
     )
 
 
 def _resting_orders(store: Store) -> list[Order]:
-    """The sagas of the orders an earlier run left on paper's book.
+    """The orders an earlier run left on paper's book.
 
-    Only LIVE and PARTIALLY_FILLED rows count. The venue confirmed it holds
-    those. A PENDING or SUBMITTED row may never have reached paper, so
-    rebuilding it would invent an order nobody placed. Reconcile resolves it
-    FAILED instead. An IOC order never rests.
-
-    A row with no price is from before the store kept order terms. Paper cannot
-    rest it, so reconcile ghosts it, as before #484. Only a LIMIT rests, so a
-    MARKET row is never rebuilt, even one that holds a price from before #513.
+    - Only LIVE and PARTIALLY_FILLED count, because the venue confirmed those. A
+      PENDING or SUBMITTED order may never have reached paper. Reconcile resolves
+      it FAILED.
+    - Only a GTC LIMIT rests. An old MARKET row can hold a price, so the price
+      alone does not decide.
+    - A row with no price is from before the store kept order terms. Reconcile
+      ghosts it (ADR-0012).
     """
     return [
         order
@@ -251,34 +212,19 @@ def _applied_fills(store: Store, cloid: str) -> frozenset[str]:
 
 
 def resolve_leverage(config: AppConfig) -> LeverageBook:
-    """Resolve the sparse ``AppConfig.leverage`` into the **complete** book both
-    consumers receive (ADR-0044 §2/§3).
+    """The leverage of every traded symbol, with defaults filled in (ADR-0044 §2).
 
-    Resolving *here* is load-bearing twice over. It keeps the margin model and
-    the venue reading the same numbers by construction: they cannot disagree
-    about what an unconfigured symbol means, because neither one decides. And
-    this is the only place both inputs are in scope — ``strategies`` and
-    ``leverage`` are peer ``AppConfig`` fields, while an ``Exchange`` knows
-    nothing of strategies, and the two symbol sets an adapter *does* hold are
-    both the wrong ones (``HyperliquidConfig.symbols`` is the feed subscription
-    list, which may carry context symbols nothing trades;
-    ``PaperExchangeConfig.instrument_specs`` is paper's instrument universe,
-    which says nothing about what is traded).
-
-    What the *completion* means — the default an unnamed symbol takes — belongs
-    to ``LeverageBook`` rather than here, so it cannot drift from the fallback
-    the margin model's own read applies. This function is the composition step
-    ADR-0044 §2 names and nothing more: it holds the one input a ``domain`` type
-    may not see, and hands it over.
+    The venue and the margin model must both get this book. Then they cannot
+    disagree about a symbol the operator did not configure.
     """
     return LeverageBook.resolve(config.leverage, traded=config.traded_symbols)
 
 
 def build_fill_model(config: PaperExchangeConfig, *, clock: Clock) -> FillModel:
-    """Select the paper venue's fill behavior (ADR-0012). Determinism is a
-    wiring choice: ``immediate`` uses no RNG; ``stochastic`` gets a seeded one
-    plus the same ``Clock`` the venue runs on, so its latency shares virtual
-    time under replay."""
+    """Select the paper venue's fill behavior (ADR-0012).
+
+    ``stochastic`` must get the venue's own ``Clock``, so its latency follows
+    virtual time under replay."""
     match config.fill_model:
         case "immediate":
             return ImmediateFillModel()
@@ -291,8 +237,8 @@ def build_fill_model(config: PaperExchangeConfig, *, clock: Clock) -> FillModel:
 
 
 def build_clock(config: AppConfig) -> Clock:
-    """The clock is the feed's consequence, not a free choice: replay drives
-    virtual time (ADR-0027), a live feed runs on the wall clock (ADR-0005)."""
+    """The feed decides the clock. Replay drives virtual time (ADR-0027), and a live
+    feed runs on the wall clock (ADR-0005)."""
     match config.feed:
         case "replay":
             return ManualClock()
@@ -303,14 +249,12 @@ def build_clock(config: AppConfig) -> Clock:
 
 
 def build_feed(config: AppConfig, *, bus: EventBus, clock: Clock, marks: LatestMarks) -> MarketFeed:
-    # The feed publishes through the view. So a mark is in the view when the
-    # feed publishes it, even while a slow venue call holds the bus (#714).
-    # ``marks`` is required, so no caller can build a feed that skips the view.
+    # A mark reaches ``marks`` as soon as the feed publishes it, even while a slow
+    # venue call holds the bus (ADR-0039).
     bus = MarkingBus(bus, marks)
     match config.feed:
         case "replay":
-            # Both narrowings hold by construction: config validation requires
-            # the replay section, and build_clock pairs replay with ManualClock.
+            # ``AppConfig`` requires the section, and ``build_clock`` pairs the clock.
             assert config.replay is not None
             assert isinstance(clock, ReplayClock)
             return ReplayFeed(path=config.replay.path, bus=bus, clock=clock)
@@ -337,18 +281,7 @@ def build_guard(
 
 
 def build_engine(config: AppConfig) -> Engine:
-    """Construct every concrete and hand the ``Engine`` a wired, tradable stack.
-
-    The venue's ``InstrumentSpec``s flow into the venue-agnostic guard here
-    (ADR-0031) — the one placement where both sides are concrete. The portfolio
-    is the other half of that story and no longer built here: the ledger and the
-    order ``Cache`` must write one store for the fill's single transaction to be
-    single (ADR-0043 §4), so the ``Engine`` opens it beside the ``Cache`` from
-    the ``store`` and ``Exchange`` it already holds. This root keeps the job
-    ADR-0041 §7 gives it — a strategy receives its facade as an ``__init__``
-    argument, exactly as it receives its ``Clock`` — and now *resolves* that
-    facade off the engine rather than off a projection of its own.
-    """
+    """Build the engine for ``config``, with its strategies registered."""
     return _build_engine(config, exit_job=None)
 
 
@@ -400,18 +333,14 @@ def assemble_engine(
 ) -> Engine:
     """Wire the engine on the caller's bus and leverage book, with no strategy registered.
 
-    This is the one place the parts are put together. ``build_engine`` calls it.
-    So do the tests and the verify runner that register their own strategies.
-    Some parts must reach more than one reader, and a copy of this wiring could
-    miss one without any test failing.
+    Call this instead of copying it. Some parts must reach more than one reader,
+    and a copy could miss one without any test failing.
     """
     clock = build_clock(config)
     store = build_store(config)
-    # One view, handed to the engine and the venue, so the guard, the
-    # portfolio, and the MARKET cap read the same mark (#714).
+    # The engine and the venue must share one ``marks`` (ADR-0039) and one
+    # ``leverage`` (ADR-0044 §2).
     marks = LatestMarks()
-    # One book, handed to the venue and the engine, so the model and the venue
-    # compute off the same input (ADR-0044 §2).
     exchange = build_exchange(
         config, bus=bus, clock=clock, store=store, leverage=leverage, marks=marks
     )
@@ -457,8 +386,7 @@ def _load_strategy(config: StrategyConfig) -> tuple[Callable[..., Strategy], Bas
     """Import the class a strategy entry names and check its settings, or refuse the entry."""
     module_name, _, class_name = config.strategy.partition(":")
     where = f"strategy {config.strategy_id!r} names {config.strategy!r}, which does not import"
-    # Any error counts. A user module that fails while it imports is as unusable
-    # as one that is not there.
+    # Any error counts, because the user's module can raise anything on import.
     try:
         module = importlib.import_module(module_name)
     except Exception as exc:
@@ -523,29 +451,24 @@ def _build_strategy(
     """Build the class ``_load_strategy`` returned, and check what only exists once it is
     built, or refuse the entry."""
     strategy_id = config.strategy_id
-    # Always all three, even to a strategy that reads no portfolio. A fixed
-    # signature is easier to document than a rule about who gets what
-    # (ADR-0041 §7 as amended by ADR-0061).
-    # Any error counts, as with the import. A constructor that raises fails
-    # the same way on every restart, so it must exit 2, not 1.
+    # Any error counts. A constructor that raises fails the same way on every
+    # restart, so it must exit 2, not 1 (ADR-0061).
     try:
         strategy = cls(emitter=emitter, portfolio=portfolio, settings=settings)
     except Exception as exc:
         raise StrategyLoadRefusal(
             f"strategy {strategy_id!r}: {config.strategy} raised while it was built: {exc!r}"
         ) from exc
-    # The emitter and portfolio carry the entry's id, but the host keys on
-    # the strategy's. A mismatch hides its fills from it and resumes its seq
-    # from the wrong high-water after a restart (#442). A missing id refuses
-    # too: as an AttributeError it would exit 1.
+    # The emitter uses the entry's id, but the host uses the strategy's own. A
+    # mismatch would hide its fills from it and restart its seq from the wrong
+    # place (ADR-0061). A missing id refuses too, or it would exit 1.
     own_id = getattr(strategy, "strategy_id", None)
     if own_id != strategy_id:
         raise StrategyLoadRefusal(
             f"strategy {strategy_id!r}: {config.strategy} calls itself "
             f"{own_id!r}. Set strategy_id from emitter.strategy_id."
         )
-    # Read after construction, since it may come from the settings. The
-    # method check cannot see it, and as an AttributeError it would exit 1.
+    # Checked after construction, because it may come from the settings.
     if not hasattr(strategy, "wake_interval_seconds"):
         raise StrategyLoadRefusal(
             f"strategy {strategy_id!r}: {config.strategy} has no "

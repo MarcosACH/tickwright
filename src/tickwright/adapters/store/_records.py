@@ -1,17 +1,10 @@
 """Shared row shape for the ``Store`` adapters (ADR-0019).
 
-Both ``SQLiteStore`` and ``PostgresStore`` persist the same rows: the same
-columns, the same JSON encoding of the applied-event dedup set and the
-transition history, the same ``Decimal``-as-``TEXT`` money mapping, and the same
-upsert semantics. This module owns all of it, so the two backends cannot drift
-on what a row *is* or on how it is written; each backend keeps only what is
-genuinely per-dialect — the parameter marker, the DDL's column types, and the
-catalog query that says whether a column is already on disk.
+This module owns the columns, their encoding and the upserts. So the two
+backends cannot drift on what a row is or how it is written.
 
-Money is written ``str(value)`` and read ``Decimal(text)``, exact in
-*representation* rather than merely in numeric value: trailing zeros, ``-0`` and
-exponent forms all survive, because ``str(Decimal)`` preserves coefficient and
-exponent (ADR-0043 §7).
+Money is written ``str(value)`` and read ``Decimal(text)``. That keeps the exact
+representation: trailing zeros, ``-0`` and exponent forms (ADR-0043 §7).
 """
 
 import json
@@ -34,8 +27,8 @@ from tickwright.domain import (
 
 _ZERO = Decimal("0")
 
-# The saga columns, in write order. ``history`` (the ADR-0008 checkpoint trail)
-# is last: it is an audit surface, not part of what recovery reads.
+# The saga columns, in write order. ``history`` (ADR-0008) must stay last:
+# ``READ_COLUMNS`` drops it, because recovery does not read it.
 RECORD_COLUMNS: tuple[str, ...] = (
     "cloid",
     "strategy_id",
@@ -64,15 +57,12 @@ RECORD_COLUMNS: tuple[str, ...] = (
 
 RECORD_KEY_COLUMNS: tuple[str, ...] = ("cloid",)
 
-# What an upsert may move: every column but the key it collided on. A saga row
-# has no write-once trio — recovery rebuilds from the current record, so every
-# non-key column follows the incoming order.
+# What an upsert may move: every column but the key.
 RECORD_UPDATE_COLUMNS: tuple[str, ...] = tuple(
     column for column in RECORD_COLUMNS if column not in RECORD_KEY_COLUMNS
 )
 
-# What ``get_order`` / ``all_orders`` / ``open_orders`` select to rebuild an ``Order`` — every
-# column but ``history``, which recovery does not consult.
+# What a read selects to rebuild an ``Order``: every column but ``history``.
 READ_COLUMNS: tuple[str, ...] = RECORD_COLUMNS[:-1]
 
 READ_COLUMN_LIST = ", ".join(READ_COLUMNS)
@@ -81,9 +71,7 @@ READ_COLUMN_LIST = ", ".join(READ_COLUMNS)
 def record_values(order: Order, *, history: Sequence[Any]) -> tuple[Any, ...]:
     """The full write tuple for ``order``, in ``RECORD_COLUMNS`` order.
 
-    Decimals and enums serialize to text; the dedup set and ``history`` to JSON —
-    the exact shape both backends store, so a saga round-trips identically
-    whichever one holds it.
+    Decimals and enums become text. The dedup set and ``history`` become JSON.
     """
     return (
         order.cloid,
@@ -113,7 +101,7 @@ def record_values(order: Order, *, history: Sequence[Any]) -> tuple[Any, ...]:
 
 
 def _encode_split_basis(basis: tuple[tuple[str, Decimal], ...] | None) -> str | None:
-    # Sizes as text, like every other money column, so the exact representation survives.
+    # Sizes as text, so the exact representation survives.
     if basis is None:
         return None
     return json.dumps([[owner, str(size)] for owner, size in basis])
@@ -135,12 +123,8 @@ def next_history(existing_json: str | None, state: OrderState, ts_ns: int) -> li
 def restore_order(row: Sequence[Any]) -> Order:
     """One saga row, in ``READ_COLUMNS`` order, back into an ``Order``.
 
-    ``cancel_requested`` is read through ``bool`` so a backend that stores it as
-    an integer (SQLite) and one that stores it as a native boolean (Postgres)
-    both restore the same marker.
-
-    Read by column name, not position, so a column added to ``RECORD_COLUMNS``
-    is one edit here and never a renumbering of every field after it.
+    Flags go through ``bool``, because SQLite stores them as integers and
+    Postgres as booleans.
     """
     column = dict(zip(READ_COLUMNS, row, strict=True))
     return Order.restore(
@@ -172,21 +156,19 @@ def restore_order(row: Sequence[Any]) -> Order:
 
 
 def restore_history(history_json: str | None) -> list[tuple[OrderState, int]]:
-    """The durable ``(state, ts_ns)`` trail, decoded — the audit read."""
+    """The durable ``(state, ts_ns)`` trail, decoded."""
     if not history_json:
         return []
     return [(OrderState(state), ts_ns) for state, ts_ns in json.loads(history_json)]
 
 
 def acked_ts_from_history(history_json: str | None) -> int | None:
-    """The first ``LIVE`` checkpoint's time, or ``None`` if the saga never rested.
+    """The first ``LIVE`` checkpoint's time, or ``None`` if the history has none.
 
-    The backfill for ``acked_ts_ns`` on a database written before the column
-    existed (#242). The checkpoint runs on the same clock as the ack it
-    records, so the time is the ack's within the write latency, and well inside
-    the skew allowance the fill-history read subtracts. Left at ``None``, a
-    resting saga would read its fill history unbounded, and on an active
-    account the fill can already be past the venue's page.
+    Backfills ``acked_ts_ns`` on a database older than the column (ADR-0011).
+    The checkpoint follows the ack on the same clock, and the gap is well inside
+    the skew allowance of the fill-history read. Left at ``None``, that read has
+    no start time, and on an active account it can miss the fill.
     """
     for state, ts_ns in restore_history(history_json):
         if state is OrderState.LIVE:
@@ -197,12 +179,10 @@ def acked_ts_from_history(history_json: str | None) -> int | None:
 def created_ts_from_history(history_json: str | None) -> int | None:
     """The first checkpoint's time, or ``None`` for a row with no history.
 
-    The backfill for ``created_ts_ns`` on a database written before the column
-    existed (#354). The first checkpoint is the engine's first durable knowledge
-    of the order, on the same clock the creation stamp uses, so it is the
-    creation time within the write latency. Left at ``None``, a saga with no
-    oid yet would take any record the venue answers under its cloid, an
-    earlier life's included.
+    Backfills ``created_ts_ns`` on a database older than the column (ADR-0011).
+    The first checkpoint follows creation on the same clock, within the write
+    latency. Left at ``None``, a saga with no oid would take any record the venue
+    holds under its cloid. That record can be from an earlier life of the account.
     """
     history = restore_history(history_json)
     return history[0][1] if history else None
@@ -216,19 +196,16 @@ def no_split_basis(history_json: str | None) -> None:
 def no_order_terms(history_json: str | None) -> None:
     """Always ``None``. The history holds no order terms.
 
-    So an old row has no price, and paper leaves it out of the book it rebuilds
-    (#484). Reconcile ghosts that order, as it did before the columns existed.
+    So an old row has no price. Paper leaves it out of the book it rebuilds, and
+    reconcile ghosts it (ADR-0012).
     """
     return None
 
 
-# Columns that arrived on ``orders`` after a database may already have been
-# written, each with what fills its existing rows from their transition
-# history. ``CREATE TABLE IF NOT EXISTS`` leaves an existing table as it was, so
-# a backend adds a missing one with ``ALTER TABLE`` on open and backfills it,
-# and a live account's open sagas survive the upgrade (#242). Each is also in
-# every backend's DDL for a fresh database. The type is the backend's, per
-# dialect.
+# ``orders`` columns that an older database may lack, each with the function that
+# fills it from a row's history. ``CREATE TABLE IF NOT EXISTS`` never changes an
+# existing table, so the store adds and backfills them on first use. Open sagas
+# then survive the upgrade. Each column must also be in every backend's DDL.
 ADDED_ORDER_COLUMNS: Mapping[str, Callable[[str | None], int | None]] = MappingProxyType(
     {
         "acked_ts_ns": acked_ts_from_history,
@@ -242,11 +219,9 @@ ADDED_ORDER_COLUMNS: Mapping[str, Callable[[str | None], int | None]] = MappingP
 )
 
 
-# The account row, in write order — the single row ADR-0043 §3 pins with
-# ``CHECK (id = 1)``, so ``id`` is a literal in the SQL rather than a value here.
-# ``account_id``, ``genesis_collateral`` and ``genesis_ts_ns`` lead because they
-# are the write-once trio: both backends insert them and exclude them from the
-# upsert's update list, which is what "written once, with the row" means in DDL.
+# The account row, in write order. ``account_id``, ``genesis_collateral`` and
+# ``genesis_ts_ns`` are written once, with the row, and never updated
+# (ADR-0043 §3).
 ACCOUNT_COLUMNS: tuple[str, ...] = (
     "account_id",
     "genesis_collateral",
@@ -257,12 +232,11 @@ ACCOUNT_COLUMNS: tuple[str, ...] = (
 
 ACCOUNT_COLUMN_LIST = ", ".join(ACCOUNT_COLUMNS)
 
-# The key is the constraint itself: ``CHECK (id = 1)`` is what makes the account
-# one row (ADR-0043 §3), so ``id`` is a literal in the statement rather than a
-# column any caller writes.
+# ``CHECK (id = 1)`` keeps the account to one row, so the SQL writes ``id`` as a
+# literal and no caller supplies it.
 ACCOUNT_KEY_COLUMNS: tuple[str, ...] = ("id",)
 
-# What an upsert may move: everything but the write-once trio and the key.
+# What an upsert may move: everything but the key and the write-once columns.
 ACCOUNT_UPDATE_COLUMNS: tuple[str, ...] = ("cash", "ts_ns")
 
 
@@ -277,17 +251,9 @@ def account_values(account: Account, *, ts_ns: int) -> tuple[Any, ...]:
     )
 
 
-# ``UNATTRIBUTED`` is the on-disk stand-in for ADR-0038's ``strategy_id: None``,
-# translated here — at the one boundary both backends share. A literal ``NULL``
-# is *differently* broken on each: SQLite admits duplicate rows under the key and
-# upserts insert rather than update, so the partition would accrete a row per
-# heal with the Σ-invariant quietly counting all of them; Postgres rejects the
-# row outright. The silent breakage is the default path's, which is why this is a
-# sentinel rather than a ``NULL`` (ADR-0043 §2). The literal itself is `domain`'s
-# because the validators that reserve it live above this layer.
-
-# The position columns, in write order. The key leads; the money lines follow in
-# the order ADR-0043 §3's DDL lists them.
+# The position columns, in write order. On disk ``strategy_id: None`` is the
+# ``UNATTRIBUTED`` literal, never ``NULL``. SQLite would insert a new row on each
+# upsert of a ``NULL`` key, and sums would count them all (ADR-0043 §2).
 POSITION_COLUMNS: tuple[str, ...] = (
     "strategy_id",
     "symbol",
@@ -304,7 +270,7 @@ POSITION_COLUMN_LIST = ", ".join(POSITION_COLUMNS)
 
 POSITION_KEY_COLUMNS: tuple[str, ...] = ("strategy_id", "symbol")
 
-# What an upsert may move: every column but the key it collided on.
+# What an upsert may move: every column but the key.
 POSITION_UPDATE_COLUMNS: tuple[str, ...] = tuple(
     column for column in POSITION_COLUMNS if column not in POSITION_KEY_COLUMNS
 )
@@ -313,16 +279,12 @@ POSITION_UPDATE_COLUMNS: tuple[str, ...] = tuple(
 def position_values(position: Position, *, ts_ns: int) -> tuple[Any, ...]:
     """The position write tuple, in ``POSITION_COLUMNS`` order.
 
-    ``entry_price`` is ``NULL`` on a flat row (ADR-0043 §3): ``NULL`` says "no
-    position to have an entry for", where ``0`` would be indistinguishable from a
-    real price. A full close resets entry (P1 #119), so ``is_flat`` is the whole
-    of the condition — a row with no exposure has no entry worth keeping.
+    ``entry_price`` is ``NULL`` on a flat row, because ``0`` would look like a
+    real price (ADR-0043 §3).
 
-    ``isolated_collateral`` is ``NULL`` for an unposted bucket (#522). A crash
-    can save a live isolated row before the venue posts its bucket, and the
-    restart has to read that bucket as unknown. A real venue bucket of ``0`` is
-    a different fact, so ``0`` cannot carry it. A cross row writes ``0``,
-    because its mode comes from config (ADR-0040 §5) and not from the row.
+    ``isolated_collateral`` is ``NULL`` when the venue has not posted the bucket
+    yet. A restart must read that as unknown, not as a real ``0`` (ADR-0043 §3).
+    A cross row writes ``0``. Its mode comes from config, not from the row.
     """
     return (
         UNATTRIBUTED if position.strategy_id is None else position.strategy_id,
@@ -340,16 +302,9 @@ def position_values(position: Position, *, ts_ns: int) -> tuple[Any, ...]:
 def restore_position(row: Sequence[Any]) -> Position:
     """One position row, in ``POSITION_COLUMNS`` order, back into a ``Position``.
 
-    A ``NULL`` ``entry_price`` restores to ``0`` rather than to ``None``, because
-    the aggregate has no ``None`` to hold: ADR-0041 §3 has a flat-with-history
-    record read ``entry_price=0`` through the seam. The distinction the column
-    keeps is a *durable* one — a reader of the table can tell "never had an
-    entry" from a real price — and it costs nothing in memory, where ``is_flat``
-    already answers the same question.
-
-    A ``NULL`` ``isolated_collateral`` restores to ``None``, an unposted bucket
-    (#522). Unlike ``entry_price``, the aggregate does hold a ``None`` here,
-    because no other field can say the bucket is unknown.
+    A ``NULL`` ``entry_price`` restores to ``0``, which is what a flat position
+    reads (ADR-0041 §3). A ``NULL`` ``isolated_collateral`` stays ``None``, because
+    no other field can say the bucket is unknown.
     """
     return Position(
         strategy_id=None if row[0] == UNATTRIBUTED else row[0],
@@ -363,9 +318,7 @@ def restore_position(row: Sequence[Any]) -> Position:
     )
 
 
-# The funding watermark row (ADR-0043 §5.2). Both timestamps are ``INTEGER``,
-# not ``TEXT``: a boundary instant is a timestamp rather than money, so
-# ADR-0029's ``Decimal``-as-``TEXT`` rule does not reach it.
+# The funding watermark row (ADR-0043 §5.2).
 FUNDING_MARK_COLUMNS: tuple[str, ...] = ("symbol", "last_funding_ts_ns", "ts_ns")
 
 FUNDING_MARK_KEY_COLUMNS: tuple[str, ...] = ("symbol",)
@@ -396,8 +349,7 @@ SNAPSHOT_KEY_COLUMNS: tuple[str, ...] = ("strategy_id",)
 
 SNAPSHOT_UPDATE_COLUMNS: tuple[str, ...] = ("data", "ts_ns")
 
-# The kill-switch row (ADR-0026): single by ``CHECK (id = 1)``, like the
-# account, so ``id`` is a literal in the statement here too.
+# The kill-switch row (ADR-0026). One row, with a literal ``id`` like the account.
 KILL_SWITCH_COLUMNS: tuple[str, ...] = ("tripped", "reason", "ts_ns")
 
 KILL_SWITCH_KEY_COLUMNS: tuple[str, ...] = ("id",)
@@ -419,19 +371,9 @@ def _upsert(
 ) -> str:
     """One ``INSERT … ON CONFLICT … DO UPDATE``, in the caller's dialect.
 
-    ``columns`` are the parameterized columns in write-tuple order, so the
-    statement and the tuple are rendered from one list and cannot fall out of
-    step. ``literals`` are columns written as SQL literals instead — the
-    ``account`` row's ``id = 1``, which is a constraint (ADR-0043 §3) rather than
-    a value any caller supplies.
-
-    ``update_columns`` is the load-bearing argument: it is what a collision may
-    move. Every non-key column for a saga or position row; every column but the
-    key *and* the write-once trio for the account row, which is what "written
-    once, with the row; never updated" means in DDL.
-
-    ``EXCLUDED`` is spelled once, uppercase — SQL keywords are case-insensitive,
-    so both backends read the same text and the statement stays one string.
+    ``columns`` are the parameterized columns, in write-tuple order. ``literals``
+    are columns written as SQL literals, such as ``id = 1``. ``update_columns`` is
+    what a collision may move. Leaving a column out makes it write-once.
     """
     return (
         f"INSERT INTO {table} ({', '.join((*literals, *columns))}) "
@@ -447,11 +389,6 @@ class Upserts:
 
     The seq record is not here. Its write only ever raises the stored seq, and
     it lives in ``_sql.py`` (``_raise_seq``).
-
-    One object rather than separate constants per adapter, because the
-    statements express one decision — what a row is, and which of its columns a
-    re-write may move — and that decision has no per-backend half. The adapter
-    holds the dialect; this holds the semantics.
     """
 
     order: str
@@ -463,14 +400,7 @@ class Upserts:
 
 
 def upserts_for(placeholder: str) -> Upserts:
-    """The ``Upserts`` statements, parameterized by ``placeholder`` (``?`` / ``%s``).
-
-    That marker is the whole of what used to differ between the two adapters'
-    write SQL, which was otherwise transcribed twice from these same tuples. A
-    new ledger table now adds a field here and is written identically by both
-    backends, rather than by two hand-kept statements that agree right up until
-    one of them is edited.
-    """
+    """The ``Upserts`` statements, with ``placeholder`` (``?`` or ``%s``) as the marker."""
     return Upserts(
         order=_upsert(
             table="orders",

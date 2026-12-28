@@ -2,9 +2,9 @@
 
 A write-through projection of the ``Store``, never the source of truth: rebuilt
 from the store on startup (recovery step 2), read by direct method call
-(pull-then-subscribe), written only through the ``ExecutionManager``'s
-checkpoint path. These tests pin the projection contract: what the store
-persisted is exactly what the rebuilt cache serves.
+(pull-then-subscribe). Orders are written only by the ``Checkpointer``.
+These tests pin the projection contract: what the store persisted is exactly
+what the rebuilt cache serves.
 """
 
 import zlib

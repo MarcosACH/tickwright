@@ -148,8 +148,9 @@ def test_a_send_that_fails_after_the_handler_returned_is_a_dispatch_fault() -> N
     """The held record is sent after the dispatch, so a broker that went
     away surfaces in the poll loop, not inside a strategy callback where the
     containment net would log it as a strategy bug. It is a dispatch fault:
-    the causing publish raises, the trigger stays uncommitted so a restart
-    redelivers it, and the bus keeps serving once the broker is back."""
+    the causing publish raises, and the fault does not commit the trigger. The
+    bus keeps serving once the broker is back. A restart redelivers the trigger
+    only if no later record was committed first (ADR-0023)."""
     broker = FakeKafkaBroker()
     bus = _wire(broker)
     delivered: list[MarketTick] = []
