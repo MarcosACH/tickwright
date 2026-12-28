@@ -1,67 +1,45 @@
-"""``Cache`` — the in-memory read-model of current order state (ADR-0009).
+"""``Cache``: the working orders in memory, for fast reads (ADR-0009).
 
-A write-through projection of the ``Store``, **never** the source of truth:
-``rebuild`` reloads it from the store on startup (recovery step 2), and reads
-are direct method calls — pull-then-subscribe, because startup events predate
-any strategy's subscription. Writes flow only through the ``ExecutionManager``'s
-checkpoint path.
+The ``Store`` is the source of truth. ``rebuild`` reloads the cache from it at
+startup. Orders are written only by the ``Checkpointer``. A finished order leaves
+memory, so memory does not grow with the order history.
 
-Memory holds only working orders. A finished order leaves it, and the store
-keeps the history, so memory stays one size however long the engine runs
-(issue #728).
-
-One exception holds no store state. The ``ExecutionManager`` marks a place call
-open and returned directly here. That mark lives only in memory, so it has no
-checkpoint to go through (#640).
+The marks for open place calls are the exception. The ``ExecutionManager`` sets
+them here directly, and the store never holds them.
 """
 
 from tickwright.domain import Order, Store
 
 
 class Cache:
-    """The one owner of "what is true now": sagas projected from the ``Store``."""
+    """The working sagas, as of their last checkpoint."""
 
     def __init__(self, *, store: Store) -> None:
         self._store = store
         self._orders: dict[str, Order] = {}
-        # Last-event recency per cloid, tracked only from this session's writes so
-        # the ghost cycle can protect a just-acked order the venue hasn't yet
-        # propagated (ADR-0011 inv 3). Deliberately not restored on ``rebuild``:
-        # a recovered saga is not "just-acked this session" — the startup barrier
-        # re-proves it against venue truth before anything places (ADR-0009), the
-        # same in-memory-and-reset-on-restart discipline the absence trackers keep.
+        # The last write per cloid, this session only. The ghost check uses it to
+        # protect an order the venue may not list yet (ADR-0011 inv 3). ``rebuild``
+        # clears it, because a recovered saga was not acked this session.
         self._last_event_ns: dict[str, int] = {}
-        # The cloids whose place call has not returned in this session. While a
-        # send is open, a "no record" read is not proof it failed (#640). A
-        # restart has no open sends, so ``rebuild`` keeps nothing here.
+        # The cloids whose place call is still open. Until it returns, a "no record"
+        # read is not proof that the send failed (ADR-0011).
         self._sending: set[str] = set()
 
     def checkpoint(self, order: Order, *, ts_ns: int) -> None:
-        """Write through: durably checkpoint ``order``, then project it.
+        """Durably checkpoint ``order``, then update memory. Not for a fill.
 
-        Store first — the projection must never be ahead of the durable record,
-        or a crash between the two would recover less than readers already saw.
-
-        This is the whole of every **non-fill** transition: none of them touches
-        the ledger, so the narrow ``Store.checkpoint`` is the right write for
-        them (ADR-0043 §4).
+        Store first. Otherwise a crash between the two would recover less than
+        readers already saw. A fill also moves the ledger, so it goes through
+        ``Checkpointer.checkpoint_fill`` (ADR-0043 §4).
         """
         self._store.checkpoint(order, ts_ns=ts_ns)
         self.project(order, ts_ns=ts_ns)
 
     def project(self, order: Order, *, ts_ns: int) -> None:
-        """Project ``order`` into the read-model, writing nothing durable.
+        """Update memory only. The caller must have made ``order`` durable first.
 
-        ``checkpoint``'s in-memory half, exposed on its own for the atomic fill
-        path: there the order row is made durable *with the ledger rows* in one
-        ``Store.checkpoint_ledger`` transaction (ADR-0043 §4), so the caller has
-        already paid for durability and needs only the projection. Store-first
-        is unchanged by the split. ``Checkpointer.checkpoint_fill`` sequences the
-        two halves on that one path, and it calls this only after its write
-        returned.
-
-        A finished order leaves memory here. The ghost cycle reads recency only
-        for working orders, so its recency goes too.
+        ``Checkpointer.checkpoint_fill`` calls this after its own ledger write. A
+        finished order leaves memory here.
         """
         if order.is_terminal:
             self._orders.pop(order.cloid, None)
@@ -71,19 +49,16 @@ class Cache:
         self._last_event_ns[order.cloid] = ts_ns
 
     def rebuild(self) -> None:
-        """Reload the working orders from the durable store (recovery step 2).
-
-        The finished history stays in the store, where ``get_order`` reads it."""
+        """Reload the working orders from the store (recovery step 2)."""
         self._orders = {order.cloid: order for order in self._store.open_orders()}
         self._last_event_ns = {}
 
     def get_order(self, cloid: str) -> Order | None:
         """The saga for ``cloid`` as of the last checkpoint, or ``None`` if unknown.
 
-        Memory holds only working orders, so a miss reads the store. A finished
-        order is still needed: a late fill, a redelivered signal, the stray pass
-        and flatten all look one up (issue #728). The read is not kept, or
-        memory would grow with history again.
+        A miss reads the store, because a finished order is still looked up, for
+        example by a late fill or a redelivered signal. The result is not kept, or
+        memory would grow with the history.
         """
         order = self._orders.get(cloid)
         if order is None:
@@ -91,9 +66,8 @@ class Cache:
         return order
 
     def last_event_ts(self, cloid: str) -> int | None:
-        """The ``ts_ns`` of ``cloid``'s most recent checkpoint *this session*, or
-        ``None`` if it has not been written since the last ``rebuild`` — the
-        recency the ghost cycle reads to protect a just-acked order (ADR-0011)."""
+        """The ``ts_ns`` of ``cloid``'s last write since ``rebuild``. ``None`` if there
+        was none, or if the order finished."""
         return self._last_event_ns.get(cloid)
 
     def mark_sending(self, cloid: str) -> None:
@@ -113,9 +87,8 @@ class Cache:
     ) -> list[Order]:
         """Every non-terminal saga, optionally narrowed by strategy and symbol.
 
-        "Open" means still awaiting a venue resolution — a ``PENDING`` intent is
-        open exposure too (ADR-0008). Unfiltered, this is the reconciler's
-        worklist; filtered, a strategy's ``on_start`` pull (ADR-0024).
+        A ``PENDING`` intent counts as open, because it may be at the venue already
+        (ADR-0008).
         """
         return [
             order
