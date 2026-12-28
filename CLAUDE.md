@@ -96,8 +96,10 @@ Rules:
   shared branch of a wide refactor (ADR-0050).
 - **Releases.** At a shippable milestone, propose a version and its SemVer reason, then wait for my
   sign-off. Never tag or publish a release yourself. See `docs/workflow/versioning.md`.
-- **Docs-sync.** If a change makes another file wrong, fix that file in the same PR. Link one
-  canonical source instead of copying it. When two files disagree, fix the copy, not the canon.
+- **Docs-sync.** If a change makes another file wrong, fix that file in the same PR. When you
+  correct a claim, search the whole repo for other copies of it, tests included. A copy can be
+  worded differently or split across two lines. Link one canonical source instead of copying it.
+  When two files disagree, fix the copy, not the canon.
 - **Dependencies.** Use `uv` against the project `.venv`. Never install globally.
 - **No copied code.** Never copy from a prior or private codebase. Build from first principles, then
   check the result against current practice.
