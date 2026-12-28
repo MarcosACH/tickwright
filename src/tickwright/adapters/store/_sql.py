@@ -1,19 +1,8 @@
 """One SQL body for both ``Store`` adapters (ADR-0019).
 
-``SQLiteStore`` and ``PostgresStore`` hold the same tables, write the same
-rows and answer the same reads. ``_records`` fixes what a row is. This module
-fixes what a member does, once, so a new member is written one time and the
-two backends cannot drift on it. The contract suite still proves the parity
-over a real server each; this is what makes that parity structural rather
-than transcribed.
-
-What an adapter still owns is its dialect, and nothing else: the driver's
-error base (``_durability``), the parameter marker, the DDL column types, the
-catalog query behind ``_has_column``, the connection, and how that driver
-scopes a transaction and runs a batch write.
-
-One member is the exception. Each adapter writes its own ``lock()``, for the
-reason the ``SqlStore`` docstring gives.
+``_records`` fixes what a row is. This module fixes what a member does, so the
+two backends cannot drift on it. An adapter owns only its dialect, its
+connection and ``lock()``.
 """
 
 import weakref
@@ -69,8 +58,8 @@ def _member[S: "SqlStore", **P, R](
 ) -> Callable[Concatenate[S, P], R]:
     """A ``Store`` member: the schema first, then the body, both under ``durable``.
 
-    A decorator rather than a line in each body, so a new member cannot forget
-    the schema. It would only show on an older store, where no test looks first.
+    A member that forgot the schema would fail only on an older store, where no
+    test looks first.
     """
 
     @wraps(method)
@@ -82,19 +71,16 @@ def _member[S: "SqlStore", **P, R](
 
 
 class SqlStore(ABC):
-    """The ``Store`` members, over four driver hooks an adapter fills in.
+    """The ``Store`` members, over the driver hooks an adapter fills in.
 
-    Every member is decorated ``@_member`` here, so the seam's error contract
-    (ADR-0019) holds for both backends by construction. ``close()`` is the one
-    deliberate exception, for the reason ``_durability`` states. ``lock()`` is
-    the one member each adapter writes itself, with plain ``@durable``. The two
-    backends lock in ways that share no SQL, and the lock must come before the
+    Every member needs ``@_member``, which keeps the seam's error contract
+    (ADR-0019). ``close()`` is exempt, see ``_durability``. Each adapter writes its
+    own ``lock()`` with plain ``@durable``, because the lock must come before the
     schema (ADR-0052).
     """
 
     _driver_error: ClassVar[type[Exception]]
-    # The parameter marker the driver reads: ``?`` for sqlite3, ``%s`` for
-    # psycopg. Every statement below renders through it.
+    # The parameter marker: ``?`` for sqlite3, ``%s`` for psycopg.
     _placeholder: ClassVar[str]
 
     def __init__(
@@ -106,14 +92,12 @@ class SqlStore(ABC):
     ) -> None:
         self._p = self._placeholder
         self._upserts = upserts_for(self._placeholder)
-        # Tie the connection's lifetime to this store: close it on ``close()`` or,
-        # failing that, when the store is collected — so a store that outlives its
-        # explicit close (e.g. a hypothesis example) never leaks a connection.
+        # Closes the connection on ``close()``, or when the store is collected. A
+        # store nobody closed (e.g. a hypothesis example) then leaks nothing.
         self._finalizer = weakref.finalize(self, release)
-        # The schema waits for the store's first use, not its open. An upgrade
-        # writes, and an engine's first call is ``lock()``, which needs no
-        # schema. So an engine refused the lock leaves an older store's tables
-        # as it found them (ADR-0052).
+        # The schema waits for the first use, not the open. An engine calls
+        # ``lock()`` first, so one that is refused the lock changes no table
+        # (ADR-0052).
         self._schema = tuple(schema)
         self._added_column_types = added_column_types
         self._schema_ready = False
@@ -125,9 +109,6 @@ class SqlStore(ABC):
         with self._transaction():
             for statement in self._schema:
                 self._execute(statement)
-            # ``_records`` says which columns may be missing from a database
-            # written before they existed, and how to fill them. The backend
-            # only says their type.
             missing = [
                 column for column in ADDED_ORDER_COLUMNS if not self._has_column("orders", column)
             ]
@@ -146,9 +127,8 @@ class SqlStore(ABC):
     def _backfill(self, columns: Sequence[str]) -> None:
         """Fill ``columns`` on every existing row from its transition history.
 
-        Runs once, when the columns are added. The history has the checkpoint
-        each column reads, so no row from before the upgrade starts blind.
-        What a blind row would cost is each extractor's docstring.
+        Runs once, when the columns are added. Each extractor in ``_records`` says
+        what an unfilled row would cost.
         """
         rows = self._execute("SELECT cloid, history FROM orders").fetchall()
         for column in columns:
@@ -166,9 +146,8 @@ class SqlStore(ABC):
     def _backfill_seq_records(self) -> None:
         """Raise each strategy's seq record to the seqs its stored orders consumed.
 
-        Runs once per store. Before v0.5.0 an order could consume a seq that no
-        record holds (#442). Since #734 every order write raises the record, so
-        after this the high-water reads the records alone."""
+        Runs once per store. A store from before v0.5.0 can hold orders above its
+        records (ADR-0016)."""
         rows = self._execute("SELECT strategy_id, signal_id, cancel_signal_id FROM orders")
         high_water: dict[str, int] = {}
         for strategy_id, signal_id, cancel_signal_id in rows.fetchall():
@@ -201,8 +180,8 @@ class SqlStore(ABC):
     def checkpoint(self, order: Order, *, ts_ns: int) -> None:
         """Durably record ``order``'s full saga state as of ``ts_ns``.
 
-        Upserts the record and appends ``(state, ts_ns)`` to its transition
-        history, atomically — one transaction per checkpoint.
+        One transaction covers the record, its new ``(state, ts_ns)`` history entry
+        and the strategy's seq record.
         """
         with self._transaction():
             self._write_order(order, ts_ns=ts_ns)
@@ -211,14 +190,13 @@ class SqlStore(ABC):
         """Upsert the saga record and append its transition entry.
 
         The caller owns the transaction, because ``checkpoint_ledger`` runs this
-        same body inside a wider one (ADR-0043 §4). Shared rather than repeated
-        so the two writes can never disagree about what a saga row is.
+        inside a wider one (ADR-0043 §4).
         """
         row = self._one(f"SELECT history FROM orders WHERE cloid = {self._p}", (order.cloid,))
         history = next_history(row[0] if row else None, order.state, ts_ns)
         self._execute(self._upserts.order, record_values(order, history=history))
-        # The record must cover every stored order, whatever path wrote it. So
-        # the high-water reads the records alone and never scans the orders (#734).
+        # The seq record must cover every stored order, whatever path wrote it.
+        # ``seq_high_water`` reads the records alone (ADR-0016).
         self._raise_seq(order.strategy_id, order.consumed_seq)
 
     @_member
@@ -233,14 +211,14 @@ class SqlStore(ABC):
     def all_orders(self) -> list[Order]:
         """Rebuild every checkpointed saga, finished ones included.
 
-        Not a ``Store`` member. The engine never reads the whole history, so a
-        new backend does not owe it (issue #728). Tests and audits read it here."""
+        Not a ``Store`` member, so a new backend does not owe it. The engine never
+        calls it. It is for tests and audits."""
         rows = self._execute(f"SELECT {READ_COLUMN_LIST} FROM orders ORDER BY cloid").fetchall()
         return [restore_order(row) for row in rows]
 
     @_member
     def open_orders(self) -> list[Order]:
-        """Rebuild every saga not yet in a terminal state — the boot's read.
+        """Rebuild every saga not yet in a terminal state. Boot reads this.
 
         It names the terminal states rather than the open ones, so a state added
         later is loaded, not lost."""
@@ -268,12 +246,7 @@ class SqlStore(ABC):
 
     @_member
     def save_kill_switch(self, *, tripped: bool, reason: str | None, ts_ns: int) -> None:
-        """Durably record the single-row kill-switch state (ADR-0026).
-
-        ``tripped`` goes over as the ``bool`` it is. Postgres stores it in a
-        ``BOOLEAN`` column; sqlite3 adapts a ``bool`` to its ``INTEGER``, and
-        ``load_kill_switch`` reads both back through ``bool``.
-        """
+        """Durably record the single-row kill-switch state (ADR-0026)."""
         with self._transaction():
             self._execute(self._upserts.kill_switch, (tripped, reason, ts_ns))
 
@@ -287,15 +260,12 @@ class SqlStore(ABC):
 
     @_member
     def raise_seq(self, strategy_id: str, seq: int) -> None:
-        """Keep the higher of the stored seq and ``seq`` for ``strategy_id`` (ADR-0055).
-
-        The ``WHERE`` makes a lower seq a no-op. Both backends read this one
-        statement, so neither can let the record go down."""
+        """Keep the higher of the stored seq and ``seq`` for ``strategy_id`` (ADR-0055)."""
         with self._transaction():
             self._raise_seq(strategy_id, seq)
 
     def _raise_seq(self, strategy_id: str, seq: int) -> None:
-        """``raise_seq``'s one statement, inside the caller's transaction."""
+        """``raise_seq`` inside the caller's transaction. A lower seq is a no-op."""
         self._execute(
             f"INSERT INTO seq_records (strategy_id, seq) VALUES ({self._p}, {self._p}) "
             "ON CONFLICT (strategy_id) DO UPDATE SET seq = EXCLUDED.seq "
@@ -307,9 +277,7 @@ class SqlStore(ABC):
     def seq_high_water(self) -> dict[str, int]:
         """The highest seq each strategy consumed: its seq record.
 
-        Every order write raises the record, and ``_ready`` backfills a store
-        older than that once. So one row per strategy answers, and the read
-        does not grow with the order history (#734)."""
+        Every order write raises the record, so this never scans the orders."""
         rows = self._execute("SELECT strategy_id, seq FROM seq_records").fetchall()
         return {strategy_id: int(seq) for strategy_id, seq in rows}
 
@@ -323,18 +291,11 @@ class SqlStore(ABC):
         funding_mark: tuple[str, int] | None = None,
         ts_ns: int,
     ) -> None:
-        """Durably record the ledger as of ``ts_ns`` — one transaction (ADR-0043 §4).
+        """Durably record the ledger as of ``ts_ns``, in one transaction (ADR-0043 §4).
 
-        The order row, the position rows and the account row commit together or
-        not at all: as two transactions either ordering is unsound, and on paper
-        the resulting half-fill never heals, because the in-process venue holds
-        no position state and this store is the ledger's sole authority.
-
-        A write the backend refuses raises ``InvariantViolation`` — the
-        transaction has already rolled back, so what the caller must not do is
-        run on believing the ledger moved (ADR-0014). That translation is the
-        seam's, not this method's (``_durability``): it was the one member that
-        made the promise, and now every member does.
+        The order, position, account and funding mark rows commit together or not
+        at all. With two transactions, a crash between them would lose a fill or
+        book it twice, and on paper nothing would ever heal it.
         """
         with self._transaction():
             if order is not None:
@@ -351,7 +312,7 @@ class SqlStore(ABC):
 
     @_member
     def all_positions(self) -> list[Position]:
-        """Every persisted partition — the recovery mass-read (ADR-0043 §9)."""
+        """Every persisted position, the unattributed ones included (ADR-0043 §9)."""
         rows = self._execute(
             f"SELECT {POSITION_COLUMN_LIST} FROM positions ORDER BY strategy_id, symbol"
         ).fetchall()
@@ -359,18 +320,14 @@ class SqlStore(ABC):
 
     @_member
     def has_orders(self) -> bool:
-        """Whether any saga history exists at all — the existence question the
-        startup refusal asks before ``cache.rebuild()`` (ADR-0043 §9). A store
-        whose orders have all finished still has a history, so ``open_orders()``
-        cannot answer it (issue #728)."""
+        """Whether any saga was ever stored. The startup refusal asks this
+        (ADR-0043 §9). Finished orders count, so ``open_orders()`` cannot answer it."""
         return self._one("SELECT 1 FROM orders LIMIT 1") is not None
 
     @_member
     def funding_mark(self, symbol: str) -> int | None:
-        """The last funding boundary applied to ``symbol``, or ``None`` if none
-        ever was — the "never accrued" state ADR-0043 §3 encodes as row absence,
-        which admits any boundary since nothing has been applied to contradict
-        it."""
+        """The last funding boundary applied to ``symbol``. ``None`` means none ever
+        was, so any boundary is accepted (ADR-0043 §9)."""
         row = self._one(
             f"SELECT last_funding_ts_ns FROM funding_marks WHERE symbol = {self._p}", (symbol,)
         )
@@ -386,10 +343,7 @@ class SqlStore(ABC):
     def history(self, cloid: str) -> list[tuple[OrderState, int]]:
         """The durable transition trail: one ``(state, ts_ns)`` per checkpoint.
 
-        On the ``Store`` Protocol as the seam's audit surface: recovery rebuilds
-        from the current record alone, but the engine's tests read the trail to
-        assert what a saga did, so it is part of what an implementation must
-        provide.
+        For audits and tests. Recovery reads only the current record.
         """
         row = self._one(f"SELECT history FROM orders WHERE cloid = {self._p}", (cloid,))
         return restore_history(row[0] if row else None)
