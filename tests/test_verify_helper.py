@@ -449,8 +449,11 @@ class TestIssueDraft:
         # The paths a reader chases, relative to the repo.
         assert ".agents/verify/r1/evidence/REPORT.md" in out
         assert ".agents/verify/r1/evidence/first.stderr.jsonl" in out
-        # Never files it, and says so.
-        assert "gh issue create" in out
+        # Never files it, and says so. The command it hands over files a complete issue.
+        assert "Not filed" in out
+        assert ".agents/tools/file-issue.py --title" in out
+        assert "--body-file .agents/verify/r1/evidence/ISSUE.md" in out
+        assert "gh issue create" not in out
         assert (helper.evidence("r1") / "ISSUE.md").read_text() == out
 
     def test_draft_on_a_passing_run_says_there_is_nothing_to_file(

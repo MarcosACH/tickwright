@@ -875,8 +875,8 @@ def build_issue_draft(run_id: str) -> str | None:
         "<!-- If this reveals a deeper design problem, stop and escalate to a PRD instead of patching. -->",
         "",
         "<!-- Not filed. To file, after reading docs/agents/issue-tracker.md:",
-        f"  gh issue create -R MarcosACH/tickwright --title '<observed defect>' --label bug --assignee @me --body-file {rel / 'ISSUE.md'}",
-        "  then gh project item-add 2 --owner MarcosACH --url <issue-url>, set Status Todo, add domain labels. -->",
+        f"  .agents/tools/file-issue.py --title '<observed defect>' --label bug --body-file {rel / 'ISSUE.md'}",
+        "  and one more --label for each domain label that applies. -->",
     ]
     return "\n".join(lines) + "\n"
 
