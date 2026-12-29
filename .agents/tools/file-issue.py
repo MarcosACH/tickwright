@@ -54,23 +54,25 @@ def _put_on_board(url: str, status: str) -> None:
     )
 
 
-def _link_blocker(url: str, blocker: int) -> None:
-    number = url.rsplit("/", 1)[1]
-    # The link takes the database id. GitHub accepts an issue number here without an error,
-    # and then links an unrelated issue.
-    database_id = _gh("api", f"repos/{REPO}/issues/{blocker}", "--jq", ".id")
+def _database_id(number: int) -> str:
+    """Look up the id that the link calls take.
+
+    GitHub accepts an issue number there without an error, and then links an unrelated issue.
+    """
+    return _gh("api", f"repos/{REPO}/issues/{number}", "--jq", ".id")
+
+
+def _link_blocker(number: int, blocker: int) -> None:
     _gh(
         *("api", "-X", "POST", f"repos/{REPO}/issues/{number}/dependencies/blocked_by"),
-        *("-F", f"issue_id={database_id}"),
+        *("-F", f"issue_id={_database_id(blocker)}"),
     )
 
 
-def _link_parent(url: str, parent: int) -> None:
-    number = url.rsplit("/", 1)[1]
-    database_id = _gh("api", f"repos/{REPO}/issues/{number}", "--jq", ".id")
+def _link_parent(number: int, parent: int) -> None:
     _gh(
         *("api", "-X", "POST", f"repos/{REPO}/issues/{parent}/sub_issues"),
-        *("-F", f"sub_issue_id={database_id}"),
+        *("-F", f"sub_issue_id={_database_id(number)}"),
     )
 
 
@@ -95,11 +97,12 @@ def _parse_args() -> argparse.Namespace:
 def main() -> int:
     args = _parse_args()
     url = _create(args)
+    number = int(url.rsplit("/", 1)[1])
     _put_on_board(url, "Backlog" if args.backlog else "Todo")
     if args.parent is not None:
-        _link_parent(url, args.parent)
+        _link_parent(number, args.parent)
     for blocker in args.blocked_by:
-        _link_blocker(url, blocker)
+        _link_blocker(number, blocker)
     print(url)
     return 0
 
