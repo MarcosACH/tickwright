@@ -53,6 +53,12 @@ class GitHub:
         state["broken"] = calls
         self._state.write_text(json.dumps(state))
 
+    def ignores(self, calls: list[str]) -> None:
+        """Make each named call or create flag report success and change nothing."""
+        state = json.loads(self._state.read_text())
+        state["ignored"] = calls
+        self._state.write_text(json.dumps(state))
+
     @property
     def issues(self) -> dict[str, Any]:
         issues: dict[str, Any] = json.loads(self._state.read_text())["issues"]
@@ -186,3 +192,31 @@ def test_a_failed_step_is_reported_and_the_other_steps_still_run(
         _BLOCKED: github.issues["900"].get("blocked_by") == [774],
     }
     assert [step for step, ok in done.items() if not ok] == missing
+
+
+@pytest.mark.parametrize(
+    ("ignored", "missing"),
+    [
+        ("--label", ["labelled tracer", "labelled blocked"]),
+        ("--assignee", ["assigned"]),
+        ("item-add", [_ON_BOARD]),
+        ("item-edit", [_ON_BOARD]),
+        ("sub_issues", [_UNDER_PARENT]),
+        ("blocked_by", [_BLOCKED]),
+    ],
+)
+def test_a_step_github_did_not_keep_is_reported(
+    github: GitHub, ignored: str, missing: list[str]
+) -> None:
+    github.already_has(700, database_id=7_000_000_700)
+    github.already_has(774, database_id=7_000_000_774)
+    github.ignores([ignored])
+
+    result = github.file_issue(
+        *("--title", "Slice", "--body-file", "-", "--label", "tracer"),
+        *("--parent", "700", "--blocked-by", "774"),
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert [x[4:] for x in result.stderr.splitlines() if x.startswith("  - ")] == missing

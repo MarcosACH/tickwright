@@ -10,6 +10,7 @@ import argparse
 import json
 import subprocess
 import sys
+from contextlib import suppress
 from functools import partial
 
 REPO = "MarcosACH/tickwright"
@@ -19,17 +20,35 @@ PROJECT_ID = "PVT_kwHOCO3Woc4BcODC"
 STATUS_FIELD = "PVTSSF_lAHOCO3Woc4BcODCzhW4djE"
 STATUS_OPTIONS = {"Backlog": "2ca48215", "Todo": "5afbb6d2"}
 
+READ_BACK = """
+query($number: Int!) { repository(owner: "MarcosACH", name: "tickwright") {
+  issue(number: $number) {
+    labels(first: 100) { nodes { name } }
+    assignees(first: 10) { nodes { login } }
+    parent { number }
+    blockedBy(first: 100) { nodes { number } }
+    projectItems(first: 10) { nodes {
+      project { id }
+      fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+    } }
+  }
+} }
+"""
+
 
 def _gh(*args: str) -> str:
     result = subprocess.run(["gh", *args], stdout=subprocess.PIPE, text=True, check=True)
     return result.stdout.strip()
 
 
+def _labels(args: argparse.Namespace) -> list[str]:
+    # The pick order skips an issue by this label. It does not read the blocking link.
+    return [*args.label, "blocked"] if args.blocked_by else args.label
+
+
 def _create(args: argparse.Namespace) -> str:
     """Create the issue and return its URL."""
-    # The pick order skips an issue by this label. It does not read the blocking link.
-    names = [*args.label, "blocked"] if args.blocked_by else args.label
-    labels = [part for name in names for part in ("--label", name)]
+    labels = [part for name in _labels(args) for part in ("--label", name)]
     return _gh(
         *("issue", "create", "-R", REPO),
         *("--title", args.title),
@@ -77,6 +96,25 @@ def _link_parent(number: int, parent: int) -> None:
     )
 
 
+def _read_back(number: int) -> set[str]:
+    """Name everything GitHub now holds for the issue, in lower case.
+
+    Lower case because GitHub matches a label in any case and answers with its own spelling.
+    """
+    answer = _gh("api", "graphql", "-F", f"number={number}", "-f", f"query={READ_BACK}")
+    issue = json.loads(answer)["data"]["repository"]["issue"]
+    held = {f"labelled {label['name']}" for label in issue["labels"]["nodes"]}
+    held |= {f"blocked by #{blocker['number']}" for blocker in issue["blockedBy"]["nodes"]}
+    if issue["assignees"]["nodes"]:
+        held.add("assigned")
+    if issue["parent"]:
+        held.add(f"sub-issue of #{issue['parent']['number']}")
+    for item in issue["projectItems"]["nodes"]:
+        if item["project"]["id"] == PROJECT_ID and item["fieldValueByName"]:
+            held.add(f"on the project board with Status {item['fieldValueByName']['name']}")
+    return {name.lower() for name in held}
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="File a complete GitHub issue in one call.")
     parser.add_argument("--title", required=True)
@@ -108,19 +146,20 @@ def main() -> int:
     url = _create(args)
     number = int(url.rsplit("/", 1)[1])
     status = "Backlog" if args.backlog else "Todo"
-    # Each step is named by the state it leaves, so a failed one reads as what is missing.
+    # Each step is named by the state it leaves, in the same words that `_read_back` uses.
     steps = {f"on the project board with Status {status}": partial(_put_on_board, url, status)}
     if args.parent is not None:
         steps[f"sub-issue of #{args.parent}"] = partial(_link_parent, number, args.parent)
     for blocker in args.blocked_by:
         steps[f"blocked by #{blocker}"] = partial(_link_blocker, number, blocker)
 
-    missing = []
-    for name, step in steps.items():
-        try:
+    for step in steps.values():
+        # Go on after a failure. gh has printed the error, and the read-back finds the gap.
+        with suppress(subprocess.CalledProcessError):
             step()
-        except subprocess.CalledProcessError:
-            missing.append(name)
+    wanted = [*(f"labelled {name}" for name in _labels(args)), "assigned", *steps]
+    held = _read_back(number)
+    missing = [name for name in wanted if name.lower() not in held]
     if missing:
         print(f"file-issue: filed #{number} ({url}), but it is not:", file=sys.stderr)
         for name in missing:

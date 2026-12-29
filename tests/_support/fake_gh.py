@@ -40,10 +40,34 @@ def _number_of(state: dict[str, Any], database_id: str) -> int | None:
     return None
 
 
+def _read(state: dict[str, Any], number: str, query: str) -> dict[str, Any]:
+    """Answer the read-back query with the fields it names, and no others."""
+    issue = state["issues"][number]
+    parents = [n for n, i in state["issues"].items() if int(number) in i.get("sub_issues", [])]
+    status = {"name": issue["status"]} if issue["status"] else None
+    item = {"project": {"id": PROJECT_ID}, "fieldValueByName": status}
+    fields = {
+        "labels": {"nodes": [{"name": name} for name in issue["labels"]]},
+        "assignees": {"nodes": [{"login": "MarcosACH"} for _ in issue["assignees"]]},
+        "parent": {"number": int(parents[0])} if parents else None,
+        "blockedBy": {"nodes": [{"number": n} for n in issue.get("blocked_by", [])]},
+        "projectItems": {"nodes": [item] if issue["on_board"] else []},
+    }
+    asked = {name: value for name, value in fields.items() if name in query}
+    return {"data": {"repository": {"issue": asked}}}
+
+
 def _answer(state: dict[str, Any], args: list[str]) -> int:
     if any(arg.endswith(call) for call in state.get("broken", []) for arg in args):
         return _refuse("gh: Bad Gateway (HTTP 502)")
+    ignored = state.get("ignored", [])
+    if args[:2] != ["issue", "create"] and any(a.endswith(c) for c in ignored for a in args):
+        print(json.dumps({"id": f"PVTI_{NEW_ISSUE}", "type": "Issue"}))
+        return 0
     match args:
+        case ["api", "graphql", "-F", number_field, "-f", query]:
+            print(json.dumps(_read(state, number_field.removeprefix("number="), query)))
+            return 0
         case ["issue", "create", *rest]:
             flags = _flags(rest)
             if flags["-R"] != [REPO]:
@@ -53,8 +77,8 @@ def _answer(state: dict[str, Any], args: list[str]) -> int:
                 "database_id": NEW_DATABASE_ID,
                 "title": flags["--title"][0],
                 "body": sys.stdin.read() if body_file == "-" else Path(body_file).read_text(),
-                "labels": flags.get("--label", []),
-                "assignees": flags.get("--assignee", []),
+                "labels": [] if "--label" in ignored else flags.get("--label", []),
+                "assignees": [] if "--assignee" in ignored else flags.get("--assignee", []),
                 "status": None,
                 "on_board": False,
             }
