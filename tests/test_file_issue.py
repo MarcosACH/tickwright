@@ -80,3 +80,14 @@ def test_files_an_issue_on_the_board_as_todo_and_prints_its_url(
         "on_board": True,
         "status": "Todo",
     }
+
+
+def test_files_a_deferred_issue_as_backlog(github: GitHub) -> None:
+    result = github.file_issue(
+        *("--title", "Later", "--body-file", "-", "--label", "polish", "--backlog"),
+        body="Not yet.\n",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert github.issues["900"]["status"] == "Backlog"
+    assert github.issues["900"]["body"] == "Not yet.\n"

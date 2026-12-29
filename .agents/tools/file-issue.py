@@ -16,7 +16,7 @@ OWNER = "MarcosACH"
 PROJECT_NUMBER = "2"
 PROJECT_ID = "PVT_kwHOCO3Woc4BcODC"
 STATUS_FIELD = "PVTSSF_lAHOCO3Woc4BcODCzhW4djE"
-TODO = "5afbb6d2"
+STATUS_OPTIONS = {"Backlog": "2ca48215", "Todo": "5afbb6d2"}
 
 
 def _gh(*args: str) -> str:
@@ -36,7 +36,7 @@ def _create(args: argparse.Namespace) -> str:
     )
 
 
-def _put_on_board(url: str) -> None:
+def _put_on_board(url: str, status: str) -> None:
     item = _gh(
         *("project", "item-add", PROJECT_NUMBER),
         *("--owner", OWNER),
@@ -48,7 +48,7 @@ def _put_on_board(url: str) -> None:
         *("--project-id", PROJECT_ID),
         *("--id", json.loads(item)["id"]),
         *("--field-id", STATUS_FIELD),
-        *("--single-select-option-id", TODO),
+        *("--single-select-option-id", STATUS_OPTIONS[status]),
     )
 
 
@@ -57,13 +57,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--title", required=True)
     parser.add_argument("--body-file", required=True, help="a path, or - to read stdin")
     parser.add_argument("--label", action="append", required=True, help="repeat for more labels")
+    parser.add_argument("--backlog", action="store_true", help="set Status Backlog, not Todo")
     return parser.parse_args()
 
 
 def main() -> int:
     args = _parse_args()
     url = _create(args)
-    _put_on_board(url)
+    _put_on_board(url, "Backlog" if args.backlog else "Todo")
     print(url)
     return 0
 
