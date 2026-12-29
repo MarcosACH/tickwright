@@ -43,8 +43,10 @@ def _gh(*args: str) -> str:
 
 
 def _labels(args: argparse.Namespace) -> list[str]:
+    # gh also reads `a,b` as two labels, so the read-back must look for two.
+    names = [name.strip() for value in args.label for name in value.split(",")]
     # The pick order skips an issue by this label. It does not read the blocking link.
-    return [*args.label, "blocked"] if args.blocked_by else args.label
+    return [*names, "blocked"] if args.blocked_by else names
 
 
 def _create(args: argparse.Namespace) -> str:
