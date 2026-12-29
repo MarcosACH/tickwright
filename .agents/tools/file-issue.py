@@ -10,6 +10,7 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from contextlib import suppress
 from functools import partial
 
@@ -133,6 +134,11 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _fail(message: str, states: Sequence[str] = ()) -> int:
+    print("\n".join([f"file-issue: {message}", *(f"  - {s}" for s in states)]), file=sys.stderr)
+    return 1
+
+
 def main() -> int:
     args = _parse_args()
     # Check the links first. A wrong number found later would leave a half-filed issue.
@@ -141,13 +147,11 @@ def main() -> int:
         try:
             _database_id(other)
         except subprocess.CalledProcessError:
-            print(f"file-issue: cannot read #{other}. Nothing was filed.", file=sys.stderr)
-            return 1
+            return _fail(f"cannot read #{other}. Nothing was filed.")
     try:
         url = _create(args)
     except subprocess.CalledProcessError:
-        print("file-issue: gh could not create the issue.", file=sys.stderr)
-        return 1
+        return _fail("gh could not create the issue.")
     number = int(url.rsplit("/", 1)[1])
     status = "Backlog" if args.backlog else "Todo"
     # Each step is named by the state it leaves, in the same words that `_read_back` uses.
@@ -165,19 +169,11 @@ def main() -> int:
     try:
         held = _read_back(number)
     except subprocess.CalledProcessError:
-        print(
-            f"file-issue: filed #{number} ({url}), but it could not be read back.", file=sys.stderr
-        )
-        print("Check by hand that it is:", file=sys.stderr)
-        for name in wanted:
-            print(f"  - {name}", file=sys.stderr)
-        return 1
+        filed = f"filed #{number} ({url}), but it could not be read back."
+        return _fail(f"{filed} Check by hand that it is:", wanted)
     missing = [name for name in wanted if name.lower() not in held]
     if missing:
-        print(f"file-issue: filed #{number} ({url}), but it is not:", file=sys.stderr)
-        for name in missing:
-            print(f"  - {name}", file=sys.stderr)
-        return 1
+        return _fail(f"filed #{number} ({url}), but it is not:", missing)
     print(url)
     return 0
 
