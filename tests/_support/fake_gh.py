@@ -28,6 +28,11 @@ def _flags(args: list[str]) -> dict[str, list[str]]:
     return flags
 
 
+def _stored_labels(flags: dict[str, list[str]]) -> list[str]:
+    """Match a label in any case and keep GitHub's spelling. Every label here is lower case."""
+    return [name.lower() for name in flags.get("--label", [])]
+
+
 def _refuse(message: str, code: int = 1) -> int:
     print(message, file=sys.stderr)
     return code
@@ -78,7 +83,7 @@ def _answer(state: dict[str, Any], args: list[str]) -> int:
                 "database_id": NEW_DATABASE_ID,
                 "title": flags["--title"][0],
                 "body": sys.stdin.read() if body_file == "-" else Path(body_file).read_text(),
-                "labels": [] if "--label" in ignored else flags.get("--label", []),
+                "labels": [] if "--label" in ignored else _stored_labels(flags),
                 "assignees": [] if "--assignee" in ignored else flags.get("--assignee", []),
                 "status": None,
                 "on_board": False,

@@ -133,6 +133,13 @@ def test_takes_labels_joined_by_a_comma_as_gh_does(github: GitHub) -> None:
     assert github.issues["900"]["labels"] == ["bug", "engine"]
 
 
+def test_takes_a_label_in_any_case_as_gh_does(github: GitHub) -> None:
+    result = github.file_issue("--title", "Bug", "--body-file", "-", "--label", "Bug")
+
+    assert result.returncode == 0, result.stderr
+    assert github.issues["900"]["labels"] == ["bug"]
+
+
 def test_links_every_blocker_and_labels_the_issue_blocked(github: GitHub) -> None:
     github.already_has(774, database_id=7_000_000_774)
     github.already_has(775, database_id=7_000_000_775)
