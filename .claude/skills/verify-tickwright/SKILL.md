@@ -214,10 +214,10 @@ commit, `REPORT.md`, and the failing life's log and store dump. Before handing i
 1. Say what the number means in one plain sentence under "What happens".
 2. Name the ADR or GLOSSARY.md term the expected value comes from under "What should happen".
    When you do not know it, run `git log` on the failing path and read the ADRs its PRs cite.
-3. Hand the user the draft path and the `gh issue create` line at the bottom of it. The rest of
-   the filing rules (labels, assignee, project, Status) are in `docs/agents/issue-tracker.md`.
+3. Hand the user the draft path and the `file-issue.py` line at the bottom of it. The rules for
+   which labels apply are in `docs/agents/issue-tracker.md`.
 
-Never run `gh issue create` yourself from this skill. Never edit engine code from this skill. The
+Never file the issue yourself from this skill. Never edit engine code from this skill. The
 fix is a `/tdd` session on the issue, and the failing check is its acceptance test: the same
 recipe reads `PASS` when the fix is right.
 
