@@ -47,6 +47,12 @@ class GitHub:
         state["issues"][str(number)] = {"database_id": database_id}
         self._state.write_text(json.dumps(state))
 
+    def breaks(self, calls: list[str]) -> None:
+        """Make each named call fail the way ``gh`` fails on a server error."""
+        state = json.loads(self._state.read_text())
+        state["broken"] = calls
+        self._state.write_text(json.dumps(state))
+
     @property
     def issues(self) -> dict[str, Any]:
         issues: dict[str, Any] = json.loads(self._state.read_text())["issues"]
@@ -141,3 +147,42 @@ def test_creates_nothing_when_a_linked_issue_does_not_exist(github: GitHub, flag
     assert "#999" in result.stderr
     assert "Nothing was filed" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+_ON_BOARD = "on the project board with Status Todo"
+_UNDER_PARENT = "sub-issue of #700"
+_BLOCKED = "blocked by #774"
+
+
+@pytest.mark.parametrize(
+    ("broken", "missing"),
+    [
+        (["item-add"], [_ON_BOARD]),
+        (["item-edit"], [_ON_BOARD]),
+        (["sub_issues"], [_UNDER_PARENT]),
+        (["blocked_by"], [_BLOCKED]),
+        (["item-add", "sub_issues", "blocked_by"], [_ON_BOARD, _UNDER_PARENT, _BLOCKED]),
+    ],
+)
+def test_a_failed_step_is_reported_and_the_other_steps_still_run(
+    github: GitHub, broken: list[str], missing: list[str]
+) -> None:
+    github.already_has(700, database_id=7_000_000_700)
+    github.already_has(774, database_id=7_000_000_774)
+    github.breaks(broken)
+
+    result = github.file_issue(
+        *("--title", "Slice", "--body-file", "-", "--label", "tracer"),
+        *("--parent", "700", "--blocked-by", "774"),
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "#900" in result.stderr
+    assert [x[4:] for x in result.stderr.splitlines() if x.startswith("  - ")] == missing
+    done = {
+        _ON_BOARD: github.issues["900"]["status"] == "Todo",
+        _UNDER_PARENT: github.issues["700"].get("sub_issues") == [900],
+        _BLOCKED: github.issues["900"].get("blocked_by") == [774],
+    }
+    assert [step for step, ok in done.items() if not ok] == missing

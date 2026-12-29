@@ -10,6 +10,7 @@ import argparse
 import json
 import subprocess
 import sys
+from functools import partial
 
 REPO = "MarcosACH/tickwright"
 OWNER = "MarcosACH"
@@ -106,11 +107,25 @@ def main() -> int:
             return 1
     url = _create(args)
     number = int(url.rsplit("/", 1)[1])
-    _put_on_board(url, "Backlog" if args.backlog else "Todo")
+    status = "Backlog" if args.backlog else "Todo"
+    # Each step is named by the state it leaves, so a failed one reads as what is missing.
+    steps = {f"on the project board with Status {status}": partial(_put_on_board, url, status)}
     if args.parent is not None:
-        _link_parent(number, args.parent)
+        steps[f"sub-issue of #{args.parent}"] = partial(_link_parent, number, args.parent)
     for blocker in args.blocked_by:
-        _link_blocker(number, blocker)
+        steps[f"blocked by #{blocker}"] = partial(_link_blocker, number, blocker)
+
+    missing = []
+    for name, step in steps.items():
+        try:
+            step()
+        except subprocess.CalledProcessError:
+            missing.append(name)
+    if missing:
+        print(f"file-issue: filed #{number} ({url}), but it is not:", file=sys.stderr)
+        for name in missing:
+            print(f"  - {name}", file=sys.stderr)
+        return 1
     print(url)
     return 0
 

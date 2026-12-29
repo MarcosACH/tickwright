@@ -41,6 +41,8 @@ def _number_of(state: dict[str, Any], database_id: str) -> int | None:
 
 
 def _answer(state: dict[str, Any], args: list[str]) -> int:
+    if any(arg.endswith(call) for call in state.get("broken", []) for arg in args):
+        return _refuse("gh: Bad Gateway (HTTP 502)")
     match args:
         case ["issue", "create", *rest]:
             flags = _flags(rest)
