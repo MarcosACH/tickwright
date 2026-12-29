@@ -1,0 +1,82 @@
+"""``.agents/tools/file-issue.py``: one call files a complete issue.
+
+The tests run the real command as a process. ``fake_gh.py`` stands in for ``gh`` on
+``PATH``, because ``gh`` is the process boundary. Each test then looks at what the fake
+GitHub holds, not at the order of the calls.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import fake_gh
+import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+_TOOL = _ROOT / ".agents" / "tools" / "file-issue.py"
+
+
+class GitHub:
+    """The fake GitHub, and the command that runs against it."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self._state = tmp_path / "github.json"
+        self._state.write_text(json.dumps({"issues": {}}))
+        self._bin = tmp_path / "bin"
+        self._bin.mkdir()
+        gh = self._bin / "gh"
+        gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_gh.__file__}" "$@"\n')
+        gh.chmod(0o755)
+
+    def file_issue(self, *args: str, body: str = "") -> subprocess.CompletedProcess[str]:
+        # Only the fake is on PATH, so a missing fake can never fall through to the real gh.
+        env = {"PATH": str(self._bin), "FAKE_GH_STATE": str(self._state)}
+        return subprocess.run(
+            [sys.executable, str(_TOOL), *args],
+            input=body,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+    @property
+    def issues(self) -> dict[str, Any]:
+        issues: dict[str, Any] = json.loads(self._state.read_text())["issues"]
+        return issues
+
+
+@pytest.fixture
+def github(tmp_path: Path) -> GitHub:
+    return GitHub(tmp_path)
+
+
+def test_files_an_issue_on_the_board_as_todo_and_prints_its_url(
+    github: GitHub, tmp_path: Path
+) -> None:
+    body = tmp_path / "body.md"
+    body.write_text("## What to build\n\nA thing.\n")
+
+    result = github.file_issue(
+        "--title",
+        "Build a thing",
+        "--body-file",
+        str(body),
+        "--label",
+        "infra",
+        "--label",
+        "engine",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "https://github.com/MarcosACH/tickwright/issues/900\n"
+    assert github.issues["900"] == {
+        "title": "Build a thing",
+        "body": "## What to build\n\nA thing.\n",
+        "labels": ["infra", "engine"],
+        "assignees": ["@me"],
+        "on_board": True,
+        "status": "Todo",
+    }
