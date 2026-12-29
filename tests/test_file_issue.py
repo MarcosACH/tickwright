@@ -194,6 +194,30 @@ def test_a_failed_step_is_reported_and_the_other_steps_still_run(
     assert [step for step, ok in done.items() if not ok] == missing
 
 
+def test_an_issue_it_cannot_read_back_is_not_reported_as_filed_right(github: GitHub) -> None:
+    github.breaks(["graphql"])
+
+    result = github.file_issue("--title", "Slice", "--body-file", "-", "--label", "tracer")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "#900" in result.stderr
+    assert "could not be read back" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_a_refused_create_is_reported_without_a_traceback(github: GitHub) -> None:
+    github.breaks(["create"])
+
+    result = github.file_issue("--title", "Slice", "--body-file", "-", "--label", "nope")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert github.issues == {}
+    assert "gh could not create the issue" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 @pytest.mark.parametrize(
     ("ignored", "missing"),
     [

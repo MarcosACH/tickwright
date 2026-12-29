@@ -143,7 +143,11 @@ def main() -> int:
         except subprocess.CalledProcessError:
             print(f"file-issue: cannot read #{other}. Nothing was filed.", file=sys.stderr)
             return 1
-    url = _create(args)
+    try:
+        url = _create(args)
+    except subprocess.CalledProcessError:
+        print("file-issue: gh could not create the issue.", file=sys.stderr)
+        return 1
     number = int(url.rsplit("/", 1)[1])
     status = "Backlog" if args.backlog else "Todo"
     # Each step is named by the state it leaves, in the same words that `_read_back` uses.
@@ -158,7 +162,16 @@ def main() -> int:
         with suppress(subprocess.CalledProcessError):
             step()
     wanted = [*(f"labelled {name}" for name in _labels(args)), "assigned", *steps]
-    held = _read_back(number)
+    try:
+        held = _read_back(number)
+    except subprocess.CalledProcessError:
+        print(
+            f"file-issue: filed #{number} ({url}), but it could not be read back.", file=sys.stderr
+        )
+        print("Check by hand that it is:", file=sys.stderr)
+        for name in wanted:
+            print(f"  - {name}", file=sys.stderr)
+        return 1
     missing = [name for name in wanted if name.lower() not in held]
     if missing:
         print(f"file-issue: filed #{number} ({url}), but it is not:", file=sys.stderr)
