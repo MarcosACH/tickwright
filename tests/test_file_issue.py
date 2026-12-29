@@ -124,3 +124,20 @@ def test_links_the_issue_under_its_parent(github: GitHub) -> None:
     assert result.returncode == 0, result.stderr
     assert github.issues["700"]["sub_issues"] == [900]
     assert github.issues["900"]["labels"] == ["tracer"]
+
+
+@pytest.mark.parametrize("flag", ["--parent", "--blocked-by"])
+def test_creates_nothing_when_a_linked_issue_does_not_exist(github: GitHub, flag: str) -> None:
+    github.already_has(774, database_id=7_000_000_774)
+
+    result = github.file_issue(
+        *("--title", "Slice", "--body-file", "-", "--label", "tracer"),
+        *("--blocked-by", "774", flag, "999"),
+    )
+
+    assert result.returncode == 1
+    assert list(github.issues) == ["774"]
+    assert result.stdout == ""
+    assert "#999" in result.stderr
+    assert "Nothing was filed" in result.stderr
+    assert "Traceback" not in result.stderr

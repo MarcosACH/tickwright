@@ -96,6 +96,14 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
+    # Check the links first. A wrong number found later would leave a half-filed issue.
+    linked = [args.parent, *args.blocked_by] if args.parent is not None else args.blocked_by
+    for other in linked:
+        try:
+            _database_id(other)
+        except subprocess.CalledProcessError:
+            print(f"file-issue: cannot read #{other}. Nothing was filed.", file=sys.stderr)
+            return 1
     url = _create(args)
     number = int(url.rsplit("/", 1)[1])
     _put_on_board(url, "Backlog" if args.backlog else "Todo")

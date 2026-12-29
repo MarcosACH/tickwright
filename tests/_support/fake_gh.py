@@ -73,7 +73,12 @@ def _answer(state: dict[str, Any], args: list[str]) -> int:
             state["issues"][number]["status"] = STATUS_NAMES[option]
             return 0
         case ["api", path, "--jq", ".id"] if path.startswith(f"repos/{REPO}/issues/"):
-            print(state["issues"][path.rsplit("/", 1)[1]]["database_id"])
+            issue = state["issues"].get(path.rsplit("/", 1)[1])
+            if issue is None:
+                # The real gh prints the error body on stdout too, and skips the --jq filter.
+                print('{"message":"Not Found","status":"404"}', end="")
+                return _refuse("gh: Not Found (HTTP 404)")
+            print(issue["database_id"])
             return 0
         # Only `-F` matches. `-f` sends a string, and GitHub rejects a string id.
         case ["api", "-X", "POST", path, "-F", field] if path.endswith("/dependencies/blocked_by"):
