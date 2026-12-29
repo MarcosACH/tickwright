@@ -42,6 +42,11 @@ class GitHub:
             env=env,
         )
 
+    def already_has(self, number: int, *, database_id: int) -> None:
+        state = json.loads(self._state.read_text())
+        state["issues"][str(number)] = {"database_id": database_id}
+        self._state.write_text(json.dumps(state))
+
     @property
     def issues(self) -> dict[str, Any]:
         issues: dict[str, Any] = json.loads(self._state.read_text())["issues"]
@@ -91,3 +96,17 @@ def test_files_a_deferred_issue_as_backlog(github: GitHub) -> None:
     assert result.returncode == 0, result.stderr
     assert github.issues["900"]["status"] == "Backlog"
     assert github.issues["900"]["body"] == "Not yet.\n"
+
+
+def test_links_every_blocker_and_labels_the_issue_blocked(github: GitHub) -> None:
+    github.already_has(774, database_id=7_000_000_774)
+    github.already_has(775, database_id=7_000_000_775)
+
+    result = github.file_issue(
+        *("--title", "Second slice", "--body-file", "-", "--label", "tracer"),
+        *("--blocked-by", "774", "--blocked-by", "775"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert github.issues["900"]["blocked_by"] == [774, 775]
+    assert github.issues["900"]["labels"] == ["tracer", "blocked"]

@@ -26,7 +26,9 @@ def _gh(*args: str) -> str:
 
 def _create(args: argparse.Namespace) -> str:
     """Create the issue and return its URL."""
-    labels = [part for label in args.label for part in ("--label", label)]
+    # The pick order skips an issue by this label. It does not read the blocking link.
+    names = [*args.label, "blocked"] if args.blocked_by else args.label
+    labels = [part for name in names for part in ("--label", name)]
     return _gh(
         *("issue", "create", "-R", REPO),
         *("--title", args.title),
@@ -52,11 +54,30 @@ def _put_on_board(url: str, status: str) -> None:
     )
 
 
+def _link_blocker(url: str, blocker: int) -> None:
+    number = url.rsplit("/", 1)[1]
+    # The link takes the database id. GitHub accepts an issue number here without an error,
+    # and then links an unrelated issue.
+    database_id = _gh("api", f"repos/{REPO}/issues/{blocker}", "--jq", ".id")
+    _gh(
+        *("api", "-X", "POST", f"repos/{REPO}/issues/{number}/dependencies/blocked_by"),
+        *("-F", f"issue_id={database_id}"),
+    )
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="File a complete GitHub issue in one call.")
     parser.add_argument("--title", required=True)
     parser.add_argument("--body-file", required=True, help="a path, or - to read stdin")
     parser.add_argument("--label", action="append", required=True, help="repeat for more labels")
+    parser.add_argument(
+        "--blocked-by",
+        action="append",
+        type=int,
+        default=[],
+        metavar="NUMBER",
+        help="an issue that must close first, repeat for more",
+    )
     parser.add_argument("--backlog", action="store_true", help="set Status Backlog, not Todo")
     return parser.parse_args()
 
@@ -65,6 +86,8 @@ def main() -> int:
     args = _parse_args()
     url = _create(args)
     _put_on_board(url, "Backlog" if args.backlog else "Todo")
+    for blocker in args.blocked_by:
+        _link_blocker(url, blocker)
     print(url)
     return 0
 

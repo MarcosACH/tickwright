@@ -31,6 +31,14 @@ def _refuse(message: str, code: int = 1) -> int:
     return code
 
 
+def _number_of(state: dict[str, Any], database_id: str) -> int | None:
+    """Find an issue by database id. The link calls take that id, never the issue number."""
+    for number, issue in state["issues"].items():
+        if str(issue.get("database_id")) == database_id:
+            return int(number)
+    return None
+
+
 def _answer(state: dict[str, Any], args: list[str]) -> int:
     match args:
         case ["issue", "create", *rest]:
@@ -61,6 +69,17 @@ def _answer(state: dict[str, Any], args: list[str]) -> int:
             number = flags["--id"][0].removeprefix("PVTI_")
             option = flags["--single-select-option-id"][0]
             state["issues"][number]["status"] = STATUS_NAMES[option]
+            return 0
+        case ["api", path, "--jq", ".id"] if path.startswith(f"repos/{REPO}/issues/"):
+            print(state["issues"][path.rsplit("/", 1)[1]]["database_id"])
+            return 0
+        # Only `-F` matches. `-f` sends a string, and GitHub rejects a string id.
+        case ["api", "-X", "POST", path, "-F", field] if path.endswith("/dependencies/blocked_by"):
+            number = path.removeprefix(f"repos/{REPO}/issues/").split("/")[0]
+            blocker = _number_of(state, field.removeprefix("issue_id="))
+            if blocker is None:
+                return _refuse("gh: Not Found (HTTP 404)")
+            state["issues"][number].setdefault("blocked_by", []).append(blocker)
             return 0
     return _refuse(f"fake gh does not know: {args}", 2)
 
