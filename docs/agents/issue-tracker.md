@@ -39,6 +39,7 @@ Milestones are **not** used; sequencing comes from Status plus the `blocked` lab
   - Use `--body-file -` to read the body from stdin.
   - It reads the issue back from GitHub, then prints the URL.
   - On an error it exits 1. If the issue already exists, it prints the number and what is missing. Finish those steps by hand with the commands below. Do not run it again, because that files a second issue.
+  - Each `gh` call has 30 seconds to answer. If the create call does not answer, the issue may exist. Look for it on GitHub before you run the command again.
 - **Assignee**: every issue has the assignee `@me`, the GitHub user that `gh` is logged in as. An unassigned issue is not picked up. To fix an existing issue, use `gh issue edit <n> -R MarcosACH/tickwright --add-assignee @me`.
 - **Issue kind (by label, not GitHub Issue Type)**: this repo is user-owned, and GitHub custom Issue Types are an organization-only feature, so they are **not** used here. Distinguish kind by label instead — every newly-filed issue must carry exactly one kind:
   - **PRDs** (filed by `to-spec`) → `prd`

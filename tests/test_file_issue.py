@@ -24,6 +24,7 @@ class GitHub:
     def __init__(self, tmp_path: Path) -> None:
         self._state = tmp_path / "github.json"
         self._state.write_text(json.dumps({"issues": {}}))
+        self._tool = _TOOL
         self._bin = tmp_path / "bin"
         self._bin.mkdir()
         gh = self._bin / "gh"
@@ -34,7 +35,7 @@ class GitHub:
         # Only the fake is on PATH, so a missing fake can never fall through to the real gh.
         env = {"PATH": str(self._bin), "FAKE_GH_STATE": str(self._state)}
         return subprocess.run(
-            [sys.executable, str(_TOOL), *args],
+            [sys.executable, str(self._tool), *args],
             input=body,
             capture_output=True,
             text=True,
@@ -58,6 +59,20 @@ class GitHub:
         state = json.loads(self._state.read_text())
         state["ignored"] = calls
         self._state.write_text(json.dumps(state))
+
+    def hangs(self, calls: list[str]) -> None:
+        """Make each named call reach GitHub and then never answer.
+
+        The command runs from a copy with a short limit, so no test waits for the real one.
+        """
+        state = json.loads(self._state.read_text())
+        state["hanging"] = calls
+        self._state.write_text(json.dumps(state))
+        source = _TOOL.read_text()
+        limit = "GH_TIMEOUT_SECONDS = 30\n"
+        assert limit in source
+        self._tool = self._bin.parent / "file-issue.py"
+        self._tool.write_text(source.replace(limit, "GH_TIMEOUT_SECONDS = 2\n"))
 
     @property
     def issues(self) -> dict[str, Any]:
@@ -251,3 +266,68 @@ def test_a_step_github_did_not_keep_is_reported(
     assert result.returncode == 1
     assert result.stdout == ""
     assert [x[4:] for x in result.stderr.splitlines() if x.startswith("  - ")] == missing
+
+
+def test_the_url_is_printed_before_the_steps_that_can_fail(github: GitHub) -> None:
+    github.breaks(["item-add"])
+
+    result = github.file_issue("--title", "Slice", "--body-file", "-", "--label", "tracer")
+
+    url = "https://github.com/MarcosACH/tickwright/issues/900"
+    assert result.stderr.splitlines()[0] == f"file-issue: created {url}"
+    assert "HTTP 502" in result.stderr
+
+
+def test_a_step_that_never_answers_is_reported_and_the_other_steps_still_run(
+    github: GitHub,
+) -> None:
+    github.already_has(700, database_id=7_000_000_700)
+    github.hangs(["item-add"])
+
+    result = github.file_issue(
+        *("--title", "Slice", "--body-file", "-", "--label", "tracer", "--parent", "700")
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "did not answer" in result.stderr
+    assert [x[4:] for x in result.stderr.splitlines() if x.startswith("  - ")] == [_ON_BOARD]
+    assert github.issues["700"]["sub_issues"] == [900]
+    assert "Traceback" not in result.stderr
+
+
+def test_a_create_that_never_answers_warns_that_the_issue_may_exist(github: GitHub) -> None:
+    github.hangs(["create"])
+
+    result = github.file_issue("--title", "Slice", "--body-file", "-", "--label", "tracer")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "900" in github.issues
+    assert "may exist" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_a_linked_issue_that_never_answers_files_nothing(github: GitHub) -> None:
+    github.already_has(700, database_id=7_000_000_700)
+    github.hangs(["issues/700"])
+
+    result = github.file_issue(
+        *("--title", "Slice", "--body-file", "-", "--label", "tracer", "--parent", "700")
+    )
+
+    assert result.returncode == 1
+    assert list(github.issues) == ["700"]
+    assert "Nothing was filed" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_a_read_back_that_never_answers_is_reported(github: GitHub) -> None:
+    github.hangs(["number=900"])
+
+    result = github.file_issue("--title", "Slice", "--body-file", "-", "--label", "tracer")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "could not be read back" in result.stderr
+    assert "Traceback" not in result.stderr

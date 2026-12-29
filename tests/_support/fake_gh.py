@@ -8,6 +8,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +130,9 @@ def main() -> int:
     state = json.loads(path.read_text())
     code = _answer(state, sys.argv[1:])
     path.write_text(json.dumps(state))
+    # Hang after the write. GitHub can keep a change whose answer never arrives.
+    if any(arg.endswith(call) for call in state.get("hanging", []) for arg in sys.argv[1:]):
+        time.sleep(60)
     return code
 
 
