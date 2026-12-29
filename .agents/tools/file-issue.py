@@ -65,11 +65,21 @@ def _link_blocker(url: str, blocker: int) -> None:
     )
 
 
+def _link_parent(url: str, parent: int) -> None:
+    number = url.rsplit("/", 1)[1]
+    database_id = _gh("api", f"repos/{REPO}/issues/{number}", "--jq", ".id")
+    _gh(
+        *("api", "-X", "POST", f"repos/{REPO}/issues/{parent}/sub_issues"),
+        *("-F", f"sub_issue_id={database_id}"),
+    )
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="File a complete GitHub issue in one call.")
     parser.add_argument("--title", required=True)
     parser.add_argument("--body-file", required=True, help="a path, or - to read stdin")
     parser.add_argument("--label", action="append", required=True, help="repeat for more labels")
+    parser.add_argument("--parent", type=int, metavar="NUMBER", help="file it as a sub-issue")
     parser.add_argument(
         "--blocked-by",
         action="append",
@@ -86,6 +96,8 @@ def main() -> int:
     args = _parse_args()
     url = _create(args)
     _put_on_board(url, "Backlog" if args.backlog else "Todo")
+    if args.parent is not None:
+        _link_parent(url, args.parent)
     for blocker in args.blocked_by:
         _link_blocker(url, blocker)
     print(url)

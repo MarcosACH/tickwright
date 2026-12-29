@@ -16,6 +16,7 @@ PROJECT_ID = "PVT_kwHOCO3Woc4BcODC"
 STATUS_FIELD = "PVTSSF_lAHOCO3Woc4BcODCzhW4djE"
 STATUS_NAMES = {"2ca48215": "Backlog", "5afbb6d2": "Todo"}
 NEW_ISSUE = 900
+NEW_DATABASE_ID = 7_000_000_900
 
 
 def _flags(args: list[str]) -> dict[str, list[str]]:
@@ -47,6 +48,7 @@ def _answer(state: dict[str, Any], args: list[str]) -> int:
                 return _refuse("wrong repo", 2)
             body_file = flags["--body-file"][0]
             state["issues"][str(NEW_ISSUE)] = {
+                "database_id": NEW_DATABASE_ID,
                 "title": flags["--title"][0],
                 "body": sys.stdin.read() if body_file == "-" else Path(body_file).read_text(),
                 "labels": flags.get("--label", []),
@@ -80,6 +82,13 @@ def _answer(state: dict[str, Any], args: list[str]) -> int:
             if blocker is None:
                 return _refuse("gh: Not Found (HTTP 404)")
             state["issues"][number].setdefault("blocked_by", []).append(blocker)
+            return 0
+        case ["api", "-X", "POST", path, "-F", field] if path.endswith("/sub_issues"):
+            number = path.removeprefix(f"repos/{REPO}/issues/").split("/")[0]
+            child = _number_of(state, field.removeprefix("sub_issue_id="))
+            if child is None:
+                return _refuse("gh: Not Found (HTTP 404)")
+            state["issues"][number].setdefault("sub_issues", []).append(child)
             return 0
     return _refuse(f"fake gh does not know: {args}", 2)
 

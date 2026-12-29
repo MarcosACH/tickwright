@@ -78,6 +78,7 @@ def test_files_an_issue_on_the_board_as_todo_and_prints_its_url(
     assert result.returncode == 0, result.stderr
     assert result.stdout == "https://github.com/MarcosACH/tickwright/issues/900\n"
     assert github.issues["900"] == {
+        "database_id": fake_gh.NEW_DATABASE_ID,
         "title": "Build a thing",
         "body": "## What to build\n\nA thing.\n",
         "labels": ["infra", "engine"],
@@ -110,3 +111,16 @@ def test_links_every_blocker_and_labels_the_issue_blocked(github: GitHub) -> Non
     assert result.returncode == 0, result.stderr
     assert github.issues["900"]["blocked_by"] == [774, 775]
     assert github.issues["900"]["labels"] == ["tracer", "blocked"]
+
+
+def test_links_the_issue_under_its_parent(github: GitHub) -> None:
+    github.already_has(700, database_id=7_000_000_700)
+
+    result = github.file_issue(
+        *("--title", "First slice", "--body-file", "-", "--label", "tracer"),
+        *("--parent", "700"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert github.issues["700"]["sub_issues"] == [900]
+    assert github.issues["900"]["labels"] == ["tracer"]
