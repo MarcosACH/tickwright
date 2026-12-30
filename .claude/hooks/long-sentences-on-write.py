@@ -110,6 +110,17 @@ def _length(sentence: str) -> int:
     return sum(1 for word in _CITATION.sub("", sentence).split() if _WORD.search(word))
 
 
+def _committed_text(root: str) -> str:
+    """Every Python file in `HEAD` as one line of text, without the comment marks.
+
+    It covers the whole repo, so a sentence that moves to another file is still old.
+    """
+    options = ("-hI", "--no-color", "--no-line-number", "--no-column")
+    source = _git(root, "grep", *options, "", "HEAD", "--", "*.py") or ""
+    # A docstring line can start with an issue number, like #207. That is not a comment mark.
+    return " ".join(re.sub(r"^\s*#+(?!\d)", "", source, flags=re.MULTILINE).split())
+
+
 def main() -> int:
     try:
         event = json.load(sys.stdin)
@@ -121,18 +132,16 @@ def main() -> int:
         return 0
     root, relative = target
 
-    committed = _git(root, "show", f"HEAD:{relative}") or ""
     try:
         with open(os.path.join(root, relative), encoding="utf-8") as handle:
             sentences = _sentences(handle.read())
-        old = set(_sentences(committed))
+        long = [text for text in sentences if _length(text) > _LIMIT]
+        committed = _committed_text(root) if long else ""
     except (OSError, ValueError, SyntaxError, tokenize.TokenError):
         return 0  # A half-written file is normal between two edits.
     # No line number: `ruff-on-write` runs at the same time and can move the lines.
     findings = [
-        f"{relative}: {_length(text)} words: {text[:80]}"
-        for text in sentences
-        if _length(text) > _LIMIT and text not in old
+        f"{relative}: {_length(text)} words: {text[:80]}" for text in long if text not in committed
     ]
     if findings:
         report = f"New sentences over {_LIMIT} words. Split each one:\n" + "\n".join(findings)

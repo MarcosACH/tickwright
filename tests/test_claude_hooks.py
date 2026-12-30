@@ -1596,6 +1596,31 @@ class TestLongSentencesOnWrite:
         _git(repo, "commit", "-qam", "old text")
         assert self._fire(repo, f"x = 1\n# {_LONG[:79]}\n# {_LONG[79:]}\n") == ""
 
+    @pytest.mark.parametrize(
+        "committed",
+        [
+            f"# {_LONG}\n",
+            f"    # {_LONG[:79]}\n    # {_LONG[79:]}\n",
+            f'def f() -> None:\n    """{_LONG[:79]}\n    {_LONG[79:]}"""\n',
+        ],
+        ids=["one-line comment", "wrapped comment", "wrapped docstring"],
+    )
+    def test_a_committed_sentence_can_move_to_another_file(
+        self, repo: Path, committed: str
+    ) -> None:
+        """Splitting a module must not print a list of its old sentences."""
+        self._fire(repo, committed)
+        _git(repo, "commit", "-qam", "old text")
+        target = repo / "src" / "split_out.py"
+        target.write_text(f"# {_LONG}\n")
+        assert self._fire_at(repo, target, tool="Write") == ""
+
+    def test_an_issue_number_at_the_start_of_a_line_is_not_a_comment_mark(self, repo: Path) -> None:
+        source = f'"""See\n#207 for this. After\n#207 {_LONG}\n"""\n'
+        self._fire(repo, source)
+        _git(repo, "commit", "-qam", "old text")
+        assert self._fire(repo, source) == ""
+
     def test_a_file_git_does_not_track_is_all_new(self, repo: Path) -> None:
         target = repo / "src" / "fresh.py"
         target.write_text(f"# {_LONG}\n")

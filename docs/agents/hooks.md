@@ -89,10 +89,12 @@ the file as it now is.
 `ruff-on-write` does not run mypy. A red TDD step is allowed to type-error, and a note on every
 edit is one the agent learns to skim. CI keeps mypy.
 
-`long-sentences-on-write` compares the file with `HEAD`, so a committed sentence never warns. An old
-sentence you change counts as new. Each list item is read on its own. Tables and code samples are
-skipped, and an ADR or issue citation in brackets is not counted. The limit comes from `CLAUDE.md`,
-and a test holds the two together. It does not read Markdown.
+`long-sentences-on-write` looks for the sentence in every Python file in `HEAD`. A committed
+sentence never warns, even when it moves to another file. An old sentence you change counts as new,
+unless you only cut words from its start. Each list item is read on its own. Tables and code samples
+are skipped, and an ADR or issue citation in brackets is not counted. The limit comes from
+`CLAUDE.md`, and a test holds the two together. The report has no line number, because
+`ruff-on-write` runs at the same time and can move the lines.
 
 ### Design rules
 
