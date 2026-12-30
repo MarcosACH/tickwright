@@ -53,6 +53,8 @@ import os
 import subprocess
 import sys
 
+from _written import written_python_file
+
 # Enough for a cold `ruff` on a large file, short enough that a wedged process cannot
 # hold up the loop. Exceeding it is silence, not a complaint: same fail-open rule the
 # guards hold.
@@ -61,41 +63,6 @@ _TIMEOUT_SECONDS = 20
 # Findings are a prompt to act, not a report to read. Past this many the file needs a
 # pass of its own, and printing all of them would spend the context the fix needs.
 _MAX_FINDINGS = 20
-
-
-def _repo_root(cwd: str) -> str | None:
-    """The repo `cwd` sits in, or None when it is not in one."""
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True
-    )
-    return result.stdout.strip() if result.returncode == 0 else None
-
-
-def _target(event: dict[str, object], cwd: str) -> tuple[str, str] | None:
-    """The written file as `(repo root, repo-relative path)`, or None if out of scope.
-
-    Out of scope covers every fail-open case at once: another tool, a path that is not
-    Python, a path outside the repo, and a path nothing exists at — `tool_input` names a
-    file but nothing promises it survived to the moment this hook runs.
-    """
-    if event.get("tool_name") not in ("Edit", "Write"):
-        return None
-
-    tool_input = event.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return None
-    path = tool_input.get("file_path")
-    if not isinstance(path, str) or not path.endswith(".py"):
-        return None
-
-    root = _repo_root(cwd)
-    if root is None:
-        return None
-
-    absolute = os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
-    if not absolute.startswith(root + os.sep) or not os.path.isfile(absolute):
-        return None
-    return root, os.path.relpath(absolute, root)
 
 
 def _ruff(root: str, *args: str) -> subprocess.CompletedProcess[str] | None:
@@ -153,7 +120,7 @@ def main() -> int:
         return 0  # An event this hook cannot read is not one it may act on.
 
     cwd = event.get("cwd") or os.getcwd()
-    target = _target(event, cwd)
+    target = written_python_file(event, cwd)
     if target is None:
         return 0
     root, relative = target

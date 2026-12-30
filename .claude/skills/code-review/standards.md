@@ -19,10 +19,27 @@ at once.
 Past reviews found more problems here than in any other category. Check docs-only diffs too.
 
 - If the diff makes a doc wrong, the same PR fixes that doc. Search for every copy of the old claim in
-  `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `.claude/skills/`, docstrings, comments and CI workflows.
+  `CLAUDE.md`, `GLOSSARY.md`, `docs/`, `.claude/skills/`, `tests/`, docstrings, comments and CI
+  workflows. A copy can be split across two lines.
 - A stale doc is WARN. A contradicted canonical source, like an ADR or `issue-tracker.md`, is BLOCKING.
 - A claim in a comment, a docstring or the PR body must be true of the code. Check it.
-- The first sentence of a public docstring is one line of about 15 words.
+
+## Comments and docstrings
+
+These rules bind new and changed text. Do not flag old text that the diff leaves alone.
+
+- Comment only what the code cannot say: a reason, a danger, a unit, or an exchange quirk.
+- A docstring opens with one line of about 15 words. Then it gives only what a caller needs: what
+  comes back, when it fails, and what `None` means.
+- Safety rules stay, such as write order and crash behavior. Shortening a comment never removes one.
+- A design argument goes in the ADR. The code keeps one short reason and the ADR number. A reason
+  that no ADR holds stays in the code.
+- History goes in git. Leave out "used to" and "a later slice will".
+- State each fact once, next to the code that owns it.
+- Leave out counts of callers, members or tables. They go out of date.
+- A change to the code updates its comments in the same PR.
+- If a comment is longer than its code, simplify the code or shorten the comment. Safety rules are
+  the exception.
 
 ## Errors
 

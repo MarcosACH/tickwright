@@ -68,6 +68,11 @@
             "type": "command",
             "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/ruff-on-write.py",
             "statusMessage": "Formatting what was written..."
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/long-sentences-on-write.py",
+            "statusMessage": "Checking sentence length..."
           }
         ]
       }
