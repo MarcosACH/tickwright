@@ -1,12 +1,12 @@
 """The ``.claude/hooks`` scripts: work done at the tool call, not asked for in prose.
 
-Eight hooks across three events, and they come in two shapes.
+The hooks come in two shapes.
 
-**Five guards** refuse. ``PreToolUse`` on ``Bash`` (and, for one of them, ``Read`` too):
+**Guards** refuse. ``PreToolUse`` on ``Bash`` (and, for one of them, ``Read`` too):
 each reads the event JSON on stdin and answers with an exit code — ``0`` allows the call,
 ``2`` blocks it and hands the text on stderr back to the agent as the reason.
 
-**Three answer instead.** ``PostToolUse`` cannot block by design. There ``ruff-on-write``
+**The others answer instead.** ``PostToolUse`` cannot block by design. There ``ruff-on-write``
 fixes the file, and ``long-sentences-on-write`` reports on it. ``resume-from-plan`` runs on
 ``SessionStart`` and prints, where stdout becomes context. None has a refusal to assert.
 So the tests assert the effect on disk and the text handed back.
