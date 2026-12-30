@@ -1657,6 +1657,11 @@ class TestLongSentencesOnWrite:
         source = f'"""Shape.\n\nLike this::\n\n    a b c\n\n{_LONG}\n"""\n'
         assert _LONG[:80] in self._fire(repo, source)
 
+    @pytest.mark.parametrize("short_form", ["e.g.", "(e.g.", "i.e.", "vs."])
+    def test_an_abbreviation_does_not_end_a_sentence(self, repo: Path, short_form: str) -> None:
+        source = f"# {'word ' * 15}{short_form} {'word ' * 15}\n"
+        assert "src/tracked.py: 31 words" in self._fire(repo, source)
+
     def test_an_event_it_cannot_use_is_silent(self, repo: Path, tmp_path: Path) -> None:
         notes = repo / "notes.md"
         outside = tmp_path / "outside.py"

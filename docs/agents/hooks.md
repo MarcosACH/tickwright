@@ -113,6 +113,8 @@ are skipped, and an ADR or issue citation in brackets is not counted. The limit 
 
 ### Known gaps
 
+`long-sentences-on-write` does not read Markdown, or a comment that follows code on the same line.
+
 These are whole-file reads or writes that go through today. They are listed so nobody
 rediscovers them one at a time.
 

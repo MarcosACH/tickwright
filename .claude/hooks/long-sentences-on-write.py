@@ -16,7 +16,7 @@ import tokenize
 # The cap in `CLAUDE.md`, under "How to write". A test holds the two together.
 _LIMIT = 25
 
-_SENTENCE_END = re.compile(r"[.?!][\"'`)*]*$")
+_SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)[.?!][\"'`)*]*$")
 _WORD = re.compile(r"\w")
 _CITATION = re.compile(r"\([^()]*(ADR-|#)\d[^()]*\)")
 _LIST_ITEM = re.compile(r"([-*]|\d+\.) ")
