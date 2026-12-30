@@ -503,7 +503,7 @@ send (#714).
 _Avoid_: exposure, risk view.
 
 **Kill-switch**:
-A **global, halt-only** flag on the [[PreTradeGuard]]: tripped, every new `PlaceSignal` is `DENIED`
+A **global, halt-only** flag on the [[PreTradeGuard]]: tripped, every new strategy order is `DENIED`
 (never sent) while resting `LIVE` orders are left untouched ([[Cancel all]] and [[Flatten]] are
 separate operator actions). A strategy's [[Reduce-only order]] is denied too. A flatten order is
 never denied by it. Flatten trips it before it sends anything, so the next boot comes back halted

@@ -2,8 +2,8 @@
 
 ``RealGuard`` is the thin pre-trade boundary (ADR-0017) — it quantizes every
 order against its ``InstrumentSpec`` and denies (never sends) anything invalid:
-a size that rounds to zero, a below-min-notional order, or any placement while
-the kill switch is tripped. ``NoopGuard`` is the passthrough twin (tests/paper)
+a size that rounds to zero, a below-min-notional order, or any strategy order
+while the kill switch is tripped. ``NoopGuard`` is the passthrough twin
 that keeps the seam real. The kill switch is halt-only and durable (ADR-0026):
 persisted through the ``Store`` and restored on construction, so a halt outlives
 a crash.
@@ -392,8 +392,8 @@ def test_check_for_an_unspecced_symbol_fails_fast() -> None:
 
 def test_tripped_kill_switch_denies_an_unspecced_symbol_without_raising() -> None:
     # The halt is checked before the spec lookup: a tripped kill switch denies
-    # every new placement (ADR-0026), even for a symbol with no spec, so a halt
-    # never surfaces as an InvariantViolation.
+    # every new strategy order (ADR-0026), even for a symbol with no spec, so its
+    # denial never surfaces as an InvariantViolation.
     guard = _guard()
     guard.trip_kill_switch("halt")
     assert isinstance(_check(guard, _limit_signal(symbol="ETH")), Denied)

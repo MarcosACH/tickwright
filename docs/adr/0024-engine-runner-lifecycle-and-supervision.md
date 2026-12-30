@@ -187,6 +187,10 @@ therefore unchanged; it is now enforced across two calls instead of one. An adap
 reach returns at once from `start()` and that is a legitimate implementation, not an omission:
 `ReplayFeed` has no venue, exactly as `HyperliquidExchange` has no loop to supervise in `run()`.**)**
 
+**(Corrected by [#192](https://github.com/MarcosACH/tickwright/issues/192):** the comparison with
+`HyperliquidExchange` above is retired. Its `run()` now ingests the venue's funding payments for the
+whole run (ADR-0037). The rule about `ReplayFeed.start()` stands.**)**
+
 **(Amended by [#604](https://github.com/MarcosACH/tickwright/issues/604): a stop during boot
 starts nothing, and the feed connect is no longer inline.** A signal sets the stop request at any
 point in the boot. Boot does not check it between steps 2 and 6, so those steps still finish. Once

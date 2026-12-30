@@ -1,10 +1,8 @@
 """The ``FillModel`` seam — a paper-internal boundary (ADR-0012).
 
-Only ``PaperExchange`` calls it, so it lives here, not in ``domain`` (module-map
-decision). It isolates the one nondeterminism-shaped decision so determinism is a
-wiring choice: ``ImmediateFillModel`` uses no RNG at all; the seeded
-``StochasticFillModel`` models slippage, queue position, partial fills, and
-latency behind the same interface, deterministic per seed.
+Only ``PaperExchange`` calls it, so it lives here and not in ``domain``.
+``ImmediateFillModel`` uses no RNG. ``StochasticFillModel`` adds slippage, queue
+position, partial fills and latency, and is deterministic per seed.
 """
 
 import random
@@ -17,8 +15,7 @@ from tickwright.domain import Clock, InvariantViolation, LimitOrder, MarketOrder
 
 @dataclass(frozen=True, slots=True)
 class Fill:
-    """A fill decision: how much filled and at what price. Trade id is the
-    exchange's to assign."""
+    """How much filled and at what price. The exchange assigns the trade id."""
 
     quantity: Decimal
     price: Decimal
@@ -26,14 +23,15 @@ class Fill:
 
 @dataclass(frozen=True, slots=True)
 class StochasticParams:
-    """The seeded fill model's behavioral knobs (ADR-0012), as one bundle so the
-    model, the config, and the composition root each name them once.
+    """The knobs of ``StochasticFillModel`` (ADR-0012).
 
-    Every default is inert — an unseeded stochastic model fills optimistically,
-    like ``ImmediateFillModel`` — so realism is opt-in knob by knob: one-tick
-    slippage (``prob_slippage`` / ``max_slippage``), queue position
-    (``prob_fill_on_limit``), partial fills (``partial_fill_fraction``), and
-    latency (``latency_seconds``, awaited on the injected ``Clock``).
+    At the defaults it fills like ``ImmediateFillModel``.
+
+    - ``prob_slippage``: the chance that a MARKET price slips.
+    - ``max_slippage``: the largest slip, as a fraction of the price.
+    - ``prob_fill_on_limit``: the chance that a crossing LIMIT fills on this tick.
+    - ``partial_fill_fraction``: the share of the order's size each LIMIT fill offers.
+    - ``latency_seconds``: the wait before a fill, on the injected ``Clock``.
     """
 
     prob_slippage: float = 0.0
@@ -43,11 +41,8 @@ class StochasticParams:
     latency_seconds: float = 0.0
 
     def __post_init__(self) -> None:
-        # Guard the knob ranges at construction: an out-of-range value is a silent
-        # misconfiguration, not a fill outcome. The sharpest is a non-positive
-        # ``partial_fill_fraction`` — it would offer a zero (or negative) quantity
-        # every crossing tick, so the order never converges and the venue emits an
-        # unending stream of empty fills (ADR-0012 partials must converge).
+        # A ``partial_fill_fraction`` of zero or less is the worst case. The order
+        # would never complete, and every crossing tick would publish an empty fill.
         if not 0.0 <= self.prob_slippage <= 1.0:
             raise InvariantViolation(f"prob_slippage must be in [0, 1], got {self.prob_slippage}")
         if not 0.0 <= self.prob_fill_on_limit <= 1.0:
@@ -68,11 +63,10 @@ class StochasticParams:
 
 @runtime_checkable
 class FillModel(Protocol):
-    """Decides whether and at what price/quantity an order fills.
+    """Decides whether an order fills, at what price and for how much.
 
-    The methods are ``async`` so a model can model latency by awaiting the
-    injected ``Clock`` (ADR-0005); ``limit_fill`` may return ``None`` to mean
-    *not this tick* — a queue-position miss that leaves the order resting.
+    The methods are ``async`` so a model can add latency on the injected
+    ``Clock`` (ADR-0005).
     """
 
     async def market_fill(self, order: MarketOrder, tick: MarketTick) -> Fill:
@@ -80,9 +74,10 @@ class FillModel(Protocol):
         ...
 
     async def limit_fill(self, order: LimitOrder, tick: MarketTick) -> Fill | None:
-        """Return the fill for a crossing LIMIT ``order`` (the book decides it
-        crosses; the model decides how much, at what price, and *whether* it
-        fills this tick — ``None`` means it stays resting for a later one)."""
+        """Return the fill for a LIMIT ``order`` the exchange found to cross.
+
+        ``None`` means a queue miss: the order does not fill on this tick.
+        """
         ...
 
 
@@ -90,21 +85,18 @@ class ImmediateFillModel:
     """Deterministic, optimistic, zero-slippage, full-fill (ADR-0012 default)."""
 
     async def market_fill(self, order: MarketOrder, tick: MarketTick) -> Fill:
-        # Unlimited liquidity: fill the whole quantity now at the tick price.
         return Fill(quantity=order.quantity, price=tick.price)
 
     async def limit_fill(self, order: LimitOrder, tick: MarketTick) -> Fill:
-        # Full fill at the limit price: no price improvement, no partials.
+        # At the limit price even when the tick is better: no price improvement.
         return Fill(quantity=order.quantity, price=order.price)
 
 
 class StochasticFillModel:
-    """Seeded realism behind the same seam (ADR-0012): slippage, queue position,
-    partial fills, and latency — all deterministic because the RNG and ``Clock``
-    are injected.
+    """Seeded slippage, queue position, partial fills and latency (ADR-0012).
 
-    Determinism is the whole point: draws come *only* from ``rng``, so a fixed
-    seed replays a byte-identical fill sequence and a different seed diverges.
+    Every draw must come from ``rng``. Then one seed over the same ticks always
+    replays the same fills.
     """
 
     def __init__(self, *, rng: random.Random, clock: Clock, params: StochasticParams) -> None:
@@ -113,28 +105,25 @@ class StochasticFillModel:
         self._params = params
 
     async def market_fill(self, order: MarketOrder, tick: MarketTick) -> Fill:
-        # Market takes liquidity now — always the full quantity (ADR-0012 scopes
-        # partials to the resting book), but the price may slip adversely.
+        # Always the full quantity: ``PaperExchange`` relies on it, because the
+        # book never holds a MARKET remainder.
         await self._clock.sleep(self._params.latency_seconds)
         return Fill(quantity=order.quantity, price=self._slipped(order.side, tick.price))
 
     async def limit_fill(self, order: LimitOrder, tick: MarketTick) -> Fill | None:
-        # A resting LIMIT is a maker: it fills at its own price, never slipped.
-        # Two seeded decisions: whether it fills *this* crossing tick at all
-        # (queue position — someone may be ahead of us) and, if so, what
-        # fraction of the original size. The exchange caps the fraction to the
-        # remaining and re-rests any remainder, so partials converge to FILLED.
+        # A LIMIT fills at its own price and never slips, as maker or as taker.
+        # The fraction is of the working size, not of what is left. The book caps
+        # the last fill to the remainder, so partials end in a full fill.
         if self._rng.random() >= self._params.prob_fill_on_limit:
-            return None  # queue miss: stays resting for a later crossing tick
+            return None  # A queue miss.
         await self._clock.sleep(self._params.latency_seconds)
         return Fill(quantity=order.quantity * self._params.partial_fill_fraction, price=order.price)
 
     def _slipped(self, side: Side, price: Decimal) -> Decimal:
-        """Perturb ``price`` against ``side`` with probability ``prob_slippage``.
+        """``price`` moved against ``side`` with probability ``prob_slippage``.
 
-        Slippage is adverse by construction — a BUY pays up, a SELL receives
-        less — with a magnitude drawn uniformly in ``[0, max_slippage]`` so the
-        seed alone determines the exact fill price.
+        A BUY pays more and a SELL receives less. The move is a random fraction
+        of the price, between 0 and ``max_slippage``.
         """
         if self._rng.random() >= self._params.prob_slippage:
             return price

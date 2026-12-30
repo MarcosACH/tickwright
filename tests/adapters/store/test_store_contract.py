@@ -290,7 +290,7 @@ def test_a_database_from_before_the_ack_time_column_gains_it_on_open(
     store_backend: Backend,
 ) -> None:
     # A live account's open sagas must survive a schema change. An old database
-    # gets the column on open, and a new checkpoint can write it (#242).
+    # gets the column on first use, and a new checkpoint can write it (#242).
     #
     # An old row is not left at None when the store can do better. The
     # transition history holds the LIVE checkpoint, on the same clock the ack

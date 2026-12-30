@@ -197,8 +197,9 @@ auth, quirk translation — and importing no other adapter. It provides both a `
 `Exchange`, and sources its own `InstrumentSpec`s. Study
 [`venues/hyperliquid/`](../src/tickwright/venues/hyperliquid/) as the reference.
 
-- [ ] Create `src/tickwright/venues/<venue>/` with a `MarketFeed` adapter (`start`/`run`/`stop`, publishes
-  `MarketTick`s **and `MarkTick`s** — the obligation and its consequence are stated on the
+- [ ] Create `src/tickwright/venues/<venue>/` with a `MarketFeed` adapter
+  (`add_symbols`/`start`/`run`/`stop`, publishes `MarketTick`s **and `MarkTick`s** — the
+  obligation and its consequence are stated on the
   [`MarketFeed` Protocol](../src/tickwright/domain/protocols.py) itself, and made executable by the
   shared feed contract in the TDD bullet below), an `Exchange` adapter (`start`/`run`/`stop` plus
   `place`/`cancel`/`fetch_order`/`fetch_open_orders`/`fetch_positions`/`fetch_account_state`/
@@ -276,8 +277,8 @@ auth, quirk translation — and importing no other adapter. It provides both a `
   `post_json`'s `ClientTimeout`, and neither is injected config — `startup_timeout_seconds` is a
   *retry budget across boot guards* (ADR-0044 §6), which is a different thing from a per-call bound.
   `run()` is the **supervised long-lived half** — the peer of `MarketFeed.run()`, one seam over,
-  and since [#227](https://github.com/MarcosACH/tickwright/issues/227) the two seams take the same
-  three members meaning the same three things, so this whole bullet reads across both.
+  and since [#227](https://github.com/MarcosACH/tickwright/issues/227) the two seams share
+  `start()`, `run()` and `stop()`, with the same meaning, so this whole bullet reads across both.
   Anything of yours that loops for the life of the run goes here and nowhere else: the runner
   task-creates it inside its `TaskGroup`, so a failure in it aborts the group and faults the engine
   **at the moment it happens**. A loop you spawn for yourself in `start()` has no fault channel at

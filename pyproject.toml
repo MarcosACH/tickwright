@@ -87,6 +87,7 @@ files = [
     "src",
     "tests",
     "examples",
+    ".agents/tools/file-issue.py",
     ".claude/hooks",
     ".claude/skills/verify-tickwright/scripts",
     ".claude/skills/verify-tickwright/strategies",

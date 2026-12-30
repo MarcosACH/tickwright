@@ -87,7 +87,7 @@ src/tickwright/
 
 ### Cache (`engine/cache.py`)
 
-**Interface:** The in-memory read-model of current order state — a write-through projection of the `Store`, **never** the source of truth. Callers must know: rebuilt from the `Store` on startup (recovery step 2); reads are direct method calls, and a strategy cannot make them because it imports only `domain` (#417); writes flow only through the `ExecutionManager`'s checkpoint path. Memory holds only working orders. A finished order leaves it, and `get_order` reads the store for one that is not in memory (#728).
+**Interface:** The in-memory read-model of current order state — a write-through projection of the `Store`, **never** the source of truth. Callers must know: rebuilt from the `Store` on startup (recovery step 2); reads are direct method calls, and a strategy cannot make them because it imports only `domain` (#417). Orders are written only by the `Checkpointer`. The `ExecutionManager` sets the marks for open place calls directly, and the store never holds them. Memory holds only working orders. A finished order leaves it, and `get_order` reads the store for one that is not in memory (#728).
 
 **Responsibilities:** Projecting saga records into "what is true now" queries (open orders per strategy/symbol, saga lookup by cloid, last-event recency per cloid for the ghost cycle's protection window) for the reconciler and the manager.
 
@@ -99,7 +99,7 @@ src/tickwright/
 
 ### PreTradeGuard (`engine/guard.py`)
 
-**Interface:** The `PreTradeGuard` **Protocol lives in `domain`**; the two adapters live here: `RealGuard` and `NoopGuard`. Callers (the `ExecutionManager`) must know: check → quantize → verdict; failure means `DENIED` — the order is never sent and is safe to recreate. Quantization rules: size rounds **down** to `sz_decimals` (rounds-to-zero → `DENIED`); price rounds toward the passive side under the sig-figs ∧ decimals rule. The kill switch is global, halt-only, durable/sticky (persisted via `Store`, restored before the feed starts), tripped/reset manually (`SIGUSR1`/`SIGUSR2` wired by the runner); tripped ⇒ every new `PlaceSignal` is `DENIED`, resting `LIVE` orders untouched.
+**Interface:** The `PreTradeGuard` **Protocol lives in `domain`**; the two adapters live here: `RealGuard` and `NoopGuard`. Callers (the `ExecutionManager`) must know: check → quantize → verdict; failure means `DENIED` — the order is never sent and is safe to recreate. Quantization rules: size rounds **down** to `sz_decimals` (rounds-to-zero → `DENIED`); price rounds toward the passive side under the sig-figs ∧ decimals rule. The kill switch is global, halt-only, durable/sticky (persisted via `Store`, restored before the feed starts), tripped/reset manually (`SIGUSR1`/`SIGUSR2` wired by the runner); tripped ⇒ every new strategy order is `DENIED`, a flatten order still passes (ADR-0054), resting `LIVE` orders untouched.
 
 **Responsibilities:** Min-notional and quantity/price validity; quantization against `InstrumentSpec` (wired venue-agnostically by the composition root at startup); kill-switch state and persistence.
 `RealGuard` also enforces the optional pre-trade caps (ADR-0051). Their map is
@@ -235,7 +235,7 @@ src/tickwright/
 
 **Interface:** The composition root: `build_engine(config) -> Engine` plus the CLI entry (`asyncio.run(engine.run())`). Takes the pure `AppConfig`, which composes the typed `*Config` objects (each adapter's config lives in its package; only `app` knows them all), and selects impls with an explicit `match` over config discriminants (`exchange: paper|hyperliquid`, `bus: in_memory|kafka`, `store: sqlite|postgres`). No registry, no import-path DSL.
 
-Ambient config is read in exactly one place: `AppSettings`, the `pydantic-settings` skin over `AppConfig` that `__main__` alone builds. `AppConfig` itself is a pure `BaseModel` and reads neither the environment nor `.env` — a config class that reads them cannot also be the class tests build by hand, since both sources outrank a class default and would wire a live venue into a paper test (issue #71).
+Ambient config is read in exactly one place: `AppSettings`, the `pydantic-settings` skin over `AppConfig`. In `src`, only `app/cli.py` builds it. `AppConfig` itself is a pure `BaseModel` and reads neither the environment nor `.env` — a config class that reads them cannot also be the class tests build by hand, since both sources outrank a class default and would wire a live venue into a paper test (issue #71).
 
 **Responsibilities:** Constructing every concrete, injecting already-built dependencies into the `Engine`, wiring instrument specs from the venue into the guard.
 

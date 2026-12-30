@@ -182,7 +182,7 @@ class ExecutionManager:
         # the events too, so both share one timeline (ADR-0043 §4).
         self._checkpointer = checkpointer
         self._clock = checkpointer.clock
-        # A passthrough by default, so paper and tests need no policy (ADR-0017).
+        # A passthrough by default, so tests need no policy (ADR-0017).
         self._guard = guard if guard is not None else NoopGuard()
 
     def barrier_has_cleared(self) -> None:

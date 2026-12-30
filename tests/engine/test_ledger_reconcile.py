@@ -1083,7 +1083,7 @@ def test_a_heal_leaves_the_funding_mark_where_it_found_it_and_a_correction_re_en
 
     So the claim is a pair. The heal books ten SOL the engine never placed and
     leaves the symbol's mark exactly as it found it — absent, the "never accrued"
-    state that still admits any boundary — with the healed partition's funding
+    state in which the mark blocks nothing — with the healed partition's funding
     line at zero. The correction that follows goes through the accrual path, and
     *there* the mark advances, in the same write as the line it guards.
 

@@ -45,6 +45,9 @@ ADR-0009).
    an oid but no ack time is one that never checkpointed as `LIVE`. That case has no bound to
    read from, and it falls back to `userFills`, the venue's last 2000 fills.
    A failed fills read is the failure, never an empty view (inv 1). [#242]**)**
+   **(Corrected by [#788](https://github.com/MarcosACH/tickwright/issues/788):** an older database
+   gets the column on the store's first use, not on open. An engine that is refused the lock
+   changes no table (ADR-0052).**)**
    **(Amended by #328 — the ack is whichever placement answer carries an oid:**
    Hyperliquid answers a placement with `resting` or `filled`, and both carry the venue's oid.
    Only `resting` used to publish the `LIVE` ack. A `filled` answer went straight to the fills

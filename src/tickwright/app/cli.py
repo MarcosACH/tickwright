@@ -45,8 +45,8 @@ def main() -> int:
 
 
 def _run_engine() -> int:
-    # Everything comes from the environment/.env at runtime. This is the one
-    # place that builds the env-reading skin (issue #71). A config that does not
+    # Everything comes from the environment/.env at runtime. In ``src``, only this
+    # module builds the env-reading skin (issue #71). A config that does not
     # validate, or a strategy entry that cannot load, fails the same way on every
     # restart. So it exits 2 and a supervisor stops retrying it (ADR-0024).
     try:

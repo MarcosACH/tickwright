@@ -410,10 +410,10 @@ class Store(Protocol):
         """The last funding boundary applied to ``symbol``, or ``None`` if none
         ever was (ADR-0043 §5.2).
 
-        This is how a restart knows a payment is already counted. ``None`` admits
-        any boundary. **Only the write that applies an accrual may advance the
-        mark**, so it goes through ``checkpoint_ledger``, in one transaction with
-        the funding line."""
+        This is how a restart knows a payment is already counted. With ``None`` the
+        mark blocks nothing, but the genesis time still can. **Only the write that
+        applies an accrual may advance the mark**, so it goes through
+        ``checkpoint_ledger``, in one transaction with the funding line."""
         ...
 
     def load_account(self) -> Account | None:
@@ -739,9 +739,12 @@ class PreTradeGuard(Protocol):
         ...
 
     def trip_kill_switch(self, reason: str) -> None:
-        """Halt new placements globally and durably (ADR-0026). Every subsequent
-        ``check`` returns ``DENIED``; resting ``LIVE`` orders are untouched. The
-        halt is persisted, so it outlives a crash."""
+        """Halt new strategy orders globally and durably (ADR-0026).
+
+        While tripped, ``check`` returns ``DENIED`` for every strategy order,
+        reduce-only included. The halt must not deny a flatten order, because
+        flatten is the operator's exit (ADR-0053, ADR-0054). Resting ``LIVE``
+        orders are untouched. The halt is persisted, so it outlives a crash."""
         ...
 
     def reset_kill_switch(self) -> None:
