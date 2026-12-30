@@ -22,9 +22,6 @@ _CITATION = re.compile(r"\([^()]*(ADR-|#)\d[^()]*\)")
 _LIST_ITEM = re.compile(r"([-*]|\d+\.) ")
 _NOT_PROSE = re.compile(r"[|+]|>>> ")
 
-# One line of prose, with its line number in the file.
-Line = tuple[int, str]
-
 
 def _git(cwd: str, *args: str) -> str | None:
     """What git printed, or None when it failed."""
@@ -47,33 +44,33 @@ def _target(event: dict[str, object], cwd: str) -> tuple[str, str] | None:
     return root, os.path.relpath(absolute, root)
 
 
-def _blocks(source: str) -> list[list[Line]]:
-    """Each docstring, and each run of whole-line comments."""
-    blocks: list[list[Line]] = []
-    comments: list[Line] = []
+def _blocks(source: str) -> list[list[str]]:
+    """The lines of each docstring, and of each run of whole-line comments."""
+    blocks: list[list[str]] = []
+    last_comment_row = -1
     starts_statement = True
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         row = token.start[0]
         if token.type == tokenize.COMMENT:
             if token.line.strip().startswith("#"):
-                if comments and comments[-1][0] != row - 1:
-                    blocks.append(comments)
-                    comments = []
-                comments.append((row, token.string.lstrip("#")))
+                if last_comment_row != row - 1:
+                    blocks.append([])
+                blocks[-1].append(token.string.lstrip("#"))
+                last_comment_row = row
         elif token.type == tokenize.STRING and starts_statement:
             text = re.sub(r"^\w*(\"\"\"|'''|\"|')|(\"\"\"|'''|\"|')$", "", token.string)
-            blocks.append([(row + i, line) for i, line in enumerate(text.splitlines())])
+            blocks.append(text.splitlines())
         if token.type not in (tokenize.COMMENT, tokenize.NL):
             starts_statement = token.type in (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
-    return [*blocks, comments]
+    return blocks
 
 
-def _paragraphs(block: list[Line]) -> list[list[Line]]:
+def _paragraphs(block: list[str]) -> list[list[str]]:
     """The prose of a block. Each list item is its own paragraph, and samples are dropped."""
-    paragraphs: list[list[Line]] = [[]]
+    paragraphs: list[list[str]] = [[]]
     fenced = False
     sample_indent: int | None = None
-    for row, line in block:
+    for line in block:
         text = line.strip()
         indent = len(line) - len(line.lstrip())
         if text.startswith("```"):
@@ -86,27 +83,25 @@ def _paragraphs(block: list[Line]) -> list[list[Line]]:
             continue
         if _LIST_ITEM.match(text):
             paragraphs.append([])
-        paragraphs[-1].append((row, text))
+        paragraphs[-1].append(text)
         if text.endswith("::"):
             sample_indent = indent
     return paragraphs
 
 
-def _sentences(source: str) -> list[Line]:
-    """Every sentence, with the line it starts on."""
-    found: list[Line] = []
+def _sentences(source: str) -> list[str]:
+    """Every sentence, with its line breaks turned into spaces."""
+    found: list[str] = []
     for block in _blocks(source):
         for paragraph in _paragraphs(block):
-            start, words = 0, list[str]()
-            for row, line in paragraph:
-                for word in line.split():
-                    start = start if words else row
-                    words.append(word)
-                    if _SENTENCE_END.search(word):
-                        found.append((start, " ".join(words)))
-                        words = []
+            words: list[str] = []
+            for word in " ".join(paragraph).split():
+                words.append(word)
+                if _SENTENCE_END.search(word):
+                    found.append(" ".join(words))
+                    words = []
             if words:
-                found.append((start, " ".join(words)))
+                found.append(" ".join(words))
     return found
 
 
@@ -130,12 +125,13 @@ def main() -> int:
     try:
         with open(os.path.join(root, relative), encoding="utf-8") as handle:
             sentences = _sentences(handle.read())
-        old = {text for _, text in _sentences(committed)}
+        old = set(_sentences(committed))
     except (OSError, ValueError, SyntaxError, tokenize.TokenError):
         return 0  # A half-written file is normal between two edits.
+    # No line number: `ruff-on-write` runs at the same time and can move the lines.
     findings = [
-        f"{relative}:{row}: {_length(text)} words: {text[:80]}"
-        for row, text in sentences
+        f"{relative}: {_length(text)} words: {text[:80]}"
+        for text in sentences
         if _length(text) > _LIMIT and text not in old
     ]
     if findings:

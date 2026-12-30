@@ -1575,17 +1575,19 @@ class TestLongSentencesOnWrite:
         return context_of(result)
 
     @pytest.mark.parametrize(
-        ("source", "line"),
+        "source",
         [
-            (f'"""Short line.\n\n{_LONG}\n"""\n', 3),
-            (f'def f() -> None:\n    """{_LONG}"""\n', 2),
-            (f"x = 1\n# {_LONG[:79]}\n# {_LONG[79:]}\n", 2),
+            f'"""Short line.\n\n{_LONG}\n"""\n',
+            f'def f() -> None:\n    """{_LONG}"""\n',
+            f"x = 1\n# {_LONG[:79]}\n# {_LONG[79:]}\n",
         ],
         ids=["module docstring", "function docstring", "wrapped comment"],
     )
-    def test_a_new_long_sentence_is_reported(self, repo: Path, source: str, line: int) -> None:
+    def test_a_new_long_sentence_is_reported(self, repo: Path, source: str) -> None:
+        """The report quotes the sentence and gives no line number. ``ruff-on-write`` runs at
+        the same time and can move the lines."""
         report = self._fire(repo, source)
-        assert f"src/tracked.py:{line}: {len(_LONG.split())} words" in report
+        assert f"src/tracked.py: {len(_LONG.split())} words: {_LONG[:80]}" in report
 
     def test_a_committed_sentence_is_left_alone(self, repo: Path) -> None:
         """Old text is not rewritten to match the rule, so it must not warn on every edit.
@@ -1597,7 +1599,7 @@ class TestLongSentencesOnWrite:
     def test_a_file_git_does_not_track_is_all_new(self, repo: Path) -> None:
         target = repo / "src" / "fresh.py"
         target.write_text(f"# {_LONG}\n")
-        assert "src/fresh.py:1:" in self._fire_at(repo, target, tool="Write")
+        assert "src/fresh.py: " in self._fire_at(repo, target, tool="Write")
 
     @pytest.mark.parametrize(
         "source",
@@ -1628,7 +1630,7 @@ class TestLongSentencesOnWrite:
 
     def test_text_after_a_code_sample_is_still_read(self, repo: Path) -> None:
         source = f'"""Shape.\n\nLike this::\n\n    a b c\n\n{_LONG}\n"""\n'
-        assert "src/tracked.py:7:" in self._fire(repo, source)
+        assert _LONG[:80] in self._fire(repo, source)
 
     def test_an_event_it_cannot_use_is_silent(self, repo: Path, tmp_path: Path) -> None:
         notes = repo / "notes.md"
