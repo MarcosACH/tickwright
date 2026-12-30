@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tokenize
 
+from _written import written_python_file
+
 # The cap in `CLAUDE.md`, under "How to write". A test holds the two together.
 _LIMIT = 25
 
@@ -27,21 +29,6 @@ def _git(cwd: str, *args: str) -> str | None:
     """What git printed, or None when it failed."""
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
-
-
-def _target(event: dict[str, object], cwd: str) -> tuple[str, str] | None:
-    """The written file as `(repo root, repo-relative path)`, or None if out of scope."""
-    tool_input = event.get("tool_input")
-    if event.get("tool_name") not in ("Edit", "Write") or not isinstance(tool_input, dict):
-        return None
-    path = tool_input.get("file_path")
-    if not isinstance(path, str) or not path.endswith(".py"):
-        return None
-    root = (_git(cwd, "rev-parse", "--show-toplevel") or "").strip()
-    absolute = os.path.normpath(os.path.join(cwd, os.path.expanduser(path)))
-    if not root or not absolute.startswith(root + os.sep) or not os.path.isfile(absolute):
-        return None
-    return root, os.path.relpath(absolute, root)
 
 
 def _blocks(source: str) -> list[list[str]]:
@@ -127,7 +114,7 @@ def main() -> int:
     except ValueError:
         return 0
     cwd = event.get("cwd") or os.getcwd()
-    target = _target(event, cwd)
+    target = written_python_file(event, cwd)
     if target is None:
         return 0
     root, relative = target
